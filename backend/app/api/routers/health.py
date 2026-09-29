@@ -195,10 +195,11 @@ def config() -> dict:
             "api_key_configured": bool(settings.google_api_key),
         },
         "embeddings": {
-            "provider": getattr(settings, "embedding_provider", None)
-            or ("gemini" if (settings.embedding_api_key or settings.google_api_key) else "local"),
-            "model": settings.embedding_model,
-            "dimension": settings.embedding_dimension,
+            # Resolved through the same helper /api/providers uses: reporting
+            # `settings.embedding_model` here said "gemini-embedding-001" even when
+            # the deployment was actually hashing locally (keyless mode), and the
+            # dashboard rendered the contradictory "gemini-embedding-001 via local".
+            **_embedding_description(),
             "api_key_configured": bool(settings.embedding_api_key or settings.google_api_key),
         },
         "chunking": {
@@ -234,11 +235,16 @@ def config() -> dict:
 
 @router.get("/stats", summary="Corpus + job statistics")
 def stats(session: SessionDep) -> dict:
+    from app.api.routers.providers import _embedding_description
+
     data = document_repo.stats(session)
     return {
         **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in data.items()},
-        "embedding_model": settings.embedding_model,
+        # Resolved (arm-in-use) names, not the Gemini settings defaults: a keyless
+        # deployment showing "gemini-embedding-001 / gemini-2.5-flash" here made the
+        # dashboard describe providers it was not using.
+        "embedding_model": _embedding_description().get("model"),
         "embedding_dimension": settings.embedding_dimension,
-        "llm_model": settings.gemini_llm_model,
+        "llm_model": active_model_name(),
         "unembedded_chunks": int(data.get("chunks", 0) - data.get("chunks_embedded", 0)),
     }

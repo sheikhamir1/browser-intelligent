@@ -351,14 +351,21 @@ def test_embeddings_batch_order_and_prefixes(daemon):
     # nomic-embed-text is instruction-tuned: the prefixes must be on the wire.
     embed_calls = daemon.calls("/api/embed")
     # Three document batches (70 items at MAX_BATCH=32) then the single query call.
-    assert [len(call["input"]) for call in embed_calls] == [32, 32, 6, 1], "batching must respect MAX_BATCH"
-    assert all(call["input"][0].startswith("search_document: ") for call in embed_calls[:3])
-    assert embed_calls[-1]["model"] == "nomic-embed-text"
+    assert len(embed_calls) == 4, f"expected 3 document batches + 1 query call, got {len(embed_calls)}"
+    doc_calls, query_call = embed_calls[:-1], embed_calls[-1]
+    # Document batches are issued concurrently (EMBEDDING_MAX_CONCURRENCY > 1), so
+    # the daemon can record them in any arrival order - especially when the suite
+    # runs under load and a 300 KB body loses the race to a 20 KB one. The
+    # contract is the multiset of sizes, not a sequence.
+    assert sorted(len(call["input"]) for call in doc_calls) == [6, 32, 32], "batching must respect MAX_BATCH"
+    assert all(call["input"][0].startswith("search_document: ") for call in doc_calls)
+    assert query_call["model"] == "nomic-embed-text"
     # The two local-server settings that prevent silent corruption of the index:
     # a small window truncates long chunks, and a short keep_alive reloads the model
-    # between batches.
-    assert embed_calls[0]["options"]["num_ctx"] == ollama_support.embedding_num_ctx()
-    assert embed_calls[0]["keep_alive"] == ollama_support.keep_alive_ns() == 30 * 60 * 1_000_000_000
+    # between batches. Asserted on every batch, since wire order is not contractual.
+    for call in doc_calls:
+        assert call["options"]["num_ctx"] == ollama_support.embedding_num_ctx()
+        assert call["keep_alive"] == ollama_support.keep_alive_ns() == 30 * 60 * 1_000_000_000
     assert daemon.state["fail_embed_times"] == 0
     # Ordering is the scary failure mode of batched embedding (a shuffled response
     # still indexes, it just indexes the wrong text). The fake encodes len(text) in
