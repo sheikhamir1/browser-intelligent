@@ -211,6 +211,23 @@ class Settings(BaseSettings):
     sse_heartbeat_seconds: int = 15
 
     # -------------------------------------------------------------- tuning ---
+    @field_validator(
+        "ollama_embedding_dimensions",
+        "llm_thinking_budget",
+        "fast_thinking_budget",
+        "database_url",
+        mode="before",
+    )
+    @classmethod
+    def _blank_means_unset(cls, v: object) -> object:
+        # .env files cannot express "None": ``OLLAMA_EMBEDDING_DIMENSIONS=`` (the
+        # documented default - "use the model's native width") arrives as an empty
+        # string, which pydantic would reject for ``int | None`` and refuse to boot.
+        # Treat blank/whitespace as unset for every optional field.
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
     @field_validator("llm_provider", "embedding_provider", "ollama_embedding_prefixes")
     @classmethod
     def _normalise_choice(cls, v: str) -> str:

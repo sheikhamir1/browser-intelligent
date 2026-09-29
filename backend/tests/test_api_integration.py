@@ -461,6 +461,60 @@ class TestChatAndConversations:
         assert payload["context_chars"] > 0
         assert "answer" not in payload, "preview must not spend model tokens"
 
+    def test_per_question_retrieval_overrides_reach_retrieve(self) -> None:
+        """
+        ChatRequest.retrieval is spelled ``hybrid``/``rerank``/``rewrite_query``
+        (the frontend sends exactly those), while conversations store
+        ``enable_hybrid_search``/``enable_reranking``. Both used to be merged raw
+        into one bag, so the per-question controls silently no-op'd - the answer
+        kept a hybrid strategy even when the request asked for vector-only.
+        """
+        hybrid = self.client.post(
+            "/api/chat",
+            json={"message": "ERR-4021 identifier", "retrieval": {"hybrid": True}, "include_debug": True},
+        ).json()
+        assert hybrid["retrieval"]["strategy"].startswith("hybrid")
+
+        vector = self.client.post(
+            "/api/chat",
+            json={"message": "ERR-4021 identifier", "retrieval": {"hybrid": False}, "include_debug": True},
+        ).json()
+        assert vector["retrieval"]["strategy"] == "vector", (
+            "retrieval.hybrid=false must switch the answer to vector-only retrieval"
+        )
+
+        # top_k flows through the same bag and must cap the hit count.
+        capped = self.client.post(
+            "/api/chat",
+            json={
+                "message": "how does hybrid retrieval work?",
+                "retrieval": {"top_k": 1},
+                "include_debug": True,
+            },
+        ).json()
+        assert capped["retrieval"]["hit_count"] <= 1
+        assert len(capped["sources"]) <= 1
+
+        # Same contract through the conversation-scoped route.
+        conversation = self.client.post("/api/conversations", json={"title": "Scoped overrides"}).json()
+        scoped = self.client.post(
+            f"/api/conversations/{conversation['id']}/chat",
+            json={"message": "ERR-4021 identifier", "retrieval": {"hybrid": False}, "include_debug": True},
+        ).json()
+        assert scoped["retrieval"]["strategy"] == "vector"
+
+        # And the stored (conversation) spelling still works: pin vector-only on
+        # the thread, then ask *without* a per-request bag.
+        self.client.patch(
+            f"/api/conversations/{conversation['id']}",
+            json={"retrieval_overrides": {"enable_hybrid_search": False}},
+        )
+        pinned = self.client.post(
+            f"/api/conversations/{conversation['id']}/chat",
+            json={"message": "how does hybrid retrieval work?", "include_debug": True},
+        ).json()
+        assert pinned["retrieval"]["strategy"] == "vector"
+
     def test_conversation_settings_and_history_management(self) -> None:
         conversation = self.client.post("/api/conversations", json={"title": "Settings"}).json()
         conversation_id = conversation["id"]

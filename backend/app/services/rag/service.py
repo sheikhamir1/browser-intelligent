@@ -236,6 +236,32 @@ async def stream_query(
 # shared preparation
 # --------------------------------------------------------------------------- #
 
+#: ChatRequest.retrieval (per-question spelling) -> the stored/lookup spelling.
+_OVERRIDE_KEY_ALIASES = {
+    "hybrid": "enable_hybrid_search",
+    "rerank": "enable_reranking",
+    "rewrite_query": "enable_query_rewrite",
+}
+
+
+def _normalise_overrides(overrides: dict[str, Any]) -> dict[str, Any]:
+    """
+    Unify the two override spellings into the one the lookups below read.
+
+    ``ChatRequest.retrieval`` documents its fields as ``hybrid``/``rerank``/
+    ``rewrite_query`` (the frontend sends exactly those), while conversations
+    store ``enable_hybrid_search``/``enable_reranking``/``enable_query_rewrite``.
+    Merging both maps raw used to leave the per-question controls invisible to
+    :func:`retrieve`, i.e. the UI toggles did nothing.
+    """
+    out = dict(overrides)
+    for alias, stored in _OVERRIDE_KEY_ALIASES.items():
+        if alias in out:
+            # A per-question value is more specific, so it wins over a duplicate
+            # of the stored spelling sent in the same payload.
+            out[stored] = out.pop(alias)
+    return out
+
 
 async def _prepare(
     question: str,
@@ -261,12 +287,21 @@ async def _prepare(
         ctx.history = history
         ctx.overrides = dict(conversation.retrieval_overrides or {})
     if overrides:
-        ctx.overrides.update(overrides)
+        # Two spellings reach this merge and they must be unified before the
+        # lookups below, or half the controls silently no-op:
+        #   * ConversationUpdate.retrieval_overrides (stored on the thread) uses
+        #     `enable_hybrid_search` / `enable_reranking` / `enable_query_rewrite`;
+        #   * ChatRequest.retrieval (per question) uses `hybrid` / `rerank` /
+        #     `rewrite_query`.
+        # The chat, conversation-chat and preview endpoints all funnel through
+        # here, so translating once here keeps them consistent.
+        ctx.overrides.update(_normalise_overrides(overrides))
 
     # 1. Retrieval query: rewrite follow-ups into standalone form using history.
     effective_query = question
     rewritten = False
-    if settings.enable_query_rewrite and ctx.history and ctx.history.messages:
+    rewrite_enabled = ctx.overrides.get("enable_query_rewrite", settings.enable_query_rewrite)
+    if rewrite_enabled and ctx.history and ctx.history.messages:
         candidate = await chains.condense_query(question, ctx.history.messages, previous_summary=None)
         if candidate and candidate != question:
             effective_query, rewritten = candidate, True
@@ -284,9 +319,15 @@ async def _prepare(
         question,
         effective_query=effective_query,
         top_k=ctx.overrides.get("top_k") or settings.top_k_results,
+        # candidate_k was previously dropped entirely (the recall pool ignored the
+        # per-question control); pass it through so the slider does something.
+        candidate_k=ctx.overrides.get("candidate_k"),
         hybrid=ctx.overrides.get("enable_hybrid_search", settings.enable_hybrid_search),
         use_reranking=ctx.overrides.get("enable_reranking", settings.enable_reranking),
-        min_similarity=ctx.overrides.get("min_similarity", settings.min_similarity),
+        # None (not the settings value) when the caller did not set a floor: that
+        # keeps retrieve()'s "default floor may degrade gracefully" behaviour, which
+        # an explicitly-passed default would disable (floor_explicit=True).
+        min_similarity=ctx.overrides.get("min_similarity"),
         max_chunks_per_document=ctx.overrides.get(
             "max_chunks_per_document", settings.max_chunks_per_document
         ),

@@ -18,6 +18,7 @@ from app.core.retry import RetryableHTTPStatus, await_with_retry, is_retryable, 
 from app.services.embedding.service import LocalHashEmbeddings, _l2_normalize
 from app.services.providers.llm import OfflineExtractiveChatModel
 from app.services.rag.chains import normalise_citations
+from app.services.rag.service import _normalise_overrides
 from app.services.retrieval.retriever import build_context
 from app.services.retrieval.search import RetrievedChunk, diversify, fuse_hybrid, reciprocal_rank_fusion
 
@@ -348,3 +349,42 @@ class TestOfflineAndLocalProviders:
     def test_l2_normalize_edge_cases(self) -> None:
         assert _l2_normalize([0.0, 0.0]) == [0.0, 0.0], "zero vectors must not divide by zero"
         assert math.isclose(math.hypot(*_l2_normalize([3.0, 4.0])), 1.0)
+
+
+# --------------------------------------------------------------------------- #
+# per-question override spelling (ChatRequest.retrieval vs ConversationUpdate)
+# --------------------------------------------------------------------------- #
+
+
+class TestOverrideNormalisation:
+    """
+    Two spellings of the same knobs exist by design (documented in
+    ``frontend/src/lib/overrides.js``): the per-question bag uses
+    ``hybrid``/``rerank``/``rewrite_query``, the stored thread bag uses
+    ``enable_hybrid_search``/``enable_reranking``/``enable_query_rewrite``.
+    They meet in ``rag.service._prepare``; if the translation drops out, every
+    UI toggle becomes a silent no-op - exactly the class of bug this guards.
+    """
+
+    def test_question_spelling_is_translated(self) -> None:
+        out = _normalise_overrides({"hybrid": False, "rerank": True, "rewrite_query": False, "top_k": 4})
+        assert out == {
+            "enable_hybrid_search": False,
+            "enable_reranking": True,
+            "enable_query_rewrite": False,
+            "top_k": 4,
+        }
+
+    def test_stored_spelling_passes_through_untouched(self) -> None:
+        stored = {"enable_hybrid_search": False, "candidate_k": 30, "min_similarity": 0.4}
+        assert _normalise_overrides(dict(stored)) == stored
+
+    def test_false_is_preserved_not_dropped(self) -> None:
+        # The classic falsy bug: `or`-style merges would turn "off" back into
+        # the server default, which is the whole reason these are .get() lookups.
+        assert _normalise_overrides({"hybrid": False})["enable_hybrid_search"] is False
+
+    def test_per_question_value_wins_on_duplicate(self) -> None:
+        out = _normalise_overrides({"hybrid": True, "enable_hybrid_search": False})
+        assert out["enable_hybrid_search"] is True
+        assert "hybrid" not in out
