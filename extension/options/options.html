@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<!--
+  Options page: settings live in chrome.storage.sync (so they follow the Chrome
+  profile), plus two things the popup has no room for - a connection test that
+  shows what the backend actually reported, and a "what the extension sends"
+  explanation, which is the question a privacy-conscious user always has.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Knowledge Base - Extension options</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Browser Intelligence - save-to-knowledge-base settings</h1>
+      <p class="lede">Everything here is stored in your Chrome profile. Nothing leaves your machine except the request to your own backend.</p>
+
+      <form id="settings">
+        <fieldset>
+          <legend>Backend</legend>
+          <label class="field">
+            <span class="label">API base URL</span>
+            <input name="apiBase" type="text" spellcheck="false" required />
+            <span class="help">Must include the port. The backend itself is <em>not</em> proxied, so <code>http://127.0.0.1:8001</code> for a native run and <code>http://localhost:8000</code> when the API is published by docker compose.</span>
+          </label>
+          <label class="field">
+            <span class="label">Dashboard URL</span>
+            <input name="dashboardUrl" type="text" spellcheck="false" />
+            <span class="help">Where the popup's "open dashboard" arrow goes (<code>http://127.0.0.1:5173</code> in dev, <code>http://localhost:3000</code> in Docker).</span>
+          </label>
+          <div class="row">
+            <button id="test" class="secondary" type="button">Test connection</button>
+            <span id="test-result" class="result" role="status" aria-live="polite"></span>
+          </div>
+          <pre id="test-detail" class="detail" hidden></pre>
+        </fieldset>
+
+        <fieldset>
+          <legend>What gets sent</legend>
+          <label class="field">
+            <span class="label">Capture mode</span>
+            <select name="capture">
+              <option value="html">Cleaned page HTML (recommended - keeps headings, so citations can show where a quote came from)</option>
+              <option value="text">Visible text only (smaller payload, loses structure)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="label">Maximum characters per page</span>
+            <input name="maxHtmlChars" type="number" min="2000" max="1000000" step="1000" />
+            <span class="help">Longer pages are cut off before sending. The backend rejects anything above its own <code>MAX_HTML_CHARS</code>, so keep this at or below that limit.</span>
+          </label>
+          <label class="field">
+            <span class="label">Bulk tab save</span>
+            <select name="bulkMode">
+              <option value="scrape">Scrape each tab in the browser (works for logged-in pages, no extra requests)</option>
+              <option value="fetch">Let the server fetch each URL (faster, but no cookies and no JS rendering)</option>
+            </select>
+          </label>
+          <label class="check">
+            <input name="autoTags" type="checkbox" />
+            <span>Tag automatically with the site host, and with <code>selection</code> / <code>bulk</code> where it applies</span>
+          </label>
+          <label class="check">
+            <input name="confirmBulk" type="checkbox" />
+            <span>Ask before queueing more than three tabs</span>
+          </label>
+          <label class="field">
+            <span class="label">Default tags</span>
+            <input name="defaultTags" type="text" spellcheck="false" placeholder="read-later, work" />
+            <span class="help">Comma separated. Applied to every save, alongside the tags you type in the popup (12 total maximum).</span>
+          </label>
+          <p class="note">
+            The extension sends the page's text (or its cleaned HTML) plus the URL, title, byline and language. It never sends cookies,
+            form values, passwords, or anything from other tabs. Page content is held in memory only for the length of the save request.
+          </p>
+        </fieldset>
+
+        <div class="row end">
+          <button class="secondary" type="button" id="reset">Restore defaults</button>
+          <button class="primary" type="submit">Save options</button>
+        </div>
+      </form>
+
+      <hr />
+
+      <h2>Local data</h2>
+      <p class="lede">
+        The recent-save log lives in <code>chrome.storage.local</code> on this machine so the popup can show progress after the popup itself
+        is closed. Deleting it changes nothing in your knowledge base.
+      </p>
+      <div class="row">
+        <button class="secondary" type="button" id="clear-history">Clear save log</button>
+        <span id="history-result" class="result" role="status"></span>
+      </div>
+    </main>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

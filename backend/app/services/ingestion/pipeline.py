@@ -1,0 +1,508 @@
+"""
+Ingestion pipeline: HTML/text in, searchable chunks out.
+
+Shape of the pipeline (LangChain where it pays, hand-written where it does not):
+
+    raw HTML
+      -> HTMLCleaner         (noise/hidden/boilerplate removal, BeautifulSoup+lxml)
+      -> TextExtractor       (typed blocks + heading breadcrumbs)
+      -> BlockChunker        (a langchain_text_splitters.TextSplitter subclass)
+      -> chunk rows           (visible to the UI immediately, embedding NULL)
+      -> EmbeddingService    (LangChain Gemini embeddings, batched + throttled)
+      -> vectors + status     (completed | partial | failed, derived from reality)
+
+Design points that matter for reliability:
+
+* **The HTTP request only does the cheap work.** Cleaning + chunking is
+  milliseconds and stays inline, so ``POST /api/ingest`` always returns a job id
+  fast; embedding (the slow, quota-bound part) runs as a task.
+* **Progress is in the database**, not in files, so the UI can poll, a restart can
+  reconcile, and Docker needs no extra volume.
+* **Per-batch failure isolation**: one bad chunk marks that chunk failed, the rest
+  still index. ``PARTIAL`` is an honest state, and better than failing a 300-chunk
+  page because chunk 47 timed out.
+* **Dedupe by content hash** as well as URL: saving the same article from two links
+  must not double the corpus.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.core.exceptions import NotFoundError, ValidationError
+from app.core.logging import get_logger, log_data
+from app.db.database import db_call, session_scope
+from app.models import Document, DocumentChunk, IngestionJob, IngestionStatus, JobStatus
+from app.services import documents as document_repo
+from app.services.chunking.splitter import BlockChunker
+from app.services.cleaning.html_cleaner import HTMLCleaner
+from app.services.cleaning.text_extractor import TextExtractor
+from app.services.embedding.service import active_vector_space, get_embedding_provider
+from app.services.ingestion import fetcher
+
+logger = get_logger(__name__)
+
+_cleaner: HTMLCleaner | None = None
+_extractor: TextExtractor | None = None
+_chunker: BlockChunker | None = None
+
+
+def _components() -> tuple[HTMLCleaner, TextExtractor, BlockChunker]:
+    """
+    Module-level singletons: parser setup has a real cost and these are stateless.
+
+    Built into locals and published only after *all three* succeed, so a bad
+    configuration (e.g. a chunker that raises at construction) can never leave a
+    half-populated cache where later calls receive ``None`` components.
+    """
+    global _cleaner, _extractor, _chunker
+    if _cleaner is None or _extractor is None or _chunker is None:
+        cleaner, extractor, chunker = HTMLCleaner(), TextExtractor(), BlockChunker()
+        _cleaner, _extractor, _chunker = cleaner, extractor, chunker
+    return _cleaner, _extractor, _chunker
+
+
+@dataclass
+class PreparedDocument:
+    """Result of the synchronous half of ingestion."""
+
+    document_id: str
+    job_id: str | None
+    status: str
+    chunk_count: int
+    created: bool = False
+    duplicate_of: str | None = None
+    warnings: list[str] = field(default_factory=list)
+    stats: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "document_id": self.document_id,
+            "job_id": self.job_id,
+            "status": self.status,
+            "chunk_count": self.chunk_count,
+            "created": self.created,
+            "duplicate_of": self.duplicate_of,
+            "warnings": self.warnings,
+            "stats": self.stats,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# stage 1: prepare (sync CPU work, runs inside the request)
+# --------------------------------------------------------------------------- #
+
+
+def prepare_document(
+    *,
+    url: str,
+    title: str | None = None,
+    html: str | None = None,
+    text: str | None = None,
+    source: str = "extension",
+    tags: Sequence[str] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> PreparedDocument:
+    """
+    Clean, extract, chunk and persist a document (embeddings still pending).
+
+    Provide either ``html`` (a page) or ``text`` (a note/markdown paste).
+    """
+    if not (html or text):
+        raise ValidationError("Either html_content or text is required")
+    if html and len(html) > settings.max_html_chars:
+        raise ValidationError(
+            f"html_content is {len(html)} chars, above MAX_HTML_CHARS={settings.max_html_chars}"
+        )
+
+    cleaner, extractor, chunker = _components()
+    started = time.perf_counter()
+    warnings: list[str] = []
+
+    if html:
+        cleaned = cleaner.clean(html)
+        extracted = extractor.extract_html(cleaned.html)
+        blocks, body = extracted.blocks, extracted.markdown
+        derived_title = (title or cleaned.title or "").strip() or None
+        meta = {
+            "description": cleaned.description,
+            "site_name": cleaned.site_name,
+            "author": cleaned.author,
+            "language": cleaned.language,
+            "published_at": cleaned.published_at,
+        }
+        stats: dict[str, Any] = {"cleaning": cleaned.stats, "extraction": extracted.stats}
+    else:
+        # Pasted note / markdown: no HTML to clean, so synthesise paragraph blocks.
+        body = (text or "").strip()
+        blocks, extracted = _blocks_from_text(body), None
+        derived_title = (title or body.splitlines()[0][:120]).strip() or "Untitled note"
+        meta, stats = {}, {}
+        warnings.append("plain-text ingestion: no HTML structure to preserve")
+
+    if not body or len(body.strip()) < 40:
+        # Nothing worth indexing - fail with an actionable message instead of
+        # storing an empty document the user can neither search nor understand.
+        raise ValidationError(
+            "No readable content could be extracted from this page. It is probably "
+            "JavaScript-rendered or login-only: scroll to the bottom, wait for it to "
+            "finish loading, then save again - or paste the text directly."
+        )
+
+    chunks = chunker.chunk_blocks(blocks, document_title=derived_title, document_url=url)
+    if not chunks:
+        raise ValidationError("Content was extracted but produced no indexable chunks")
+
+    content_hash = document_repo.hash_content(body)
+
+    with session_scope() as session:
+        # Cross-URL duplicate: same text, different link. Report it, keep the first.
+        existing_same_content = session.scalar(select(Document).where(Document.content_hash == content_hash))
+        document, created = document_repo.upsert_from_page(
+            session,
+            url=url,
+            title=derived_title or "Untitled",
+            html=html or "",
+            source=source,
+            text=body,
+            extraction_stats={**stats, "prepared_ms": round((time.perf_counter() - started) * 1000, 1)},
+            tags=tags,
+            **{k: v for k, v in meta.items() if v is not None},
+        )
+        if existing_same_content is not None and str(existing_same_content.id) != str(document.id):
+            warnings.append(
+                f"identical content already saved as document {existing_same_content.id}; re-saved under this URL"
+            )
+        if metadata:
+            merged = dict(document.extra_metadata or {})
+            merged.update(metadata)
+            document.extra_metadata = merged
+
+        document_repo.insert_chunks(
+            session,
+            document.id,
+            [
+                {
+                    "chunk_index": chunk.chunk_index,
+                    "content": chunk.content,
+                    "heading_path": chunk.heading_path,
+                    "block_type": chunk.block_type,
+                    "token_estimate": chunk.token_estimate,
+                    "char_count": chunk.char_count,
+                }
+                for chunk in chunks
+            ],
+        )
+        job = document_repo.create_job(
+            session,
+            document,
+            total_chunks=len(chunks),
+            options={
+                "chunker": "BlockChunker",
+                "blocks": len(blocks),
+                "source_kind": "html" if html else "text",
+                # Which embedding space these vectors belong to. Recorded at prepare
+                # time (the label is derived from settings, no network needed) so the
+                # stale-corpus check in /api/providers can tell "re-index me" from
+                # "already current" after a provider/model/dimension change. Old jobs
+                # simply have no label, which the check reports as unknown rather than
+                # nagging about a corpus it cannot classify.
+                "embedding": active_vector_space(),
+            },
+        )
+        document_id, job_id = str(document.id), str(job.id)
+
+    logger.info(
+        "document prepared",
+        extra=log_data(
+            document_id=document_id,
+            job_id=job_id,
+            chunks=len(chunks),
+            words=sum(c.token_estimate for c in chunks) // 2,
+            ms=round((time.perf_counter() - started) * 1000, 1),
+        ),
+    )
+    return PreparedDocument(
+        document_id=document_id,
+        job_id=job_id,
+        status=IngestionStatus.PROCESSING.value,
+        chunk_count=len(chunks),
+        created=created,
+        warnings=warnings,
+        stats=stats,
+    )
+
+
+def _blocks_from_text(text: str) -> list[Any]:
+    """
+    Plain text / markdown -> extractor-compatible blocks.
+
+    Split on blank lines; fenced code blocks and headings are typed so the
+    chunker treats them correctly (code is never sentence-split).
+    """
+    from app.services.cleaning.text_extractor import ContentBlock
+
+    blocks: list[ContentBlock] = []
+    for para in [p.strip() for p in re.split(r"\n[ \t]*\n", text or "") if p.strip()]:
+        if para.startswith("```"):
+            body = para.strip("`").strip()
+            blocks.append(ContentBlock(text=body, block_type="code", index=len(blocks)))
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.*)$", para.splitlines()[0])
+        if heading and len(para.splitlines()) <= 2:
+            blocks.append(
+                ContentBlock(
+                    text=heading.group(2).strip(),
+                    block_type="heading",
+                    heading_level=len(heading.group(1)),
+                    index=len(blocks),
+                )
+            )
+            continue
+        blocks.append(ContentBlock(text=para, block_type="paragraph", index=len(blocks)))
+    return blocks
+
+
+# --------------------------------------------------------------------------- #
+# stage 2: embed (async, runs as a background task)
+# --------------------------------------------------------------------------- #
+
+
+async def run_embedding_job(job_id: str, document_id: str) -> dict[str, Any]:
+    """
+    Embed every chunk of a document and store the vectors.
+
+    Safe to run as a fire-and-forget ``asyncio.create_task``: nothing it does can
+    raise into the request path, and it always leaves a terminal job status.
+    """
+    provider = await get_embedding_provider()
+    started = time.perf_counter()
+    embedded = 0
+    failed: list[dict[str, Any]] = []
+
+    with session_scope() as session:
+        job = session.get(IngestionJob, _uuid(job_id))
+        if job is None:
+            raise NotFoundError(f"Job {job_id} not found")
+        pending = session.execute(
+            select(DocumentChunk.chunk_index, DocumentChunk.content)
+            .where(DocumentChunk.document_id == _uuid(document_id))
+            .order_by(DocumentChunk.chunk_index)
+        ).all()
+
+    if not pending:
+        await db_call(_finish, job_id, document_id, 0, 0, JobStatus.FAILED.value, "no chunks to embed")
+        return {"status": "failed", "reason": "no chunks"}
+
+    texts = [row[1] for row in pending]
+    indices = [int(row[0]) for row in pending]
+
+    # Title/heading hints must match how chunks were built, so recompute the same
+    # prefix the chunker used rather than trusting a copy.
+    with session_scope() as session:
+        document = document_repo.get(session, document_id)
+        title = document.title if document else None
+        headings = dict(
+            session.execute(
+                select(DocumentChunk.chunk_index, DocumentChunk.heading_path).where(
+                    DocumentChunk.document_id == _uuid(document_id)
+                )
+            ).all()
+        )
+
+    embed_inputs = [
+        _with_heading(title, headings.get(index), text) for index, text in zip(indices, texts, strict=True)
+    ]
+    batch = max(1, settings.embedding_batch_size)
+    batches = [
+        (indices[i : i + batch], embed_inputs[i : i + batch]) for i in range(0, len(embed_inputs), batch)
+    ]
+
+    logger.info(
+        "embedding job started",
+        extra=log_data(
+            job_id=job_id, document_id=document_id, chunks=len(embed_inputs), batches=len(batches)
+        ),
+    )
+
+    for position, (batch_indices, batch_texts) in enumerate(batches, start=1):
+        try:
+            # ``titles`` is passed for providers that accept a per-document title hint,
+            # but it is not load-bearing here: every input already carries the
+            # title/heading prefix (see _with_heading), and gemini-embedding-001
+            # ignores the separate hint. Kept because it is free and it documents
+            # intent for other providers.
+            vectors = await provider.embed_documents(batch_texts, titles=[title or ""] * len(batch_texts))
+        except Exception as exc:  # noqa: BLE001 - one bad batch must not kill the job
+            logger.error(
+                "embedding batch failed",
+                extra=log_data(job_id=job_id, batch=position, error=str(exc)[:300]),
+            )
+            failed.extend({"index": i, "error": str(exc)[:300]} for i in batch_indices)
+            continue
+
+        pairs = list(zip(batch_indices, vectors, strict=True))
+        await db_call(_store_batch, document_id, pairs)
+        embedded += len(pairs)
+        await db_call(_progress, job_id, embedded, len(failed))
+        logger.debug(
+            "embedding batch stored",
+            extra=log_data(job_id=job_id, batch=position, of=len(batches), stored=len(pairs)),
+        )
+
+    status = await db_call(_finish, job_id, document_id, embedded, len(failed), None, None, failed)
+    duration = round((time.perf_counter() - started) * 1000, 1)
+    logger.info(
+        "embedding job finished",
+        extra=log_data(job_id=job_id, status=status, embedded=embedded, failed=len(failed), ms=duration),
+    )
+    return {"status": status, "embedded": embedded, "failed": len(failed), "duration_ms": duration}
+
+
+def _with_heading(title: str | None, heading_path: str | None, content: str) -> str:
+    """Rebuild the chunker's embedding prefix (title + section breadcrumb)."""
+    prefix = "\n".join(bit for bit in (title, heading_path) if bit)
+    return f"{prefix}\n\n{content}" if prefix else content
+
+
+def _store_batch(session: Any, document_id: str, pairs: list[tuple[int, Sequence[float]]]) -> int:
+    return document_repo.set_embeddings(session, document_id, pairs)
+
+
+def _progress(session: Any, job_id: str, embedded: int, failed: int) -> None:
+    document_repo.update_job_progress(session, job_id, embedded=embedded, failed=failed)
+
+
+def _finish(
+    session: Any,
+    job_id: str,
+    document_id: str,
+    embedded: int,
+    failed_count: int,
+    forced_status: str | None,
+    forced_error: str | None,
+    error_details: list[dict[str, Any]] | None = None,
+) -> str:
+    """Close the job, then derive the *document* status from what is really stored."""
+    if forced_status:
+        document_repo.update_job_progress(
+            session, job_id, status=forced_status, error=forced_error, embedded=embedded, failed=failed_count
+        )
+        document_repo.set_status(session, document_id, IngestionStatus.FAILED.value, forced_error)
+        return forced_status
+
+    total = embedded + failed_count
+    ratio = embedded / total if total else 0.0
+    if ratio >= 1.0:
+        status = JobStatus.COMPLETED.value
+    elif ratio >= settings.min_embedded_ratio:
+        status = JobStatus.PARTIAL.value
+    else:
+        status = JobStatus.FAILED.value
+    document_repo.update_job_progress(
+        session,
+        job_id,
+        status=status,
+        embedded=embedded,
+        failed=failed_count,
+        error=forced_error
+        or (f"{failed_count}/{total} chunks could not be embedded" if failed_count else None),
+        error_details=error_details or [],
+    )
+    return document_repo.finalize(session, document_id)
+
+
+# --------------------------------------------------------------------------- #
+# task scheduling
+# --------------------------------------------------------------------------- #
+
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def schedule_embedding_job(job_id: str, document_id: str) -> asyncio.Task[Any]:
+    """
+    Fire the embedding job on the running loop and keep a strong reference.
+
+    ``asyncio.create_task`` alone is not enough: without a stored reference the
+    task can be garbage-collected mid-flight (the docs warn about exactly this),
+    so tasks are parked in a module-level set and discarded when done.
+    """
+
+    async def _guarded() -> None:
+        try:
+            await run_embedding_job(job_id, document_id)
+        except Exception:
+            logger.exception("background embedding job crashed")
+            with session_scope() as session:
+                try:
+                    document_repo.set_status(
+                        session, document_id, IngestionStatus.FAILED.value, "embedding task crashed"
+                    )
+                    document_repo.update_job_progress(
+                        session, job_id, status=JobStatus.FAILED.value, error="embedding task crashed"
+                    )
+                except Exception:  # pragma: no cover
+                    logger.exception("could not record ingestion failure")
+
+    task = asyncio.get_running_loop().create_task(_guarded(), name=f"embed-{job_id[:8]}")
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
+
+
+async def await_pending_jobs(timeout: float = 30.0) -> None:
+    """Used by tests and graceful shutdown to let jobs finish."""
+    if not _BACKGROUND_TASKS:
+        return
+    await asyncio.wait_for(asyncio.gather(*list(_BACKGROUND_TASKS), return_exceptions=True), timeout=timeout)
+
+
+async def ingest_url(url: str, *, tags: Sequence[str] | None = None) -> PreparedDocument:
+    """Server-side fetch + prepare (``POST /api/ingest/url``)."""
+    html, fetched_title = await fetcher.fetch_html(url)
+    prepared = prepare_document(url=url, title=fetched_title, html=html, source="url_fetch", tags=tags)
+    if prepared.job_id:
+        schedule_embedding_job(prepared.job_id, prepared.document_id)
+    return prepared
+
+
+async def ingest_html(payload: dict[str, Any]) -> PreparedDocument:
+    """Extension entry point: prepare inline, then embed in the background."""
+    url = (payload.get("url") or "").strip()
+    if not url:
+        raise ValidationError("url is required")
+    prepared = prepare_document(
+        url=url,
+        title=payload.get("title"),
+        html=payload.get("html_content"),
+        text=payload.get("text"),
+        source=payload.get("source") or "extension",
+        tags=payload.get("tags"),
+        metadata=payload.get("metadata"),
+    )
+    if prepared.job_id:
+        schedule_embedding_job(prepared.job_id, prepared.document_id)  # type: ignore[arg-type]
+    return prepared
+
+
+def reingest_text(*, document_id: str, url: str, title: str | None, text: str) -> PreparedDocument:
+    """
+    Re-chunk a document's stored text (used by ``POST /api/documents/{id}/reindex``).
+
+    Runs synchronously inside the caller's request so the row state and the job
+    record are committed before the response; only embedding is deferred.
+    """
+    return prepare_document(url=url, title=title, text=text, source="reindex")
+
+
+def _uuid(value: str) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))

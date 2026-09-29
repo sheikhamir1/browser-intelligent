@@ -1,0 +1,146 @@
+"""Document + chunk schemas (``/api/documents*``)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import Field, field_validator
+
+from app.schemas.common import ApiModel, ResponseModel, clean_tags
+
+IngestionStatusValue = Literal["queued", "processing", "completed", "partial", "failed"]
+
+
+class DocumentResponse(ResponseModel):
+    """Library row. Deliberately does NOT include chunk text (see /preview)."""
+
+    id: uuid.UUID
+    url: str
+    normalized_url: str
+    title: str
+    description: str | None = None
+    site_name: str | None = None
+    author: str | None = None
+    language: str | None = None
+    source: str = "extension"
+    ingestion_status: IngestionStatusValue
+    error_message: str | None = None
+    chunk_count: int = 0
+    word_count: int = 0
+    char_count: int = 0
+    reading_minutes: int = 0
+    tags: list[str] = Field(default_factory=list)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    #: Most recent ingestion job status, folded in so the UI needs one request.
+    job: JobSummary | None = None
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _from_metadata(cls, value: Any, info: Any) -> list[str]:
+        # ``tags`` is not a column: it lives in Document.metadata JSONB. The router
+        # passes the ORM object, so pull it out here rather than in every caller.
+        if isinstance(value, list):
+            return [str(v) for v in value]
+        extra = info.data.get("extra_metadata") if hasattr(info, "data") else None
+        if isinstance(extra, dict):
+            return [str(v) for v in (extra.get("tags") or [])]
+        return []
+
+
+class JobSummary(ResponseModel):
+    id: uuid.UUID
+    status: Literal["pending", "running", "completed", "partial", "failed", "cancelled"]
+    total_chunks: int = 0
+    embedded_chunks: int = 0
+    failed_chunks: int = 0
+    percent: float = 0.0
+    error_message: str | None = None
+
+
+class DocumentListResponse(ResponseModel):
+    items: list[DocumentResponse] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 50
+    offset: int = 0
+    counts: dict[str, int] = Field(default_factory=dict, description="Rows per ingestion status")
+
+
+class ChunkResponse(ResponseModel):
+    id: uuid.UUID
+    chunk_index: int
+    content: str
+    heading_path: str | None = None
+    block_type: str = "paragraph"
+    token_estimate: int = 0
+    char_count: int = 0
+    has_embedding: bool = False
+
+
+class DocumentPreviewResponse(ResponseModel):
+    """Full text (as chunks) for the reader drawer."""
+
+    document: DocumentResponse
+    chunks: list[ChunkResponse] = Field(default_factory=list)
+    total_chunks: int = 0
+    limit: int = 100
+    offset: int = 0
+    extraction_stats: dict[str, Any] = Field(default_factory=dict)
+
+
+class DocumentUpdateRequest(ApiModel):
+    tags: list[str] | None = Field(default=None, max_length=12)
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, value: Any) -> list[str] | None:
+        return clean_tags(value) if value is not None else None
+
+
+class DocumentDeleteResponse(ResponseModel):
+    deleted: list[uuid.UUID] = Field(default_factory=list)
+    count: int = 0
+    failed: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SearchRequest(ApiModel):
+    """Semantic/hybrid search without generation (fast, no tokens)."""
+
+    query: str = Field(min_length=1, max_length=2000)
+    top_k: int = Field(default=6, ge=1, le=50)
+    documents: list[uuid.UUID] | None = Field(default=None, max_length=200)
+    hybrid: bool | None = None
+    rerank: bool | None = None
+    min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class SearchHit(ResponseModel):
+    chunk_id: uuid.UUID
+    document_id: uuid.UUID
+    chunk_index: int
+    title: str
+    url: str
+    heading_path: str | None = None
+    snippet: str
+    content: str | None = None
+    similarity: float = 0.0
+    keyword_score: float = 0.0
+    fused_score: float = 0.0
+    rank: int = 0
+    rerank_score: float | None = None
+    matched_by: list[str] = Field(default_factory=list)
+
+
+class SearchResponse(ResponseModel):
+    query: str
+    effective_query: str
+    hits: list[SearchHit] = Field(default_factory=list)
+    count: int = 0
+    strategy: str = "hybrid"
+    timing_ms: dict[str, float] = Field(default_factory=dict)
+    notes: list[str] = Field(default_factory=list)
+
+
+DocumentResponse.model_rebuild()

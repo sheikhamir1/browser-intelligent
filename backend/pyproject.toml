@@ -1,0 +1,57 @@
+# Backend project config: pytest + ruff (no build step needed for FastAPI).
+[project]
+name = "browser-intelligence-rag-backend"
+version = "2.0.0"
+description = "Local-first RAG over saved web pages (FastAPI + LangChain + pgvector)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+# `app` is importable when pytest runs from the backend directory (as the README does).
+pythonpath = ["."]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q --strict-markers --disable-warnings"
+# Async tests run on asyncio's default loop fixture provided by pytest-asyncio.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: requires a running PostgreSQL + pgvector (see README, 'Run the tests')",
+    "live: hits the real Gemini API (needs GOOGLE_API_KEY; skipped otherwise)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:readability.*",
+    "ignore:Direct use of automatic function calling.*",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+# Quality gates we actually want enforced; docstrings/naming kept as warnings.
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF", "ASYNC", "BLE"]
+ignore = [
+    "E501",     # line length handled by the formatter; long comments are fine
+    "B008",     # FastAPI's Depends() default is idiomatic
+    "RUF012",   # class-level literals in Pydantic models are expected
+    "SIM108",   # ternary preference hurts comment-heavy code
+    "RUF001",   # we deliberately use typographic punctuation (› “ ” ·) in strings
+    "RUF002",   # ... and in comments
+    "SIM105",   # contextlib.suppress hides *why* an error is ignored; try/except is commented
+    # ``str, Enum`` is kept over StrEnum on purpose: SQLAlchemy binds the member and
+    # several call sites rely on ``.value`` when writing to VARCHAR columns.
+    "UP042",
+    # Our public helpers take a timeout argument by design (SSE heartbeats, job drain),
+    # so "use a scope-based timeout instead" does not apply here.
+    "ASYNC109",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests read better with the expectation on the left, and they intentionally
+# construct odd inputs; both rules fight the reader here.
+"tests/*" = ["S101", "ANN", "PLR2004", "SIM300", "B017", "RUF043", "BLE001"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]

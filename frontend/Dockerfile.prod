@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Frontend image - PRODUCTION build served by nginx.
+#
+# Stage 1 compiles the SPA (`vite build` -> dist/). Stage 2 is plain nginx, which
+# serves the static files AND reverse-proxies /api to the api container, so the
+# whole app is one origin on one port: no CORS, no VITE_API_URL, no dev proxy.
+#
+# `VITE_API_URL` is intentionally NOT set at build time: the shipped bundle talks
+# to relative /api paths, which is what makes the same image work behind any host.
+# =============================================================================
+FROM node:20-alpine AS build
+WORKDIR /app
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build && npm prune --omit=dev
+
+FROM nginx:1.27-alpine AS runtime
+# SPA routing + SSE-safe /api proxying. `envsubst` is not needed: the upstream is a
+# compose service name, resolved by Docker's DNS at connect time.
+COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -q -O - http://127.0.0.1:3000/ >/dev/null 2>&1 || exit 1

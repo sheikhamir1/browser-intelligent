@@ -1,0 +1,239 @@
+"""
+Document management endpoints (``/api/documents``).
+
+All handlers are plain ``def`` (sync): they only touch the database, and FastAPI
+runs them on its threadpool, which keeps the event loop free for active SSE
+streams and background embedding jobs.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlalchemy import delete, select
+
+from app.api.deps import SessionDep
+from app.api.serializers import chunk_payload, document_payload
+from app.core.exceptions import ConflictError, NotFoundError
+from app.core.logging import get_logger, log_data
+from app.db.database import session_scope
+from app.models import DocumentChunk, IngestionStatus
+from app.schemas.document import (
+    DocumentDeleteResponse,
+    DocumentListResponse,
+    DocumentPreviewResponse,
+    DocumentUpdateRequest,
+)
+from app.schemas.ingest import IngestResponse
+from app.services import documents as document_repo
+from app.services.ingestion import pipeline
+
+router = APIRouter(prefix="/documents", tags=["documents"])
+
+logger = get_logger(__name__)
+
+
+@router.get("", response_model=DocumentListResponse, summary="List saved documents")
+def list_documents(
+    session: SessionDep,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    q: str | None = Query(None, max_length=200, description="Search title/URL/site/tags"),
+    status_filter: str | None = Query(
+        None, alias="status", description="queued|processing|completed|partial|failed"
+    ),
+    sort: str = Query("newest", pattern="^(newest|oldest|title|chunks|words)$"),
+    tags: list[str] | None = Query(
+        None, description="Filter by tag; repeatable, and commas are accepted too (?tags=a,b)"
+    ),
+) -> DocumentListResponse:
+    page = document_repo.list_documents(
+        session,
+        limit=limit,
+        offset=offset,
+        query=q,
+        status=status_filter,
+        sort=sort,
+        tags=[t.strip() for raw in (tags or []) for t in raw.split(",") if t.strip()],
+    )
+    items = [
+        document_payload(document, job=document_repo.latest_job_for_document(session, document.id))
+        for document in page.items
+    ]
+    return DocumentListResponse(
+        items=items,  # type: ignore[arg-type]
+        total=page.total,
+        limit=limit,
+        offset=offset,
+        counts=document_repo.status_counts(session),
+    )
+
+
+@router.post(
+    "/{document_id}/reindex",
+    response_model=IngestResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Re-run cleaning, chunking and embedding for a document",
+)
+async def reindex_document(document_id: uuid.UUID) -> IngestResponse:
+    """
+    Re-index from the *stored* chunk text (no re-fetch, so it works offline too).
+
+    Use after changing CHUNK_SIZE_WORDS, the embedding model, or the cleaner: the
+    old chunks are deleted first, so the index never holds two versions of a page.
+
+    Why this handler is ``async def`` and does its own transaction scoping: an
+    earlier version deleted the chunks with the request's ``get_db`` session and
+    handed the embedding job to ``BackgroundTasks``. Starlette runs background
+    tasks before that session is committed, so the job's first ``UPDATE documents``
+    waited on the row lock held by the request that spawned it - a guaranteed
+    self-deadlock (the request sat until statement_timeout, then 500). Now the
+    delete is committed by its own scope, and the job is started with
+    :func:`pipeline.schedule_embedding_job` on the event loop, which is also what
+    shutdown drains.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    try:
+        prepared = await run_in_threadpool(_reindex_prepare, document_id)
+    except (NotFoundError, HTTPException):
+        raise
+    except Exception as exc:
+        logger.exception("reindex failed", extra=log_data(document_id=str(document_id), error=str(exc)[:200]))
+        raise HTTPException(status_code=500, detail=f"Re-index failed: {exc}") from exc
+
+    if prepared is None:
+        # Nothing to rebuild from: the document exists but its chunks are empty
+        # (e.g. ingestion failed before any chunk was written). 409 because the
+        # *state* of the resource is the problem, not the request itself.
+        raise ConflictError("No stored text to re-index - re-save the page instead")
+    if prepared.job_id:
+        pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
+    return IngestResponse(
+        document_id=uuid.UUID(prepared.document_id),
+        job_id=uuid.UUID(prepared.job_id) if prepared.job_id else None,
+        status=prepared.status,  # type: ignore[arg-type]
+        chunk_count=prepared.chunk_count,
+        created=False,
+        warnings=prepared.warnings,
+        stats=prepared.stats,
+        poll_url=f"/api/ingest/status/{prepared.job_id}" if prepared.job_id else None,
+    )
+
+
+def _reindex_prepare(document_id: uuid.UUID) -> pipeline.PreparedDocument | None:
+    """
+    Stage 1 of a re-index, in one committed transaction.
+
+    Reads the stored chunk text, drops the old rows and marks the document
+    ``processing``. Returns ``None`` when there is nothing to rebuild from. The
+    re-chunking itself happens afterwards (in :func:`pipeline.reingest_text`, which
+    opens its own session) - deliberately *outside* this block, so two transactions
+    never write the same document at once.
+    """
+    with session_scope() as session:
+        document = document_repo.get(session, document_id)
+        if document is None:
+            raise NotFoundError(f"Document {document_id} not found")
+        stored_text = "\n\n".join(
+            text
+            for text in session.scalars(
+                select(DocumentChunk.content)
+                .where(DocumentChunk.document_id == document.id)
+                .order_by(DocumentChunk.chunk_index)
+            ).all()
+        )
+        if not stored_text.strip():
+            return None
+        url, title = document.url, document.title
+        session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
+        document.ingestion_status = IngestionStatus.PROCESSING.value
+        document.chunk_count = 0
+        session.flush()
+
+    return pipeline.reingest_text(document_id=str(document_id), url=url, title=title, text=stored_text)
+
+
+@router.get("/stats/summary", summary="Corpus counters grouped by status")
+def summary(session: SessionDep) -> dict[str, Any]:
+    stats = document_repo.stats(session)
+    return {
+        key: (value.isoformat() if hasattr(value, "isoformat") else value) for key, value in stats.items()
+    }
+
+
+@router.get("/{document_id}", response_model=dict, summary="One document (with its latest job)")
+def get_document(document_id: uuid.UUID, session: SessionDep) -> dict:
+    document = document_repo.get(session, document_id)
+    if document is None:
+        raise NotFoundError(f"Document {document_id} not found")
+    return document_payload(
+        document, job=document_repo.latest_job_for_document(session, document_id), include_stats=True
+    )
+
+
+@router.get(
+    "/{document_id}/preview",
+    response_model=DocumentPreviewResponse,
+    summary="Chunked text of a document (reader drawer)",
+)
+def preview_document(
+    document_id: uuid.UUID,
+    session: SessionDep,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> DocumentPreviewResponse:
+    document = document_repo.get(session, document_id)
+    if document is None:
+        raise NotFoundError(f"Document {document_id} not found")
+    chunks, total = document_repo.list_chunks(session, document_id, limit=limit, offset=offset)
+    return DocumentPreviewResponse(
+        document=document_payload(document, include_stats=True),  # type: ignore[arg-type]
+        chunks=[chunk_payload(chunk) for chunk in chunks],  # type: ignore[arg-type]
+        total_chunks=total,
+        limit=limit,
+        offset=offset,
+        extraction_stats=document.extraction_stats or {},
+    )
+
+
+@router.patch("/{document_id}", response_model=dict, summary="Update document tags")
+def update_document(document_id: uuid.UUID, payload: DocumentUpdateRequest, session: SessionDep) -> dict:
+    document = document_repo.get(session, document_id)
+    if document is None:
+        raise NotFoundError(f"Document {document_id} not found")
+    if payload.tags is not None:
+        document_repo.replace_tags(session, document_id, payload.tags)
+        session.commit()
+        document = document_repo.get(session, document_id)
+    return document_payload(document, include_stats=True)  # type: ignore[arg-type]
+
+
+@router.delete(
+    "/{document_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a document and its chunks"
+)
+def delete_document(document_id: uuid.UUID, session: SessionDep, response: Response) -> None:
+    if not document_repo.delete_document(session, document_id):
+        raise NotFoundError(f"Document {document_id} not found")
+    response.status_code = status.HTTP_204_NO_CONTENT
+
+
+@router.post("/delete", response_model=DocumentDeleteResponse, summary="Delete many documents at once")
+def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteResponse:
+    """Body: ``{"ids": ["<uuid>", ...]}``. Chunks/vectors cascade with the row."""
+    from app.core.exceptions import ValidationError
+
+    raw = payload.get("ids") or []
+    if not isinstance(raw, list) or not raw:
+        raise ValidationError("'ids' must be a non-empty array of document UUIDs")
+    ids: list[uuid.UUID] = []
+    failed: list[dict[str, Any]] = []
+    for value in raw[:500]:
+        try:
+            ids.append(uuid.UUID(str(value)))
+        except (ValueError, TypeError):
+            failed.append({"id": str(value), "error": "not a UUID"})
+    deleted = document_repo.delete_many(session, ids)
+    return DocumentDeleteResponse(deleted=ids[:deleted], count=deleted, failed=failed)  # type: ignore[arg-type]

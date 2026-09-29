@@ -1,0 +1,88 @@
+# =============================================================================
+# "Deploy it like a real app" stack: built SPA served by nginx + API + Postgres.
+# One origin, one port, no dev servers, no bind mounts, no reload.
+#
+#   cp .env.example .env                 # fill in GOOGLE_API_KEY
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   open http://localhost:3000           # app, /docs, and /api all from here
+#
+# Then point the Chrome extension at http://localhost:3000 (its options page),
+# because nginx proxies /api to the api container - the API no longer needs its own
+# port, and CORS stays irrelevant.
+#
+# Uses the same Postgres volume as docker-compose.yml, so data saved while
+# developing is still there when you switch files. To go back:
+#   docker compose -f docker-compose.prod.yml down      (keeps the volume)
+# =============================================================================
+
+name: browser-intelligence-rag-prod
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: bi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-browser_intelligence}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-browser_intelligence}"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    # Not published in prod: nothing outside the network should reach the database.
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: bi-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      DATABASE_URL: ""
+      AUTO_INIT_SCHEMA: "true"
+      ENVIRONMENT: production
+      LOG_JSON: "true"
+      ENABLE_API_DOCS: "${ENABLE_API_DOCS:-true}"
+    # No --reload and no volume mounts: the image is the artifact.
+    expose:
+      - "8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/api/health/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.prod
+    container_name: bi-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  pgdata:
+    name: browser-intelligence-pgdata

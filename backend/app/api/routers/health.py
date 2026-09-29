@@ -1,0 +1,244 @@
+"""
+Health, readiness, capabilities and corpus statistics.
+
+Three endpoints with three different meanings, because "is the process up?" and
+"can it answer questions?" are not the same question:
+
+``GET /api/health``        - always 200 if the process is alive; components inline
+``GET /api/health/ready``  - 503 when a *dependency* is broken (proxy/k8s/CI)
+``GET /api/config``        - what the frontend needs to know about this backend
+``GET /api/stats``         - corpus counters for the dashboard
+
+Providers are probed with short timeouts and cached for a few seconds so a
+monitor doing 1 request/second cannot burn your Gemini quota.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Response, status
+from sqlalchemy import text
+
+from app.api.deps import SessionDep
+from app.core.config import settings
+from app.core.logging import get_logger, log_data
+from app.services import documents as document_repo
+from app.services.embedding.service import active_vector_space, get_embedding_provider
+from app.services.providers.llm import active_model_name, llm_healthcheck, resolve_provider
+from app.services.providers.ollama import chat_model as ollama_fast_model
+
+logger = get_logger(__name__)
+router = APIRouter(tags=["health"])
+
+#: Probe cache: /health is scraped, and a live Gemini call costs money.
+_PROBE_TTL_SECONDS = 20.0
+_probe_cache: dict[str, tuple[float, dict]] = {}
+
+
+async def cached_probe(key: str, factory) -> dict:
+    """
+    Run ``factory()`` at most once per TTL window.
+
+    Exposed (not just used here) because ``/api/providers`` reports the same
+    components and must not pay for a second generation/embed just to render a page
+    that is 20 seconds old.
+    """
+    now = time.monotonic()
+    hit = _probe_cache.get(key)
+    if hit and now - hit[0] < _PROBE_TTL_SECONDS:
+        return {**hit[1], "cached": True}
+    value = await factory()
+    _probe_cache[key] = (now, value)
+    return value
+
+
+#: Back-compatible alias for the previous private name.
+_cached = cached_probe
+
+
+def clear_probe_cache() -> None:
+    """
+    Forget all cached component probes.
+
+    Called when the provider configuration changes at runtime: a probe of the OLD
+    provider that is 5 seconds old would otherwise be served as the status of the
+    NEW one, which is worse than no cache at all.
+    """
+    _probe_cache.clear()
+
+
+def _database_check(session) -> dict:
+    try:
+        row = (
+            session.execute(
+                text(
+                    """
+                SELECT (SELECT extversion FROM pg_extension WHERE extname='vector') AS pgvector,
+                       (SELECT count(*) FROM documents) AS documents,
+                       (SELECT count(*) FROM document_chunks) AS chunks,
+                       (SELECT count(*) FROM document_chunks WHERE embedding IS NOT NULL) AS embedded
+                """
+                )
+            )
+            .mappings()
+            .first()
+        )
+        return {
+            "ok": True,
+            "pgvector": (row or {}).get("pgvector"),
+            "documents": (row or {}).get("documents"),
+            "chunks": (row or {}).get("chunks"),
+            "embedded_chunks": (row or {}).get("embedded"),
+        }
+    except Exception as exc:  # noqa: BLE001 - a health check never raises
+        logger.warning("database health check failed", extra=log_data(error=str(exc)[:200]))
+        return {"ok": False, "error": str(exc)[:200]}
+
+
+async def _embedding_check() -> dict:
+    try:
+        provider = await get_embedding_provider()
+        info = await asyncio.wait_for(provider.healthcheck(), timeout=20)
+        return {"ok": True, **info}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:240]}
+
+
+@router.get("/health", summary="Liveness + component status")
+async def health(session: SessionDep) -> dict:
+    db = _database_check(session)
+    embedding = await cached_probe("embedding", _embedding_check)
+    llm = await cached_probe("llm", llm_healthcheck)
+    return {
+        "status": "ok" if db["ok"] else "degraded",
+        "version": settings.app_version,
+        "environment": settings.environment,
+        "time": datetime.now(UTC).isoformat(),
+        "checks": {
+            "database": db,
+            "embeddings": embedding,
+            "llm": llm,
+        },
+    }
+
+
+@router.get("/health/ready", summary="Readiness probe (503 when dependencies are down)")
+async def ready(session: SessionDep, response: Response) -> dict:
+    db = _database_check(session)
+    embedding = await cached_probe("embedding", _embedding_check)
+    if not db["ok"] or not embedding.get("ok"):
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return {
+        "ready": bool(db["ok"] and embedding.get("ok")),
+        "database": db["ok"],
+        "embeddings": embedding.get("ok"),
+        "detail": None if db["ok"] else db.get("error"),
+    }
+
+
+@router.get("/health/live", summary="Liveness probe only (never touches dependencies)")
+async def live() -> dict:
+    return {"alive": True, "time": datetime.now(UTC).isoformat()}
+
+
+@router.get("/config", summary="Backend capabilities for the frontend")
+def config() -> dict:
+    """
+    Everything the UI must know to behave correctly, with secrets removed.
+
+    The frontend reads this at boot: model names, limits (so inputs can validate
+    locally) and which quality features are enabled.
+    """
+    from app.api.routers.providers import _chat_description, _embedding_description
+
+    return {
+        "app_name": settings.app_name,
+        "version": settings.app_version,
+        "environment": settings.environment,
+        # The provider matrix, for the Settings page. Additive: "llm" and
+        # "embeddings" below keep their exact historical shape so older clients
+        # (and the extension's version probe) are unaffected. Availability is NOT
+        # part of this response - /api/config is called on every page load and must
+        # stay free of network probes; /api/providers is the one that knows whether
+        # the daemon is up.
+        "providers": {
+            "chat": _chat_description(),
+            "embedding": _embedding_description(),
+            "vector_space": active_vector_space(),
+            "ollama": {
+                "base_url": settings.ollama_base_url,
+                "embedding_base_url": settings.ollama_embedding_url,
+                "llm_model": settings.ollama_llm_model,
+                "fast_model": settings.ollama_fast_model or settings.ollama_llm_model,
+                "embedding_model": settings.ollama_embedding_model,
+                "num_ctx": settings.ollama_num_ctx,
+                "keep_alive": settings.ollama_keep_alive,
+                "timeout_seconds": settings.ollama_timeout_seconds,
+                "embedding_prefixes": settings.ollama_embedding_prefixes,
+                "embedding_dimensions": settings.ollama_embedding_dimensions,
+            },
+        },
+        "llm": {
+            "provider": resolve_provider(),
+            # Model name of the ARM IN USE: an Ollama deployment reporting
+            # "gemini-2.5-flash" here would make the UI lie to the user.
+            "model": active_model_name(),
+            "fast_model": ollama_fast_model(fast=True)
+            if resolve_provider() == "ollama"
+            else settings.gemini_fast_model,
+            "temperature": settings.llm_temperature,
+            "max_tokens": settings.llm_max_tokens,
+            "top_p": settings.llm_top_p,
+            "api_key_configured": bool(settings.google_api_key),
+        },
+        "embeddings": {
+            "provider": getattr(settings, "embedding_provider", None)
+            or ("gemini" if (settings.embedding_api_key or settings.google_api_key) else "local"),
+            "model": settings.embedding_model,
+            "dimension": settings.embedding_dimension,
+            "api_key_configured": bool(settings.embedding_api_key or settings.google_api_key),
+        },
+        "chunking": {
+            "chunk_size_words": settings.chunk_size_words,
+            "chunk_overlap_words": settings.chunk_overlap_words,
+            "chunk_max_chars": settings.chunk_max_chars,
+        },
+        "retrieval": {
+            "top_k": settings.top_k_results,
+            "candidate_k": settings.retrieval_candidate_k,
+            "hybrid_enabled": settings.enable_hybrid_search,
+            "rerank_enabled": settings.enable_reranking,
+            "query_rewrite_enabled": settings.enable_query_rewrite,
+            "min_similarity": settings.min_similarity,
+            "max_chunks_per_document": settings.max_chunks_per_document,
+            "context_token_budget": settings.context_token_budget,
+        },
+        "limits": {
+            "max_html_chars": settings.max_html_chars,
+            "max_message_chars": 8000,
+            "max_tags": 12,
+        },
+        "features": {
+            "ingest_url": True,
+            "ingest_text": True,
+            "bulk_ingest": True,
+            "streaming": True,
+            "conversation_export": True,
+            "document_search": True,
+        },
+    }
+
+
+@router.get("/stats", summary="Corpus + job statistics")
+def stats(session: SessionDep) -> dict:
+    data = document_repo.stats(session)
+    return {
+        **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in data.items()},
+        "embedding_model": settings.embedding_model,
+        "embedding_dimension": settings.embedding_dimension,
+        "llm_model": settings.gemini_llm_model,
+        "unembedded_chunks": int(data.get("chunks", 0) - data.get("chunks_embedded", 0)),
+    }

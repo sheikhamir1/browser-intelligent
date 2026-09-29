@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<!--
+  Popup: the "one click, this page" surface. It never touches the network itself -
+  everything goes through the service worker (see background/service-worker.js for
+  why), so this file is only state + rendering.
+-->
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="utf-8" />
+    <title>Knowledge Base</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <span class="brand">
+        <span id="health-dot" class="dot dot-unknown" title="Checking the backend..."></span>
+        <strong>Knowledge Base</strong>
+      </span>
+      <span class="bar-actions">
+        <a id="open-dashboard" class="icon-btn" href="#" title="Open the dashboard" rel="noreferrer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z" /></svg>
+        </a>
+        <a id="open-options" class="icon-btn" href="#" title="Extension options" rel="noreferrer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm7.4 4a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 1h-5l-.4 2.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z" /></svg>
+        </a>
+      </span>
+    </header>
+
+    <section class="page-card">
+      <p id="page-title" class="page-title">Reading the current tab...</p>
+      <p id="page-meta" class="page-meta"></p>
+      <ul id="page-flags" class="flags" hidden></ul>
+    </section>
+
+    <section class="tags">
+      <label for="tag-input">Tags for this save</label>
+      <input id="tag-input" type="text" placeholder="research, to-read" autocomplete="off" spellcheck="false" />
+      <p class="hint" id="tag-hint"></p>
+    </section>
+
+    <section class="actions">
+      <button id="save-page" class="primary" type="button">
+        <span class="btn-label">Save this page</span>
+        <span class="btn-sub" id="save-page-sub"></span>
+      </button>
+      <div class="row">
+        <button id="save-selection" class="secondary" type="button" disabled>
+          Save selection<span id="sel-count" class="count"></span>
+        </button>
+        <button id="save-tabs" class="secondary" type="button" disabled>
+          Save <span id="tab-count">0</span> tabs
+        </button>
+      </div>
+      <form id="url-form" class="row url-row">
+        <input id="url-input" type="url" placeholder="https://other-site.com/article" spellcheck="false" />
+        <button class="secondary" type="submit">Fetch</button>
+      </form>
+    </section>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section class="history">
+      <header class="history-head">
+        <h2>Recent saves</h2>
+        <button id="refresh" class="link" type="button">Refresh</button>
+        <button id="clear-history" class="link" type="button">Clear</button>
+      </header>
+      <ol id="history-list" class="history-list"></ol>
+      <p id="history-empty" class="hint">Nothing saved yet from this browser.</p>
+    </section>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

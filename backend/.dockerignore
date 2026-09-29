@@ -1,0 +1,12 @@
+# The api image builds from the repo root, so this file is not what filters that
+# context - the root .dockerignore is. It stays here for the standalone build:
+#   docker build -f backend/Dockerfile -t bi-api ./backend
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+.env
+tests/
+*.log

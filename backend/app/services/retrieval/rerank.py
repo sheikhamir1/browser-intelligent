@@ -1,0 +1,164 @@
+"""
+Optional LLM listwise reranking.
+
+Bi/cross-encoders are the usual choice, but they need a local model (hundreds of
+MB, GPU or slow CPU) which fights the "runs anywhere, zero setup" goal. A single
+Gemini call over compact candidate excerpts gets most of the benefit: the model
+sees the question next to every passage at once and can compare them, which is
+precisely the ranking signal a bi-encoder embedding cannot express.
+
+It is therefore **opt-in** (``ENABLE_RERANKING=true``): it costs one extra model
+call (~0.4-1.5 s) and its output is advisory - any parse or provider error falls
+back to the fusion order instead of failing the request.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Sequence
+
+from app.core.logging import get_logger, log_data
+from app.services.providers.llm import get_chat_model, supports_extras
+from app.services.retrieval.search import RetrievedChunk
+from app.utils.text import truncate
+
+logger = get_logger(__name__)
+
+_MAX_CANDIDATES = 16
+_EXCERPT_CHARS = 420
+
+RERANK_SYSTEM = """You are a strict retrieval relevance judge for a personal knowledge base.
+Rank the candidate passages by how well they help ANSWER the question.
+
+Rules:
+- Judge usefulness for answering, not topical similarity.
+- A passage that states a fact, number, step, or definition the answer needs is highly relevant.
+- A passage that merely shares words with the question but says nothing useful is NOT relevant.
+- Rate 0-10. Use the full range; 0 means "irrelevant, would mislead if used".
+Return JSON only."""
+
+RERANK_TEMPLATE = """Question:
+{question}
+
+Candidates (id: excerpt):
+{candidates}
+
+Return JSON exactly of this shape:
+{{"ranking": [{{"id": <int>, "score": <0-10 number>, "reason": "<=12 words"}}]}}
+Include every candidate id exactly once."""
+
+_JSON_BLOCK = re.compile(r"\{.*\}", re.S)
+
+
+async def rerank_with_llm(
+    question: str, hits: Sequence[RetrievedChunk], *, top_n: int | None = None
+) -> list[RetrievedChunk]:
+    """
+    Re-order ``hits`` by model-judged relevance.
+
+    Returns the input order unchanged when: the chat arm is the keyless extractive
+    model (no generative judgement available - a local Ollama model DOES rerank),
+    fewer than 2 hits, or the response cannot be parsed. Keeping the ordering
+    identical instead of a bad parse is deliberate: a misread score list would be
+    worse retrieval than no reranking at all.
+    """
+    if len(hits) < 2 or not supports_extras():
+        return list(hits)
+
+    candidates = list(hits)[:_MAX_CANDIDATES]
+    lines = [
+        f"{index}: {truncate(hit.retrieval_text if hasattr(hit, 'retrieval_text') else hit.content, _EXCERPT_CHARS)}"
+        for index, hit in enumerate(candidates, start=1)
+    ]
+    prompt = RERANK_TEMPLATE.format(question=question, candidates="\n".join(lines))
+
+    try:
+        model = get_chat_model(temperature=0.0, max_tokens=1024, fast=True)
+        result = await model.ainvoke([("system", RERANK_SYSTEM), ("human", prompt)])
+        scores = _parse_scores(_message_content(result), len(candidates))
+    except Exception as exc:  # noqa: BLE001 - advisory step
+        logger.warning("rerank call failed", extra=log_data(error=str(exc)[:200]))
+        return list(hits)
+
+    if not scores:
+        logger.debug("rerank produced no usable scores")
+        return list(hits)
+
+    ranked: list[RetrievedChunk] = []
+    for index, hit in enumerate(candidates, start=1):
+        score = scores.get(index)
+        if score is None:
+            # Unranked candidates keep their relative position at the end.
+            ranked.append(hit)
+            continue
+        hit.rerank_score = float(score)
+        ranked.append(hit)
+    ranked.sort(
+        key=lambda chunk: chunk.rerank_score if chunk.rerank_score is not None else -1.0, reverse=True
+    )
+    for position, hit in enumerate(ranked, start=1):
+        hit.rank = position
+        hit.citation = position
+
+    tail = list(hits)[len(candidates) :]
+    output = ranked + tail
+    return output[:top_n] if top_n else output
+
+
+def _parse_scores(raw: str, expected: int) -> dict[int, float]:
+    """
+    Tolerant JSON extraction.
+
+    Models sometimes wrap output in ``` fences or add prose, so we grab the first
+    balanced ``{...}`` block, and fall back to a ``id: score`` line scan.
+    """
+    if not raw:
+        return {}
+    text_block = raw.strip()
+    try:
+        payload = json.loads(text_block)
+    except json.JSONDecodeError:
+        match = _JSON_BLOCK.search(text_block)
+        if not match:
+            return _parse_lines(text_block, expected)
+        try:
+            payload = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return _parse_lines(text_block, expected)
+
+    ranking = payload.get("ranking") if isinstance(payload, dict) else None
+    if not isinstance(ranking, list):
+        return {}
+    scores: dict[int, float] = {}
+    for item in ranking:
+        if not isinstance(item, dict):
+            continue
+        try:
+            index = int(item.get("id"))
+            score = float(item.get("score", 0))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= index <= expected:
+            scores[index] = score
+    return scores
+
+
+def _parse_lines(text_block: str, expected: int) -> dict[int, float]:
+    scores: dict[int, float] = {}
+    for match in re.finditer(r"(?m)^\s*(\d{1,2})\s*[:=]\s*(\d{1,2}(?:\.\d+)?)", text_block):
+        index, score = int(match.group(1)), float(match.group(2))
+        if 1 <= index <= expected and 0 <= score <= 10:
+            scores[index] = score
+    return scores
+
+
+def _message_content(message: object) -> str:
+    content = getattr(message, "content", message)
+    if isinstance(content, list):
+        return " ".join(
+            part if isinstance(part, str) else str(part.get("text", ""))
+            for part in content
+            if isinstance(part, (str, dict))
+        )
+    return str(content or "")

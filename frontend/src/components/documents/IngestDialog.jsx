@@ -1,0 +1,317 @@
+/**
+ * "Add to knowledge base" dialog - the manual counterpart of the extension.
+ *
+ * Four modes, because the four ways content reaches you are different:
+ *   URL      - server-side fetch (`POST /api/ingest/url`); blocked for private IPs
+ *              unless ALLOW_PRIVATE_URLS is on, which is why that error is explained.
+ *   HTML     - you paste markup, the server cleans it (`POST /api/ingest`);
+ *              this is the same path the extension uses, so behaviour matches.
+ *   Text     - notes, emails, PDF copy-paste (`POST /api/ingest/text`).
+ *   Bulk     - many URLs at once (`POST /api/ingest/bulk`, max 50), fetched server
+ *              side; per-item accept/reject is reported rather than lost.
+ *
+ * Every mode returns 202 with a job id: embedding happens in the background, so
+ * the dialog reports "queued" and hands the job to the parent's watcher instead of
+ * pretending to be done.
+ */
+import { useState } from "react";
+import { ClipboardPaste, Loader2, Zap } from "lucide-react";
+import { toast } from "sonner";
+
+import { ingestApi } from "@/lib/api.js";
+import { errorMessage, useConfig } from "@/hooks/queries.js";
+import { Badge, Button } from "@/components/ui/Button.jsx";
+import { Field, Input, Segmented, Textarea } from "@/components/ui/Forms.jsx";
+import { Modal } from "@/components/ui/Overlays.jsx";
+
+const MAX_TAGS = 12;
+
+function parseTags(raw) {
+  return String(raw ?? "")
+    .split(/[,\s]+/)
+    .map((tag) => tag.trim().toLowerCase().replace(/^#/, ""))
+    .filter(Boolean)
+    .slice(0, MAX_TAGS);
+}
+
+/** Mirror of the backend's http(s)-only rule, so the user is stopped early. */
+function looksLikeUrl(value) {
+  return /^https?:\/\/\S+$/i.test(String(value ?? "").trim());
+}
+
+export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
+  const config = useConfig().data;
+  const [mode, setMode] = useState("url");
+  const [url, setUrl] = useState(seed.url ?? "");
+  const [html, setHtml] = useState(seed.html ?? "");
+  const [text, setText] = useState(seed.text ?? "");
+  const [title, setTitle] = useState(seed.title ?? "");
+  const [tags, setTags] = useState((seed.tags ?? []).join(", "));
+  const [bulk, setBulk] = useState(seed.bulk ?? "");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  const parsedTags = parseTags(tags);
+
+  const close = () => {
+    onOpenChange(false);
+    // Reset after the exit animation starts so the content does not visibly blank out.
+    setTimeout(() => {
+      setResult(null);
+      setFieldErrors({});
+      setBusy(false);
+    }, 150);
+  };
+
+  const validate = () => {
+    const errors = {};
+    if (mode === "url" && !looksLikeUrl(url)) errors.url = "Enter a full http(s) URL.";
+    if (mode === "html" && html.trim().length < 200) errors.html = "That looks too short to be a page (min ~200 characters).";
+    if (mode === "html" && !url.trim()) errors.url = "Give it a reference URL (used for citations).";
+    if (mode === "text" && text.trim().length < 20) errors.text = "Notes need at least 20 characters.";
+    if (mode === "bulk") {
+      const lines = bulk.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (!lines.length) errors.bulk = "Paste one URL per line.";
+      else if (lines.length > 50) errors.bulk = `Bulk ingest accepts at most 50 URLs (got ${lines.length}).`;
+      else if (lines.some((line) => !looksLikeUrl(line))) errors.bulk = "Every line must be a full http(s) URL.";
+    }
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const submit = async () => {
+    if (!validate()) return;
+    setBusy(true);
+    setResult(null);
+    try {
+      let response;
+      if (mode === "url") {
+        response = await ingestApi.url({ url: url.trim(), tags: parsedTags.length ? parsedTags : undefined });
+      } else if (mode === "html") {
+        response = await ingestApi.page({
+          url: looksLikeUrl(url) ? url.trim() : `manual://pasted/${new Date().toISOString().slice(0, 16)}`,
+          html_content: html,
+          title: title.trim() || null,
+          source: "manual",
+          tags: parsedTags.length ? parsedTags : undefined,
+        });
+      } else if (mode === "text") {
+        response = await ingestApi.text({
+          text,
+          title: title.trim() || null,
+          url: looksLikeUrl(url) ? url.trim() : null,
+          tags: parsedTags.length ? parsedTags : undefined,
+        });
+      } else {
+        const items = bulk
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => ({ url: line, ...(parsedTags.length ? { tags: parsedTags } : {}) }));
+        response = await ingestApi.bulk({ items, fetch: true });
+      }
+
+      setResult(response);
+      const jobs = response.job_id ? { [response.job_id]: response.document_id } : {};
+      if (response.items?.length || response.accepted) {
+        for (const item of response.accepted ?? []) if (item.job_id) jobs[item.job_id] = item.document_id;
+      }
+      onQueued?.(jobs, response);
+      if (response.duplicate_of) {
+        toast.info("Already in your library - nothing new to embed");
+      } else if (response.accepted) {
+        toast.success(`${response.count ?? response.accepted.length} page(s) queued`);
+      } else {
+        toast.success(`Queued: ${response.chunk_count ?? 0} chunk(s) are being embedded`);
+      }
+      if (response.warnings?.length) toast.warning(response.warnings.join(" · "));
+    } catch (error) {
+      const message = errorMessage(error);
+      setFieldErrors(error?.fields ?? { form: message });
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rejected = result?.rejected ?? [];
+  const accepted = result?.accepted ?? (result?.job_id ? [result] : []);
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(value) => (value ? onOpenChange(true) : close())}
+      title="Add to the knowledge base"
+      description="Pages are cleaned, chunked and embedded in the background; you can keep working."
+      footer={
+        <>
+          <span className="me-auto text-[11.5px] text-muted">
+            {parsedTags.length ? <Badge tone="brand">{parsedTags.join(", ")}</Badge> : "no tags"}
+            {config?.limits?.max_html_chars ? <span className="ms-2">limit {Math.round(config.limits.max_html_chars / 1000)}k chars</span> : null}
+          </span>
+          <Button variant="ghost" onClick={close}>
+            {result ? "Done" : "Cancel"}
+          </Button>
+          {!result ? (
+            <Button variant="primary" onClick={submit} loading={busy} icon={busy ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />}>
+              {mode === "bulk" ? "Queue all" : "Save to knowledge base"}
+            </Button>
+          ) : null}
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Segmented
+          value={mode}
+          onValueChange={(value) => {
+            setMode(value);
+            setResult(null);
+            setFieldErrors({});
+          }}
+          aria-label="Ingest mode"
+          size="md"
+          items={[
+            { value: "url", label: "From URL" },
+            { value: "html", label: "Paste HTML" },
+            { value: "text", label: "Paste text" },
+            { value: "bulk", label: "Bulk URLs" },
+          ]}
+        />
+
+        {result ? (
+          <div className="space-y-2.5 rounded-xl border border-line bg-surface-2 p-3">
+            <p className="text-[13px] font-medium">
+              {accepted.length ? `${accepted.length} document(s) queued for embedding` : "Nothing queued"}
+            </p>
+            <ul className="space-y-1.5">
+              {accepted.map((item) => (
+                <li key={item.document_id ?? item.url} className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-muted">
+                  <Badge tone="ok">{item.status ?? "accepted"}</Badge>
+                  <span className="min-w-0 truncate">{item.url ?? item.title ?? item.document_id}</span>
+                  {item.chunk_count ? <span>{item.chunk_count} chunks</span> : null}
+                  {item.duplicate_of ? <Badge tone="info">duplicate</Badge> : null}
+                </li>
+              ))}
+              {rejected.map((item) => (
+                <li key={`${item.url}-rejected`} className="flex flex-wrap items-center gap-2 font-mono text-[11.5px]">
+                  <Badge tone="danger">rejected</Badge>
+                  <span className="min-w-0 truncate">{item.url}</span>
+                  <span className="text-[color:var(--danger)]">{item.reason ?? item.error ?? ""}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[11.5px] leading-relaxed text-muted">
+              Progress is in the sidebar's <em>Jobs</em> panel and on the dashboard. Close this dialog whenever you like -
+              the work continues server-side.
+            </p>
+          </div>
+        ) : (
+          <>
+            {mode === "url" || mode === "bulk" ? null : (
+              <Field
+                label={mode === "html" ? "Reference URL (optional)" : "Source URL (optional)"}
+                htmlFor="ingest-url"
+                hint="Used for citations and the 'open original' link. The page is not re-fetched in this mode."
+                error={fieldErrors.url}
+              >
+                <Input id="ingest-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/article" />
+              </Field>
+            )}
+
+            {mode === "url" ? (
+              <Field
+                label="Page URL"
+                htmlFor="ingest-fetch-url"
+                hint="The backend fetches, cleans (Readability-style) and embeds this page. Private/localhost addresses are refused unless ALLOW_PRIVATE_URLS=true."
+                error={fieldErrors.url}
+              >
+                <Input
+                  id="ingest-fetch-url"
+                  value={url}
+                  autoFocus
+                  onChange={(event) => setUrl(event.target.value)}
+                  onKeyDown={(event) => event.key === "Enter" && submit()}
+                  placeholder="https://en.wikipedia.org/wiki/Retrieval-augmented_generation"
+                />
+              </Field>
+            ) : null}
+
+            {mode === "html" ? (
+              <Field
+                label="HTML source"
+                htmlFor="ingest-html"
+                hint={`Full document markup. Cleaned server-side. Max ${Math.round((config?.limits?.max_html_chars ?? 200000) / 1000)}k characters.`}
+                error={fieldErrors.html}
+              >
+                <Textarea id="ingest-html" value={html} onChange={(event) => setHtml(event.target.value)} rows={8} className="font-mono text-[12px]" placeholder="<html>..." />
+              </Field>
+            ) : null}
+
+            {mode === "text" ? (
+              <>
+                <Field label="Title" htmlFor="ingest-title" hint="Shown in the library and in citations.">
+                  <Input id="ingest-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Meeting notes - Q4 retrieval review" />
+                </Field>
+                <Field
+                  label="Note body"
+                  htmlFor="ingest-text"
+                  hint={`${text.trim().length} characters · ~${Math.ceil(text.trim().length / 4)} tokens. Markdown headings are preserved as chunk breadcrumbs.`}
+                  error={fieldErrors.text}
+                >
+                  <Textarea
+                    id="ingest-text"
+                    value={text}
+                    onChange={(event) => setText(event.target.value)}
+                    rows={10}
+                    placeholder={"## Decision\n\nWe keep top_k at 6 because ...\n"}
+                    className="font-mono text-[12.5px]"
+                  />
+                </Field>
+              </>
+            ) : null}
+
+            {mode === "bulk" ? (
+              <Field
+                label="URLs (one per line, up to 50)"
+                htmlFor="ingest-bulk"
+                hint="Fetched server-side in sequence; failures are listed individually instead of aborting the batch."
+                error={fieldErrors.bulk}
+              >
+                <Textarea
+                  id="ingest-bulk"
+                  value={bulk}
+                  onChange={(event) => setBulk(event.target.value)}
+                  rows={9}
+                  className="font-mono text-[12px]"
+                  placeholder={"https://example.com/a\nhttps://example.com/b"}
+                />
+              </Field>
+            ) : null}
+
+            <Field label="Tags" htmlFor="ingest-tags" hint="Comma separated, lower-cased, at most 12. Used by the library filter." error={fieldErrors.tags}>
+              <Input id="ingest-tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="research, ml, reading-list" />
+            </Field>
+
+            {fieldErrors.form ? (
+              <p className="rounded-lg border border-[color:color-mix(in_oklab,var(--danger)_35%,transparent)] bg-[color:var(--danger-soft)] px-2.5 py-2 text-[12px] text-ink-soft">
+                {fieldErrors.form}
+              </p>
+            ) : null}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Small trigger used by empty states and the top bar. */
+export function IngestButton({ openDialog, variant = "primary", size = "md", children = "Add page" }) {
+  return (
+    <Button variant={variant} size={size} icon={<ClipboardPaste className="size-3.5" />} onClick={openDialog}>
+      {children}
+    </Button>
+  );
+}
+
+export default IngestDialog;

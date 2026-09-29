@@ -1,0 +1,408 @@
+"""
+Application settings.
+
+Single source of truth for every tunable in the backend. Values come from (in
+priority order):
+
+1. real environment variables            (docker compose, CI, shell exports)
+2. the repo-root ``.env`` file            (local development)
+3. the defaults declared on this class    (safe for a fresh clone)
+
+Everything is validated at import time, so a typo in ``.env`` fails fast with a
+readable message instead of blowing up inside a request.
+"""
+
+from __future__ import annotations
+
+import functools
+from pathlib import Path
+from typing import Literal
+
+from pydantic import computed_field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/app/core/config.py -> parents[0]=core [1]=app [2]=backend [3]=repo root
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ENV_FILE = REPO_ROOT / ".env"
+
+LogLevel = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
+Environment = Literal["development", "test", "production"]
+
+
+class Settings(BaseSettings):
+    """Validated, immutable application settings."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_FILE),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        # Unknown env vars (PATH, HOSTNAME, ...) must not break startup.
+        extra="ignore",
+    )
+
+    # ------------------------------------------------------------------ app ---
+    app_name: str = "Browser Intelligence RAG"
+    app_version: str = "2.0.0"
+    environment: Environment = "development"
+    log_level: LogLevel = "INFO"
+    #: Emit one JSON object per log line (good for docker logs / log shippers).
+    log_json: bool = True
+    #: Include ``GET /docs`` + OpenAPI schema. Turn off in exposed deployments.
+    enable_api_docs: bool = True
+
+    # ------------------------------------------------------------- database ---
+    postgres_user: str = "postgres"
+    postgres_password: str = "postgres"
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "browser_intelligence"
+    #: Full SQLAlchemy URL. Wins over the POSTGRES_* parts when set.
+    database_url: str | None = None
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    db_pool_recycle_seconds: int = 1800
+    #: Create extension/tables/indexes on startup (idempotent). Disable only if
+    #: you manage schema with an external migration tool.
+    auto_init_schema: bool = True
+
+    # ------------------------------------------------------------- providers ---
+    #: Chat ("LLM") provider, chosen INDEPENDENTLY of embeddings:
+    #:   ``gemini``  - hosted, needs GOOGLE_API_KEY
+    #:   ``ollama``  - local models served by an Ollama daemon (no data leaves the box)
+    #:   ``offline`` - extractive, keyless: answers are assembled from retrieved chunks
+    #:   ``""``      - auto: gemini when a key exists, otherwise offline
+    #: The four interesting combinations (hosted/hosted, local/local, and the two
+    #: cross ones) are all legal: e.g. LLM=ollama + EMBEDDING=gemini is a common
+    #: "keep generation private but pay for good vectors" setup, and the reverse
+    #: ("Gemini answers, free local embeddings") works too.
+    llm_provider: str = ""
+    #: Embedding provider: ``gemini`` | ``ollama`` | ``local`` (hashed bag of words,
+    #: for tests/demos without a key) | ``""`` = auto (gemini when a key exists).
+    #: Switching this changes the vector space, so existing documents must be
+    #: re-indexed; ``GET /api/providers`` reports whether that is pending.
+    embedding_provider: str = ""
+
+    # ---------------------------------------------------------------- Ollama ---
+    #: Ollama daemon used by the *chat* arm (and by embeddings unless
+    #: ``ollama_embedding_base_url`` is set). Both http and https URLs work.
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    #: Second daemon for embeddings, e.g. a GPU box serving ``nomic-embed-text``
+    #: while chat runs on the laptop. Empty = reuse ``ollama_base_url``.
+    ollama_embedding_base_url: str = ""
+    #: Chat model name as installed (``ollama list``), e.g. ``llama3.1:8b``.
+    ollama_llm_model: str = "llama3.1:8b"
+    #: Cheaper model for background chores (query condensation, titles, follow-ups).
+    #: Empty = reuse ``ollama_llm_model``.
+    ollama_fast_model: str = ""
+    #: Embedding model, e.g. ``nomic-embed-text`` (768d), ``mxbai-embed-large`` (1024d),
+    #: ``snowflake-arctic-embed2`` (up to 4096d, matryoshka).
+    ollama_embedding_model: str = "nomic-embed-text"
+    #: Context window given to Ollama, on every request. The server default is small
+    #: (documented as 2048, 4096 in recent builds) and it truncates by dropping the
+    #: OLDEST prompt tokens - silently, and in a RAG request that is the start of the
+    #: retrieved context. A per-request ``num_ctx`` also wins over the daemon's
+    #: ``OLLAMA_CONTEXT_LENGTH`` and a model's Modelfile ``PARAMETER num_ctx``, so the
+    #: behaviour cannot change underneath the app. Size it for CONTEXT_TOKEN_BUDGET
+    #: plus the answer.
+    ollama_num_ctx: int = 16384
+    #: How long Ollama keeps the model loaded after a request ("10s", "5m", "1h",
+    #: "0" = unload immediately). Loading an 8B model cold costs 10-30s, so the
+    #: default keeps it warm while a chat session is active.
+    ollama_keep_alive: str = "30m"
+    #: Seconds for a whole Ollama round trip (streaming included). Local 8B models on
+    #: CPU can need minutes for a long answer, hence the generous default.
+    ollama_timeout_seconds: int = 300
+    #: Task prefixes for models that document them (nomic-embed-text expects
+    #: ``search_document:`` / ``search_query:``; mxbai and most others expect none).
+    #: ``auto`` applies them only to models whose name matches; ``none`` disables.
+    ollama_embedding_prefixes: str = "auto"
+    #: Request a specific output size from matryoshka models (Ollama's ``dimensions``
+    #: option). ``None`` = whatever the model natively emits, which must equal
+    #: ``embedding_dimension`` or writes fail - and we say so explicitly instead of
+    #: letting pgvector raise "vector size mismatch".
+    ollama_embedding_dimensions: int | None = None
+
+    # ----------------------------------------------------- Gemini / Google ---
+    google_api_key: str = ""
+    #: Chat model used for answers and query rewriting.
+    gemini_llm_model: str = "gemini-2.5-flash"
+    #: Cheaper/faster model used for background steps (query condensation,
+    #: titles, follow-up suggestions). Use an alias like ``gemini-flash-lite-latest``
+    #: to avoid retired point releases; set to "" to reuse ``gemini_llm_model``.
+    gemini_fast_model: str = "gemini-flash-lite-latest"
+    llm_temperature: float = 0.2
+    llm_max_tokens: int = 2048
+    llm_top_p: float = 0.95
+    #: Seconds to wait for a whole LLM response before erroring out.
+    llm_timeout_seconds: int = 120
+    #: Gemini "thinking" control for the answering model, sent as
+    #: ``thinking_config={"thinking_budget": N}``. Default None = do not send, so
+    #: every model uses its own documented default.
+    #:
+    #: Verified behaviour (2026-09): ``gemini-2.5-flash`` accepts
+    #: ``thinking_budget: 0`` (big latency win on simple questions) while
+    #: ``gemini-*-flash-lite`` rejects 0 and prefers ``thinking_level: low`` -
+    #: which is why this is opt-in per deployment rather than a global default.
+    #: Set it only after ``GET /api/health`` still reports llm.ok=true.
+    llm_thinking_budget: int | None = None
+    #: Same knob for background calls (query rewrite, titles, follow-ups).
+    fast_thinking_budget: int | None = None
+    llm_max_retries: int = 2
+
+    # ------------------------------------------------------------ embedding ---
+    embedding_api_key: str = ""
+    embedding_model: str = "gemini-embedding-001"
+    #: ``gemini-embedding-001`` can be truncated (MRL). 768 keeps the existing
+    #: index size and is empirically close to 3072-dim for short passages.
+    embedding_dimension: int = 768
+    embedding_batch_size: int = 96  # Gemini accepts <=100 texts per call
+    embedding_max_retries: int = 4
+    #: Minimum spacing between two embedding calls (per-process rate limiting).
+    embedding_min_delay_seconds: float = 0.35
+    embedding_max_concurrency: int = 2
+
+    # ------------------------------------------------------------ chunking ---
+    #: Chunks are sized in *words* (as in the original spec) and converted to
+    #: characters internally using the average English word length.
+    chunk_size_words: int = 400
+    chunk_overlap_words: int = 80
+    #: Hard cap on characters per chunk; guards against pathological pages.
+    chunk_max_chars: int = 12000
+    #: Chunks shorter than this are merged into their neighbour (noise removal).
+    chunk_min_words: int = 25
+
+    # ----------------------------------------------------------- retrieval ---
+    #: Chunks handed to the model (after fusion + rerank + diversity filter).
+    top_k_results: int = 6
+    #: Candidates pulled from *each* arm of the hybrid search before fusion.
+    retrieval_candidate_k: int = 25
+    #: Reciprocal Rank Fusion constant; 60 is the published default.
+    rrf_k: int = 60
+    #: Discard hits below this cosine similarity (0 disables the filter).
+    min_similarity: float = 0.20
+    #: Max chunks taken from one document, so a single long page cannot monopolise context.
+    max_chunks_per_document: int = 2
+    enable_hybrid_search: bool = True
+    #: LLM listwise reranking: better ordering, +1 model call of latency.
+    enable_reranking: bool = False
+    #: Rewrite follow-up questions into standalone queries using chat history.
+    enable_query_rewrite: bool = True
+    #: Context token budget for the prompt (chars are estimated as 4 chars/token).
+    context_token_budget: int = 12000
+
+    # ---------------------------------------------------------- ingestion ---
+    #: Accept inline HTML from the extension up to this many characters.
+    max_html_chars: int = 2_000_000
+    #: Server-side ``/api/ingest/url`` fetch limits.
+    url_fetch_timeout_seconds: int = 25
+    url_fetch_max_bytes: int = 8_000_000
+    #: Allow fetching private/loopback URLs. Keep False unless you need it.
+    allow_private_urls: bool = False
+    #: Fail a document if fewer than this many chunks were embedded.
+    min_embedded_ratio: float = 0.6
+
+    # -------------------------------------------------------------- server ---
+    backend_host: str = "0.0.0.0"
+    backend_port: int = 8001
+    cors_origins: str = "http://localhost:5173,http://localhost:4173,http://localhost:3000"
+    #: The extension ships without a fixed origin, so allow all chrome-extension pages.
+    cors_allow_chrome_extensions: bool = True
+    #: Emit an SSE comment every N seconds so proxies do not close idle streams.
+    sse_heartbeat_seconds: int = 15
+
+    # -------------------------------------------------------------- tuning ---
+    @field_validator("llm_provider", "embedding_provider", "ollama_embedding_prefixes")
+    @classmethod
+    def _normalise_choice(cls, v: str) -> str:
+        return (v or "").strip().lower()
+
+    @field_validator("llm_provider")
+    @classmethod
+    def _known_llm_provider(cls, v: str) -> str:
+        # Reject at import time: a typo here would otherwise surface as a confusing
+        # "connection refused" or a silently offline answer during a request.
+        if v not in {
+            "",
+            "auto",
+            "gemini",
+            "google",
+            "ollama",
+            "offline",
+            "local",
+            "mock",
+            "echo",
+            "off",
+            "none",
+        }:
+            raise ValueError("llm_provider must be one of: gemini, ollama, offline (or empty for auto)")
+        return v
+
+    @field_validator("embedding_provider")
+    @classmethod
+    def _known_embedding_provider(cls, v: str) -> str:
+        if v not in {"", "auto", "gemini", "google", "ollama", "local", "hash", "hashed", "offline"}:
+            raise ValueError("embedding_provider must be one of: gemini, ollama, local (or empty for auto)")
+        return v
+
+    @field_validator("ollama_base_url", "ollama_embedding_base_url")
+    @classmethod
+    def _normalise_base_url(cls, v: str) -> str:
+        # The Ollama client rejects a trailing slash and any path component.
+        return (v or "").strip().rstrip("/")
+
+    @field_validator("ollama_num_ctx")
+    @classmethod
+    def _sane_num_ctx(cls, v: int) -> int:
+        if v < 1024:
+            raise ValueError("ollama_num_ctx must be at least 1024 (the retrieved context alone is larger)")
+        return v
+
+    @field_validator("postgres_port", "backend_port", "embedding_dimension")
+    @classmethod
+    def _positive(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("must be a positive integer")
+        return v
+
+    @field_validator("llm_temperature", "llm_top_p", "min_similarity", "min_embedded_ratio")
+    @classmethod
+    def _bounded(cls, v: float) -> float:
+        if not 0.0 <= v <= 1.0:
+            raise ValueError("must be within [0, 1]")
+        return v
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _strip_origins(cls, v: str) -> str:
+        # Tolerate both "a,b" and "a, b" plus stray quotes from .env files.
+        parts = [p.strip().strip("'\"") for p in v.split(",")]
+        return ",".join(p for p in parts if p)
+
+    @model_validator(mode="after")
+    def _fill_derived(self) -> Settings:
+        if not self.embedding_api_key:
+            # One key is enough for most local setups.
+            self.embedding_api_key = self.google_api_key
+        if not self.database_url:
+            self.database_url = (
+                f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password}"
+                f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+            )
+        return self
+
+    # -------------------------------------------------------- derived data ---
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [o for o in self.cors_origins.split(",") if o]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def chunk_size_chars(self) -> int:
+        """LangChain splitters work on characters; translate the word budget."""
+        return min(self.chunk_size_words * 6, self.chunk_max_chars)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def chunk_overlap_chars(self) -> int:
+        return self.chunk_overlap_words * 6
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def ollama_embedding_url(self) -> str:
+        """Base URL the embedding arm talks to (falls back to the chat daemon)."""
+        return self.ollama_embedding_base_url or self.ollama_base_url
+
+    def resolved_llm_provider(self) -> str:
+        """``gemini`` | ``ollama`` | ``offline`` after applying the auto rule."""
+        explicit = self.llm_provider
+        if explicit in {"gemini", "google"}:
+            return "gemini"
+        if explicit == "ollama":
+            return "ollama"
+        # 'local'/'mock'/'echo' are historic aliases for the keyless arm; 'off'/'none'
+        # are accepted so a stray value behaves like the documented offline mode.
+        if explicit in {"offline", "local", "mock", "echo", "off", "none"}:
+            return "offline"
+        return "gemini" if self.google_api_key else "offline"
+
+    def resolved_embedding_provider(self) -> str:
+        """``gemini`` | ``ollama`` | ``local`` after applying the auto rule."""
+        explicit = self.embedding_provider
+        if explicit in {"gemini", "google"}:
+            return "gemini"
+        if explicit == "ollama":
+            return "ollama"
+        if explicit in {"local", "hash", "hashed", "offline"}:
+            return "local"
+        return "gemini" if (self.embedding_api_key or self.google_api_key) else "local"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def vector_space(self) -> str:
+        """
+        Identity of the current embedding space, recorded on every ingest job.
+
+        Two vectors are only comparable when this label matches: switching provider
+        OR model OR dimension changes the space, which is exactly what a re-index
+        has to fix. Persisting the label (rather than trusting the live settings)
+        is what lets the API tell you "3 documents were embedded with a different
+        model" instead of returning silently bad retrieval scores.
+        """
+        resolved = self.resolved_embedding_provider()
+        if resolved == "gemini":
+            return f"gemini:{self.embedding_model}@{self.embedding_dimension}d"
+        if resolved == "ollama":
+            # The dimension in the label is the size of the vectors actually stored,
+            # i.e. the truncation request when there is one. Built in exactly one
+            # place (this function) and mirrored by OllamaEmbeddingsProvider.name via
+            # this same rule, because the stale-corpus check compares the two strings.
+            model = self.ollama_embedding_model
+            size = self.ollama_embedding_dimensions or self.embedding_dimension
+            prefixes = self.ollama_embedding_prefixes_for(model)
+            return f"ollama:{model}@{size}d{'#pfx' if prefixes else ''}"
+        return f"local:hashed-{self.embedding_dimension}d"
+
+    def ollama_embedding_prefixes_for(self, model: str | None = None) -> tuple[str, str] | None:
+        """``(document_prefix, query_prefix)`` or None when the model wants none."""
+        if self.ollama_embedding_prefixes == "none":
+            return None
+        name = (model or self.ollama_embedding_model).lower()
+        # Only models that were *trained* with these instructions get them; adding
+        # a prefix a model has never seen measurably hurts retrieval.
+        # nomic-embed-text is documented as "search_document: ..." / "search_query: ...".
+        # mxbai-embed-large, snowflake-arctic-embed and sentence-transformer ports are
+        # not, so they get no prefix (a wrong prefix costs real recall).
+        if "nomic-embed" in name:
+            return ("search_document: ", "search_query: ")
+        return None
+
+    def masked(self) -> dict[str, object]:
+        """Settings dict safe to log or expose via ``/api/config`` (no secrets)."""
+        data = self.model_dump()
+        for key in ("google_api_key", "embedding_api_key", "postgres_password", "database_url"):
+            value = data.get(key)
+            data[key] = "***set***" if value else "***unset***"
+        return data
+
+    def require_llm_key(self) -> str:
+        """Return the Gemini API key or raise a clear, actionable error."""
+        if not self.google_api_key:
+            raise RuntimeError(
+                "GOOGLE_API_KEY is not set. Copy .env.example to .env and add your "
+                "Gemini API key (https://aistudio.google.com/apikey)."
+            )
+        return self.google_api_key
+
+
+@functools.lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Cached settings accessor (parse the .env once, reuse everywhere)."""
+    return Settings()
+
+
+settings = get_settings()

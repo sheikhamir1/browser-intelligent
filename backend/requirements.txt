@@ -1,0 +1,59 @@
+# =============================================================================
+# Browser Intelligence RAG - backend dependencies
+# -----------------------------------------------------------------------------
+# Pinned to mutually-compatible, verified releases (2026-09-28).
+#   python -m venv .venv && source .venv/bin/activate   # Win: .venv\Scripts\activate
+#   pip install --upgrade pip
+#   pip install -r requirements.txt
+#
+# LangChain is used for orchestration ONLY (prompts, splitters, retriever
+# interface, LCEL chains, streaming). LangGraph is intentionally NOT used.
+# =============================================================================
+
+# --- Web framework / server --------------------------------------------------
+fastapi==0.141.1
+uvicorn[standard]==0.54.0
+python-multipart==0.0.32          # multipart form support (file upload ingest)
+
+# --- Settings & validation ---------------------------------------------------
+pydantic==2.13.5
+pydantic-settings==2.15.0
+python-dotenv==1.2.3              # loads repo-root .env for non-Docker runs
+
+# --- Database ----------------------------------------------------------------
+SQLAlchemy==2.1.1                 # async-free ORM; we run sync sessions in threadpool
+psycopg[binary]==3.3.6            # PostgreSQL driver (v3, "postgresql+psycopg://")
+pgvector==0.5.0                   # Vector ORM type + helpers for pgvector
+
+# --- HTTP client (server-side URL ingestion, provider calls) -----------------
+httpx==0.28.1
+
+# --- HTML cleaning / content extraction --------------------------------------
+beautifulsoup4==4.15.0
+lxml==6.1.3                       # fast parser backend for BeautifulSoup
+readability-lxml==0.8.1           # main-content extraction (article detection)
+
+# --- LangChain (orchestration layer, no LangGraph) ---------------------------
+langchain==1.4.3
+langchain-core==1.6.5
+langchain-text-splitters==1.1.2
+# Local (no-key, no-egress) provider arm: chat + embeddings against an Ollama daemon.
+# Optional at runtime - the code imports it only when a provider is set to 'ollama' - but
+# pinned here so "works on my machine" does not become "pip install it and restart".
+langchain-ollama==1.1.0
+ollama==0.6.3                     # HTTP client langchain-ollama drives (pinned, as google-genai is)
+langchain-google-genai==4.4.0
+google-genai==2.25.0
+
+# --- Resilience / performance ------------------------------------------------
+tenacity==9.1.4                   # typed retry/backoff for provider calls
+cachetools==7.2.0                 # TTL caches for query embeddings + answers
+
+# --- Observability -----------------------------------------------------------
+# (structured JSON logging is stdlib logging; no extra dep needed)
+
+# --- Dev / test --------------------------------------------------------------
+# These are also installed in the Docker dev image so tests run inside containers.
+pytest==9.1.1
+pytest-asyncio==1.4.0
+ruff==0.15.1                      # lint + format (optional but recommended)

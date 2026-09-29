@@ -1,0 +1,355 @@
+/**
+ * Retrieval lab (`/search`).
+ *
+ * A direct window onto `POST /api/search`, which is the half of a RAG system people
+ * tune most and never get to see in a UI. Three things make it useful rather than
+ * a curl alias:
+ *   - side-by-side arm comparison (vector / keyword / both) with per-stage timings,
+ *     so "hybrid is what saved this query" is visible;
+ *   - scoping to the documents selected in the Library;
+ *   - one click from a hit to the chunk in context, or to a grounded question
+ *     about that document (which hands the text to Chat and sends it).
+ */
+import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { AlertTriangle, Braces, Layers, MessageCircleQuestionMark, Search, Timer, WandSparkles } from "lucide-react";
+
+import { searchApi } from "@/lib/api.js";
+import { duration, hostOf, number as fmtNumber, percent } from "@/lib/format.js";
+import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
+import { Card, CardHeader, CardBody, EmptyState, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
+import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.jsx";
+import { Tooltip } from "@/components/ui/Overlays.jsx";
+import { Header } from "@/components/layout/Header.jsx";
+import { useConfig, useDocumentList, errorMessage } from "@/hooks/queries.js";
+import { useDebouncedCallback } from "@/hooks/useDebounced.js";
+import { useDrawerStore, useScopeStore } from "@/store/uiStore.js";
+import { useQuery } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/queryClient.js";
+
+// The API exposes exactly two arms to choose between (`SearchRequest.hybrid`): the
+// keyword arm is always part of a hybrid search, so offering a third option the
+// backend could not honour would be a lying control.
+const STRATEGIES = [
+  { value: "hybrid", label: "Hybrid" },
+  { value: "vector", label: "Vector only" },
+];
+
+/** Colour-code which arm matched a chunk - the one fact that explains most ranking surprises. */
+function MatchBadges({ matchedBy }) {
+  const list = Array.isArray(matchedBy) ? matchedBy : matchedBy ? [matchedBy] : [];
+  if (!list.length) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {list.includes("vector") ? <Badge tone="brand">vector</Badge> : null}
+      {list.includes("keyword") ? <Badge tone="info">keyword</Badge> : null}
+      {list.includes("both") ? <Badge tone="ok">both arms</Badge> : null}
+      {list
+        .filter((value) => !["vector", "keyword", "both"].includes(value))
+        .map((value) => (
+          <Badge key={value} tone="neutral">
+            {value}
+          </Badge>
+        ))}
+    </span>
+  );
+}
+
+export function SearchPage() {
+  const navigate = useNavigate();
+  const config = useConfig().data;
+  const openAtChunk = useDrawerStore((state) => state.openAtChunk);
+  const scope = useScopeStore((state) => state);
+  const recent = useDocumentList({ limit: 8, sort: "newest" });
+
+  const [query, setQuery] = useState("");
+  const [strategy, setStrategy] = useState("hybrid");
+  const [topK, setTopK] = useState(config?.retrieval?.top_k ?? 6);
+  const [minSimilarity, setMinSimilarity] = useState(0);
+  const [rerank, setRerank] = useState(false);
+  const [showPayload, setShowPayload] = useState(false);
+  const saved = useDebouncedCallback();
+
+  const payload = useMemo(
+    () => ({
+      query: query.trim() || " ",
+      top_k: topK,
+      hybrid: strategy === "hybrid",
+      ...(rerank ? { rerank: true } : {}),
+      ...(minSimilarity > 0 ? { min_similarity: minSimilarity } : {}),
+      ...(scope.ids.length ? { documents: scope.ids } : {}),
+    }),
+    [query, topK, strategy, rerank, minSimilarity, scope.ids],
+  );
+
+  const enabled = query.trim().length >= 2;
+  const search = useQuery({
+    queryKey: queryKeys.search(payload),
+    queryFn: () => searchApi.hybrid(payload),
+    enabled,
+    staleTime: 30_000,
+    // Cached per payload: re-running the same query is instant, and the window
+    // regaining focus must not silently re-spend an embedding + search round trip.
+    refetchOnWindowFocus: false,
+  });
+
+  const hits = search.data?.hits ?? [];
+  const timing = search.data?.timing_ms ?? {};
+
+  const runNow = () => {
+    if (!enabled) return;
+    saved.cancel();
+    void search.refetch();
+  };
+
+  const askAbout = (hit) => {
+    scope.setScope([hit.document_id], { [hit.document_id]: hit.title });
+    navigate("/chat", { state: { question: `What does this document say about: ${hit.heading_path || hit.snippet.slice(0, 60)}?` } });
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Header
+        title="Retrieval lab"
+        subtitle="Query the index directly: scores, timing and which arm matched, before the model is involved."
+      />
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
+        <div className="mx-auto w-full max-w-[1100px] space-y-4">
+          <Card>
+            <CardBody className="space-y-3">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-[14rem] flex-1">
+                  <Field label="Query" htmlFor="lab-query" hint="Empty query returns the newest chunks, so you can eyeball the index.">
+                    <Input
+                      id="lab-query"
+                      autoFocus
+                      value={query}
+                      placeholder="how does the chunker decide boundaries"
+                      onChange={(event) => {
+                        setQuery(event.target.value);
+                        // Typing schedules one run; Enter or the button forces it now.
+                        if (event.target.value.trim().length >= 2) saved.run(() => void search.refetch());
+                        else saved.cancel();
+                      }}
+                      onKeyDown={(event) => event.key === "Enter" && runNow()}
+                    />
+                  </Field>
+                </div>
+                <Button variant="primary" size="md" icon={<Search className="size-4" />} onClick={runNow} disabled={!enabled} loading={enabled && search.isFetching}>
+                  Search
+                </Button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <p className="mb-1.5 text-[12px] font-medium text-ink-soft">Strategy</p>
+                  <Segmented value={strategy} onValueChange={setStrategy} items={STRATEGIES} aria-label="Search strategy" />
+                </div>
+                <Slider label="top_k" value={topK} min={1} max={25} step={1} onValueChange={setTopK} hint="Results requested from the API" />
+                <Slider
+                  label="Similarity floor"
+                  value={minSimilarity}
+                  min={0}
+                  max={0.8}
+                  step={0.05}
+                  format={(value) => Number(value).toFixed(2)}
+                  onValueChange={setMinSimilarity}
+                  hint="Filter weak vector matches (0 = off)"
+                />
+                <div className="grid content-center gap-2">
+                  <Switch label="LLM re-rank" checked={rerank} onCheckedChange={setRerank} description="Adds a rerank pass" />
+                  <button
+                    type="button"
+                    onClick={() => setShowPayload((value) => !value)}
+                    className="inline-flex items-center gap-1 self-start text-[12px] text-muted hover:text-ink"
+                  >
+                    <Braces className="size-3" aria-hidden /> {showPayload ? "hide" : "show"} request payload
+                  </button>
+                </div>
+              </div>
+
+              {showPayload ? (
+                <pre className="overflow-x-auto rounded-lg border border-line bg-surface-2 p-2.5 font-mono text-[11px] leading-relaxed text-ink-soft">
+                  POST /api/search {"->"} {JSON.stringify(payload)}
+                </pre>
+              ) : null}
+            </CardBody>
+          </Card>
+
+          {scope.ids.length ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-[color:color-mix(in_oklab,var(--brand)_7%,transparent)] px-3 py-2 text-[12.5px]">
+              <Badge tone="brand">
+                <Layers className="size-3" aria-hidden /> scoped to {scope.ids.length} document(s)
+              </Badge>
+              <span className="min-w-0 flex-1 truncate text-muted">
+                {[...scope.ids].slice(0, 3).map((id) => scope.titles[id] ?? id.slice(0, 8)).join(" · ")}
+                {scope.ids.length > 3 ? ` +${scope.ids.length - 3} more` : ""}
+              </span>
+              <Button size="sm" variant="ghost" onClick={scope.clear}>
+                Clear scope
+              </Button>
+            </div>
+          ) : null}
+
+          {search.data ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-line bg-surface px-3 py-2 font-mono text-[11.5px] text-muted">
+              <span className="inline-flex items-center gap-1.5 text-ink">
+                <WandSparkles className="size-3.5 text-[color:var(--brand)]" aria-hidden />
+                {fmtNumber(search.data.count)} hit(s)
+              </span>
+              <span>strategy {search.data.strategy}</span>
+              <span className="inline-flex items-center gap-1">
+                <Timer className="size-3" aria-hidden /> {duration(timing.total_ms)} total
+              </span>
+              {Object.entries(timing)
+                .filter(([key, value]) => key !== "total_ms" && Number.isFinite(value) && value > 0)
+                .map(([key, value]) => (
+                  <span key={key}>
+                    {key.replace("_ms", "")} {Math.round(value)}ms
+                  </span>
+                ))}
+              {search.data.effective_query && search.data.effective_query !== search.data.query ? (
+                <span className="text-[color:var(--brand)]">rewritten: “{search.data.effective_query}”</span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {(search.data?.notes ?? []).length ? (
+            <ul className="space-y-1">
+              {search.data.notes.map((note) => (
+                <li
+                  key={note}
+                  className="flex items-start gap-2 rounded-lg border border-[color:color-mix(in_oklab,var(--warn)_30%,transparent)] bg-[color:var(--warn-soft)] px-2.5 py-1.5 text-[12px] text-ink-soft"
+                >
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-[color:var(--warn)]" aria-hidden />
+                  {note}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          <Card>
+            <CardHeader
+              title={enabled ? "Matches" : "Type a query"}
+              subtitle={
+                hits.length
+                  ? `Ranked by fused score; the bar shows each arm's contribution.`
+                  : "Vector recall from pgvector, keyword recall from Postgres full-text, merged with reciprocal rank fusion."
+              }
+              icon={<Search className="size-4" aria-hidden />}
+              actions={
+                recent.data?.items?.length ? (
+                  <div className="hidden items-center gap-1 sm:flex">
+                    <span className="text-[11px] text-muted">try:</span>
+                    {recent.data.items.slice(0, 2).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setQuery((item.title ?? "").split(" ").slice(0, 4).join(" "))}
+                        className="max-w-[16ch] truncate rounded-md border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-ink"
+                        title={item.title}
+                      >
+                        {item.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : null
+              }
+            />
+            <CardBody>
+              {!enabled ? (
+                <EmptyState
+                  icon={Search}
+                  title="No query yet"
+                  description="Two characters is enough. Searches are cached, so re-running the same one is instant."
+                />
+              ) : search.isFetching && !hits.length ? (
+                <SkeletonRows rows={4} />
+              ) : search.error ? (
+                <ErrorState title="Search failed" error={errorMessage(search.error)} onRetry={runNow} />
+              ) : !hits.length ? (
+                <EmptyState
+                  icon={Search}
+                  title="Nothing matched"
+                  description={
+                    strategy === "vector"
+                      ? "No chunk cleared the similarity floor with pure vector search. Try Hybrid - the keyword arm catches exact terms, IDs and code that embeddings miss."
+                      : "Nothing matched at all. Lower the floor, widen top_k, clear the document scope, or save the page you expected to be here."
+                  }
+                />
+              ) : (
+                <ol className="space-y-2">
+                  {hits.map((hit, index) => (
+                    <li key={`${hit.chunk_id}-${index}`} className="rounded-xl border border-line bg-surface-2/30 p-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="grid size-5 place-items-center rounded-md border border-line bg-surface font-mono text-[11px] font-semibold text-ink-soft">
+                          {hit.rank ?? index + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openAtChunk(hit.document_id, hit.chunk_index)}
+                          className="min-w-0 flex-1 truncate text-left text-[13.5px] font-medium text-ink hover:text-[color:var(--brand)]"
+                          title="Open this document at the matched chunk"
+                        >
+                          {hit.title}
+                        </button>
+                        <span className="font-mono text-[11px] text-muted">chunk {Number(hit.chunk_index ?? 0) + 1}</span>
+                        <MatchBadges matchedBy={hit.matched_by} />
+                      </div>
+
+                      {hit.heading_path ? (
+                        <p className="mt-1 truncate font-mono text-[10.5px] text-muted" title={hit.heading_path}>
+                          {hit.heading_path}
+                        </p>
+                      ) : null}
+
+                      <p className="mt-1.5 rounded-lg border-l-2 border-line bg-surface px-2.5 py-1.5 font-mono text-[11.5px] leading-relaxed break-words whitespace-pre-wrap text-ink-soft">
+                        {hit.snippet}
+                      </p>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                        <span className="flex items-center gap-1.5 text-[11px] text-muted">
+                          <span className="tracking-wide uppercase">vector</span>
+                          <span className="relative h-1 w-16 overflow-hidden rounded-full bg-surface-3">
+                            <span className="absolute inset-y-0 left-0 rounded-full bg-accent" style={{ width: `${Math.max(4, (hit.similarity ?? 0) * 100)}%` }} />
+                          </span>
+                          <span className="font-mono tabular-nums">{percent(hit.similarity)}</span>
+                        </span>
+                        <span className="flex items-center gap-1.5 text-[11px] text-muted">
+                          <span className="tracking-wide uppercase">keyword</span>
+                          <span className="relative h-1 w-16 overflow-hidden rounded-full bg-surface-3">
+                            <span className="absolute inset-y-0 left-0 rounded-full bg-[color:var(--info)]" style={{ width: `${Math.max(4, Math.min(100, (hit.keyword_score ?? 0) * 100))}%` }} />
+                          </span>
+                          <span className="font-mono tabular-nums">{Number(hit.keyword_score ?? 0).toFixed(3)}</span>
+                        </span>
+                        {Number.isFinite(hit.fused_score) ? <span className="font-mono text-[11px] text-muted">fused {hit.fused_score.toFixed(4)}</span> : null}
+                        {Number.isFinite(hit.rerank_score) ? <Badge tone="warn">rerank {hit.rerank_score.toFixed(2)}</Badge> : null}
+                        <span className="ms-auto flex items-center gap-1">
+                          <Tooltip content="Ask a grounded question about this document">
+                            <IconButton label="Ask about this document" size="icon-sm" variant="ghost" onClick={() => askAbout(hit)}>
+                              <MessageCircleQuestionMark className="size-3.5" />
+                            </IconButton>
+                          </Tooltip>
+                          {String(hit.url ?? "").startsWith("http") ? (
+                            <Tooltip content="Open the original page">
+                              <IconButton label="Open original page" size="icon-sm" variant="ghost" onClick={() => window.open(hit.url, "_blank", "noopener")}>
+                                <span className="font-mono text-[10px]">{hostOf(hit.url).slice(0, 3)}</span>
+                              </IconButton>
+                            </Tooltip>
+                          ) : null}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </CardBody>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default SearchPage;

@@ -1,0 +1,289 @@
+/**
+ * Design tokens and global styles (Tailwind v4 is configured in CSS, not JS).
+ *
+ * Everything the app colours with is a CSS variable, so light/dark is a single
+ * class swap on <html> instead of `dark:` prefixes on hundreds of elements.
+ * Utilities like `bg-surface` / `text-muted` / `border-line` are generated from
+ * the @theme block below.
+ */
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --canvas: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f0f2f5;
+  --surface-3: #e6e9ee;
+  --line: #d9dee6;
+  --line-strong: #bfc7d3;
+  --ink: #10151c;
+  --ink-soft: #3d4753;
+  --muted: #64707f;
+  --accent: #0f766e;
+  --accent-soft: #ccf1ea;
+  --accent-ink: #ffffff;
+  --brand: #0ea5a4;
+  --danger: #b42318;
+  --danger-soft: #fde8e6;
+  --warn: #b45309;
+  --warn-soft: #fdf1dc;
+  --ok: #15803d;
+  --ok-soft: #dcf5e4;
+  --info: #1d4ed8;
+  --info-soft: #e2ebfe;
+  --shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 8px 24px -12px rgb(16 24 40 / 0.18);
+}
+
+.dark {
+  --canvas: #0a0e14;
+  --surface: #10151d;
+  --surface-2: #151c26;
+  --surface-3: #1c242f;
+  --line: #232c38;
+  --line-strong: #33404f;
+  --ink: #e8edf4;
+  --ink-soft: #c3ccd8;
+  --muted: #8a97a8;
+  --accent: #2dd4bf;
+  --accent-soft: #12332f;
+  --accent-ink: #04211d;
+  --brand: #2dd4bf;
+  --danger: #f97066;
+  --danger-soft: #351715;
+  --warn: #f5b544;
+  --warn-soft: #33260d;
+  --ok: #5dd39e;
+  --ok-soft: #122e21;
+  --info: #7aa2f7;
+  --info-soft: #14213c;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px -20px rgb(0 0 0 / 0.7);
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+  --color-brand: var(--brand);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --radius-card: 14px;
+  --shadow-panel: var(--shadow);
+  --animate-pop: pop 160ms ease-out;
+  --animate-fade: fade 200ms ease-out;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+@layer base {
+  * {
+    border-color: var(--line);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Keyboard focus stays visible for every interactive element, but a plain
+     mouse click does not draw a ring. */
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+
+  /* Thin scrollbars read better in a dense dashboard. */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--line-strong);
+    border: 3px solid var(--canvas);
+    border-radius: 999px;
+  }
+
+  input,
+  textarea,
+  select,
+  button {
+    font: inherit;
+  }
+}
+
+@layer components {
+  /* Reusable surfaces. Composed with utilities rather than @apply so the
+     generated CSS stays predictable. */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow);
+  }
+
+  .grid-noise {
+    background-image:
+      linear-gradient(to bottom, color-mix(in oklab, var(--brand) 7%, transparent) 1px, transparent 1px),
+      linear-gradient(to right, color-mix(in oklab, var(--brand) 7%, transparent) 1px, transparent 1px);
+    background-size: 44px 44px;
+  }
+
+  .skeleton {
+    background: linear-gradient(
+      90deg,
+      var(--surface-2) 0%,
+      var(--surface-3) 40%,
+      var(--surface-2) 80%
+    );
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+    border-radius: 8px;
+  }
+
+  /* Markdown answers: tighter than the plugin default and themed by our vars. */
+  .answer {
+    line-height: 1.65;
+    word-break: break-word;
+  }
+  .answer > :first-child {
+    margin-top: 0;
+  }
+  .answer > :last-child {
+    margin-bottom: 0;
+  }
+  .answer :where(pre) {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 0.8rem;
+    line-height: 1.55;
+  }
+  .answer :where(code:not(pre code)) {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 0.05rem 0.28rem;
+    font-size: 0.85em;
+  }
+  .answer :where(code::before, code::after) {
+    content: none;
+  }
+  .answer :where(table) {
+    font-size: 0.85em;
+  }
+  .answer :where(th, td) {
+    border-color: var(--line);
+  }
+  .answer :where(blockquote) {
+    border-left-color: var(--brand);
+    color: var(--ink-soft);
+  }
+  .answer :where(a) {
+    color: var(--brand);
+    text-decoration-color: color-mix(in oklab, var(--brand) 45%, transparent);
+  }
+
+  /* Inline [1] citation markers emitted by the model. */
+  .cite {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.15rem;
+    height: 1.15rem;
+    margin-inline: 0.12rem;
+    padding-inline: 0.2rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--ink);
+    border: 1px solid color-mix(in oklab, var(--brand) 40%, transparent);
+    font-size: 0.68rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    vertical-align: 0.12em;
+    cursor: pointer;
+    line-height: 1;
+  }
+  .cite:hover {
+    background: color-mix(in oklab, var(--brand) 30%, var(--surface));
+  }
+
+  .scroll-ease {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

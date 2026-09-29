@@ -1,0 +1,24 @@
+# =============================================================================
+# Filters the build context for `docker build --context .` (used by the api image,
+# which needs backend/ plus scripts/). Keeping this list tight is what stops the
+# host's .env - i.e. your API keys - ending up inside an image layer.
+# =============================================================================
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+**/node_modules
+**/__pycache__
+**/*.py[cod]
+**/.venv
+**/venv
+frontend/dist
+frontend/coverage
+frontend/.eslintcache
+backend/.pytest_cache
+backend/.ruff_cache
+**/*.log
+docs/
+uploads/
+extension/

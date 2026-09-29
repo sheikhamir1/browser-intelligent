@@ -1,0 +1,369 @@
+/**
+ * Shared query/mutation hooks.
+ *
+ * Grouped by resource so a page reads like a list of intents
+ * (`useDocumentList`, `useReindexDocument`) rather than a list of endpoints.
+ * Each mutation declares what it invalidates right next to it - the single
+ * biggest reliability win of using react-query here: one document finishing
+ * embedding refreshes the table, the stat tiles and the sidebar list from one
+ * place, instead of every component remembering to poll.
+ */
+import { useEffect } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+import { ApiError, conversationsApi, documentsApi, healthApi, ingestApi, providersApi, statsApi } from "@/lib/api.js";
+import { STALE, queryKeys } from "@/lib/queryClient.js";
+import { useSettings } from "@/store/settingsStore.js";
+
+/** The human-readable line we show for any failure (toast, banner, inline note). */
+export function errorMessage(error, fallback = "Something went wrong") {
+  if (!error) return fallback;
+  if (error instanceof ApiError) return error.message || fallback;
+  return String(error?.message || fallback);
+}
+
+/** True while a job still has work to do (used to decide "keep polling"). */
+export const ACTIVE_JOB_STATUSES = new Set(["queued", "pending", "running", "cleaning", "chunking", "embedding"]);
+export const isJobActive = (status) => ACTIVE_JOB_STATUSES.has(String(status ?? "").toLowerCase());
+
+// --------------------------------------------------------------------------- //
+// health / config / stats
+// --------------------------------------------------------------------------- //
+
+/**
+ * Liveness + per-component checks (`{status, version, checks:{database,
+ * embeddings, llm}}`). A failing backend renders as an offline banner rather
+ * than an error state, so `error` is consumed, not thrown.
+ */
+export function useHealth({ enabled = true, refetchInterval = 30_000 } = {}) {
+  return useQuery({
+    queryKey: queryKeys.health,
+    queryFn: () => healthApi.check(),
+    enabled,
+    staleTime: STALE.health,
+    refetchInterval,
+    refetchOnWindowFocus: true,
+  });
+}
+
+/** Server capabilities: providers, feature flags, limits and default settings. */
+export function useConfig() {
+  return useQuery({ queryKey: queryKeys.config, queryFn: () => healthApi.config(), staleTime: STALE.config });
+}
+
+/**
+ * The provider matrix (chat + embeddings), including live availability.
+ *
+ * `probe: true` asks the backend for a real generation and a real embed; that costs
+ * one call each, so the default is the cheap view and the Settings card only requests
+ * the expensive one from its "Reprobe" button. 15s staleness is deliberate: the answer
+ * can change under us (someone starts Ollama), but polling a daemon we cannot reach
+ * every second is how a status page becomes an outage.
+ */
+export function useProviders({ probe = false } = {}) {
+  return useQuery({
+    queryKey: queryKeys.providers(probe),
+    queryFn: () => providersApi.get(probe ? { probe: true } : undefined),
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * Switch providers at runtime.
+ *
+ * The response IS the new provider state, so it is written straight into the cache
+ * instead of refetched - that keeps the UI consistent with what the server applied
+ * even if a second browser tab is looking at the old value. Everything derived from
+ * the provider (config, health badges, stats, and the library's embedded counts) is
+ * invalidated alongside it.
+ */
+export function useSwitchProviders() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ patch, requireReady = true }) =>
+      providersApi.set(patch, { require_ready: requireReady ? "true" : "false" }),
+    onSuccess: (data) => {
+      client.setQueryData(queryKeys.providers(false), data);
+      client.invalidateQueries({ queryKey: queryKeys.config });
+      client.invalidateQueries({ queryKey: queryKeys.health });
+      client.invalidateQueries({ queryKey: queryKeys.stats });
+      client.invalidateQueries({ queryKey: ["documents"] });
+      const warnings = data?.warnings ?? [];
+      if (warnings.length) toast.warning(`Switched, with ${warnings.length} warning(s): ${warnings[0]}`, { duration: 9000 });
+      else toast.success(`Providers applied: ${data?.chat?.provider ?? "?"} answers, ${data?.embedding?.provider ?? "?"} vectors`);
+    },
+    // A refused switch (409) must be as informative as a successful one: the API
+    // body already contains the daemon's model list and the exact fix command.
+    onError: (error) => toast.error(`Could not switch providers: ${errorMessage(error)}`, { duration: 10_000 }),
+  });
+}
+
+export function useStats() {
+  return useQuery({ queryKey: queryKeys.stats, queryFn: () => statsApi.overview(), staleTime: STALE.list });
+}
+
+// --------------------------------------------------------------------------- //
+// documents
+// --------------------------------------------------------------------------- //
+
+/** @see documentsApi.list - `{items, total, limit, offset, counts}` */
+export function useDocumentList(params) {
+  return useQuery({
+    queryKey: queryKeys.documents(params),
+    queryFn: () => documentsApi.list(params),
+    staleTime: STALE.list,
+    placeholderData: (previous) => previous, // keeps the table visible while paging
+    // While an embedding job runs, the status column must not go stale.
+    refetchInterval: (query) => (query.state.data?.items?.some((d) => isJobActive(d.job?.status)) ? 5000 : false),
+  });
+}
+
+export function useDocumentSummary() {
+  return useQuery({
+    queryKey: queryKeys.documentSummary,
+    queryFn: () => documentsApi.summary(),
+    staleTime: STALE.list,
+  });
+}
+
+/** One document plus its latest job (`GET /api/documents/{id}`). */
+export function useDocument(id) {
+  return useQuery({
+    queryKey: queryKeys.document(id),
+    queryFn: () => documentsApi.get(id),
+    enabled: Boolean(id),
+    staleTime: STALE.list,
+  });
+}
+
+/** Chunk-by-chunk view of a document, with per-chunk embedding state. */
+export function useDocumentPreview(id, { limit = 10, offset = 0 } = {}) {
+  return useQuery({
+    queryKey: queryKeys.documentPreview(id, { limit, offset }),
+    queryFn: () => documentsApi.preview(id, { limit, offset }),
+    enabled: Boolean(id),
+    staleTime: 60_000,
+    placeholderData: (previous) => previous,
+  });
+}
+
+/**
+ * Invalidate every query a corpus mutation can change, so delete / reindex /
+ * tag-editing cannot drift apart.
+ */
+export function useCorpusInvalidator() {
+  const client = useQueryClient();
+  return (documentId) => {
+    client.invalidateQueries({ queryKey: ["documents"] });
+    client.invalidateQueries({ queryKey: ["ingest"] });
+    client.invalidateQueries({ queryKey: queryKeys.stats });
+    client.invalidateQueries({ queryKey: queryKeys.documentSummary });
+    if (documentId) {
+      client.invalidateQueries({ queryKey: queryKeys.document(documentId) });
+      client.invalidateQueries({ queryKey: ["documents", "preview", documentId] });
+    }
+  };
+}
+
+export function useUpdateTags() {
+  const invalidate = useCorpusInvalidator();
+  return useMutation({
+    mutationFn: ({ id, tags }) => documentsApi.update(id, { tags }),
+    onSuccess: (_data, { id }) => invalidate(id),
+    onError: (error) => toast.error(`Could not save tags: ${errorMessage(error)}`),
+  });
+}
+
+export function useDeleteDocuments() {
+  const invalidate = useCorpusInvalidator();
+  return useMutation({
+    // One round-trip for many ids, the dedicated route for a single id.
+    mutationFn: async (ids) => {
+      if (ids.length === 1) {
+        await documentsApi.remove(ids[0]);
+        return { deleted: ids, failed: [] };
+      }
+      return documentsApi.removeMany(ids);
+    },
+    onSuccess: (result) => {
+      const deleted = result?.deleted?.length ?? 0;
+      const failed = result?.failed?.length ?? 0;
+      if (deleted && failed) toast.warning(`${deleted} deleted, ${failed} could not be removed`);
+      else if (deleted) toast.success(`${deleted} document${deleted === 1 ? "" : "s"} deleted`);
+      else toast.error("Nothing was deleted");
+      invalidate();
+    },
+    onError: (error) => toast.error(`Delete failed: ${errorMessage(error)}`),
+  });
+}
+
+/**
+ * Re-chunk + re-embed from the stored text (does NOT re-fetch the URL - the
+ * queue does that). Returns 202 with a job id; `useJobWatcher` draws progress.
+ */
+export function useReindexDocument() {
+  const invalidate = useCorpusInvalidator();
+  return useMutation({
+    mutationFn: (id) => documentsApi.reindex(id),
+    onSuccess: (result, id) => {
+      invalidate(id);
+      toast.info(result?.job_id ? "Re-index queued - watch the Jobs panel" : "Re-index queued");
+    },
+    onError: (error) => toast.error(`Re-index failed: ${errorMessage(error)}`),
+  });
+}
+
+// --------------------------------------------------------------------------- //
+// ingestion
+// --------------------------------------------------------------------------- //
+
+/** Recent jobs feed (`GET /api/ingest/jobs`) - the dashboard's activity panel. */
+export function useIngestJobList({ limit = 20, status = "" } = {}) {
+  return useQuery({
+    queryKey: queryKeys.jobs({ limit, status }),
+    queryFn: () => ingestApi.jobs({ limit, status: status || undefined }),
+    staleTime: 10_000,
+    refetchInterval: (query) => (query.state.data?.items?.some((job) => isJobActive(job.status)) ? 4000 : false),
+  });
+}
+
+/**
+ * Poll specific job ids to completion and expose `progress[jobId]` for rows.
+ *
+ * `jobs` is `{ [jobId]: documentId }`, collected from ingest responses. The
+ * interval is a plain `useSettings.getState()` read on purpose: the poll period
+ * is not a value the UI renders, and making it reactive would re-create the
+ * query whenever the user drags a slider.
+ */
+export function useJobWatcher(jobs = {}) {
+  const ids = Object.keys(jobs);
+  const key = ids.slice().sort().join(",");
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: ["ingest", "watch", key],
+    queryFn: async () =>
+      Object.fromEntries(
+        await Promise.all(
+          ids.map(async (id) => {
+            try {
+              return [id, await ingestApi.job(id)];
+            } catch (error) {
+              // A job row can be deleted while we watch it: keep showing the row.
+              return [id, { job_id: id, status: "unknown", error_message: errorMessage(error) }];
+            }
+          }),
+        ),
+      ),
+    enabled: ids.length > 0,
+    refetchInterval: (state) =>
+      ids.some((id) => isJobActive(state.state.data?.[id]?.status))
+        ? Math.max(1000, useSettings.getState().jobPollMs || 2500)
+        : false,
+  });
+
+  // Once nothing is active any more, the corpus views must show the new counts.
+  const terminal = ids.length > 0 && ids.every((id) => !isJobActive(query.data?.[id]?.status));
+  useEffect(() => {
+    if (terminal) {
+      client.invalidateQueries({ queryKey: ["documents"] });
+      client.invalidateQueries({ queryKey: queryKeys.stats });
+      client.invalidateQueries({ queryKey: queryKeys.documentSummary });
+    }
+  }, [terminal, client]);
+
+  return { ...query, progress: query.data ?? {}, hasActive: ids.some((id) => isJobActive(query.data?.[id]?.status)) };
+}
+
+// --------------------------------------------------------------------------- //
+// conversations
+// --------------------------------------------------------------------------- //
+
+export function useConversations({ limit = 50, archived = false } = {}) {
+  return useQuery({
+    queryKey: queryKeys.conversations({ limit, archived }),
+    queryFn: () => conversationsApi.list({ limit, offset: 0, status: archived ? "archived" : "active" }),
+    staleTime: STALE.list,
+  });
+}
+
+/** `GET /api/conversations/{id}/messages` -> `{items, conversation, count}`. */
+/** The thread's own settings (model, temperature, retrieval_overrides, pinned). */
+export function useConversation(id) {
+  return useQuery({
+    queryKey: queryKeys.conversation(id),
+    queryFn: () => conversationsApi.get(id),
+    enabled: Boolean(id),
+    staleTime: STALE.list,
+  });
+}
+
+export function useConversationMessages(id) {
+  return useQuery({
+    queryKey: queryKeys.messages(id),
+    queryFn: () => conversationsApi.messages(id, {}),
+    enabled: Boolean(id),
+    staleTime: STALE.messages,
+  });
+}
+
+export function useCreateConversation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => conversationsApi.create(payload ?? {}),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["conversations"] }),
+  });
+}
+
+export function usePatchConversation(id) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (patch) => conversationsApi.update(id, patch),
+    onSuccess: (data) => {
+      client.setQueryData(queryKeys.conversation(id), data);
+      client.invalidateQueries({ queryKey: ["conversations"] });
+    },
+    onError: (error) => toast.error(`Could not update the thread: ${errorMessage(error)}`),
+  });
+}
+
+export function useDeleteConversation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => conversationsApi.remove(id),
+    onSuccess: (_data, id) => {
+      client.removeQueries({ queryKey: queryKeys.messages(id) });
+      client.invalidateQueries({ queryKey: ["conversations"] });
+      toast.success("Conversation deleted");
+    },
+    onError: (error) => toast.error(`Delete failed: ${errorMessage(error)}`),
+  });
+}
+
+/** Delete the messages but keep the thread and its settings. */
+export function useClearConversation(id) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => conversationsApi.clear(id),
+    onSuccess: () => {
+      client.setQueryData(queryKeys.messages(id), { items: [], conversation: null, count: 0 });
+      client.invalidateQueries({ queryKey: ["conversations"] });
+      toast.success("Thread cleared");
+    },
+    onError: (error) => toast.error(`Could not clear the thread: ${errorMessage(error)}`),
+  });
+}
+
+/** Ask the model for a better title (one is derived automatically on first reply). */
+export function useRegenerateTitle(id) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => conversationsApi.rename(id),
+    onSuccess: (data) => {
+      client.setQueryData(queryKeys.conversation(id), (previous) => ({ ...(previous ?? {}), ...data }));
+      client.invalidateQueries({ queryKey: ["conversations"] });
+    },
+    onError: (error) => toast.error(`Could not retitle: ${errorMessage(error)}`),
+  });
+}

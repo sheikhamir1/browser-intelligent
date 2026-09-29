@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Save to Knowledge Base",
+  "version": "2.0.0",
+  "minimum_chrome_version": "114",
+  "description": "Save the current page, a selection, or every readable tab into your local RAG knowledge base, then ask questions with citations.",
+  "action": {
+    "default_title": "Save to Knowledge Base",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "options_page": "options/options.html",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting",
+    "contextMenus",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*",
+    "file:///*"
+  ],
+  "short_name": "Knowledge Base"
+}

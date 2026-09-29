@@ -1,0 +1,392 @@
+/**
+ * Library (spec §15: search / filter / tags / bulk actions / job progress).
+ *
+ * The table is server-paged (`limit`/`offset`) and server-filtered
+ * (`q`, `status`, `sort`, `tags` - tags use Postgres JSONB containment, so a
+ * filter means "has exactly this tag", not "contains the letters"). Filtering
+ * state lives in `useLibraryStore` so it survives navigating to Chat and back,
+ * and it doubles as the react-query cache key (see `queryParams()`), which is
+ * why there is no separate "search" mutation to keep in sync.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Boxes,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  MessageSquare,
+  RefreshCcw,
+  Search,
+  Sparkles,
+  Tag as TagIcon,
+  Trash2,
+  X,
+} from "lucide-react";
+
+import { cn, number as fmtNumber, relativeTime } from "@/lib/format.js";
+import { Button, IconButton, TagChip } from "@/components/ui/Button.jsx";
+import { Card, CardHeader, EmptyState, ErrorState, SkeletonRows, StatTile } from "@/components/ui/Surfaces.jsx";
+import { ConfirmDialog, Tooltip } from "@/components/ui/Overlays.jsx";
+import { Select } from "@/components/ui/Forms.jsx";
+import { Header } from "@/components/layout/Header.jsx";
+import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
+import { useDebounced } from "@/hooks/useDebounced.js";
+import { useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument } from "@/hooks/queries.js";
+import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
+
+const PAGE_SIZES = [15, 25, 50, 100];
+
+export function LibraryPage() {
+  const navigate = useNavigate();
+  const store = useLibraryStore();
+  const openDocument = useDrawerStore((state) => state.openDocument);
+  const openIngest = useIngestStore((state) => state.openDialog);
+  const scope = useScopeStore((state) => state.setScope);
+
+  const [inputTerm, setInputTerm] = useState(store.query);
+  const debouncedTerm = useDebounced(inputTerm, 350);
+  const [confirm, setConfirm] = useState(null); // {ids: [], kind: 'delete'}
+
+  // The debounced box writes into the store, which is the query key - so typing
+  // does not fire a request per keystroke but the state is still shareable.
+  useEffect(() => {
+    if (debouncedTerm !== store.query) store.setQuery(debouncedTerm);
+  }, [debouncedTerm, store]);
+
+  // ...and the store has to be able to push back. Without this, anything that
+  // changes the query *elsewhere* - "Reset filters", a `?q=` link from the
+  // sidebar, clearing a tag - is overwritten a moment later by the pending
+  // debounce writing the stale box text back, so a reset looks broken.
+  // Compare against the debounced value (not the raw box text) so typing in the
+  // box is never fought by its own echo.
+  useEffect(() => {
+    if (store.query !== debouncedTerm) setInputTerm(store.query);
+  }, [store.query, debouncedTerm]);
+
+  const list = useDocumentList(store.queryParams());
+  const summary = useDocumentSummary();
+
+  const items = useMemo(() => list.data?.items ?? [], [list.data]);
+  const total = list.data?.total ?? 0;
+
+  // Watch every non-terminal job on this page, so status columns animate
+  // without a manual refresh and the list refreshes when they finish.
+  const activeJobs = useMemo(() => {
+    const map = {};
+    for (const item of items) if (item.job?.id && item.job.status && item.job.status !== "embedded" && item.job.status !== "completed") map[item.job.id] = item.id;
+    return map;
+  }, [items]);
+  const watcher = useJobWatcher(activeJobs);
+
+  const deleteMany = useDeleteDocuments();
+  const reindex = useReindexDocument();
+  const busyIds = useMemo(() => Object.values(watcher.progress ?? {}).filter((job) => job?.document_id).map((job) => job.document_id), [watcher.progress]);
+
+  const selected = store.selected;
+  const tagPool = useMemo(() => {
+    const counts = new Map();
+    for (const item of items) for (const tag of item.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [items]);
+
+  // Trim a selection that has fallen off the page, so "3 selected" cannot mean
+  // "2 on this page + 1 you deleted in another tab".
+  useEffect(() => {
+    if (!selected.length) return;
+    const visible = new Set(items.map((item) => item.id));
+    const kept = selected.filter((id) => visible.has(id));
+    if (kept.length !== selected.length) useLibraryStore.setState({ selected: kept });
+  }, [items, selected]);
+
+  const pages = Math.max(1, Math.ceil(total / store.limit));
+  const currentPage = Math.floor(store.offset / store.limit) + 1;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Header
+        title="Library"
+        subtitle={
+          summary.data
+            ? `${fmtNumber(summary.data.documents)} documents · ${fmtNumber(summary.data.chunks)} chunks · ${fmtNumber(summary.data.words_total)} words · embedded ${fmtNumber(
+                summary.data.chunks_embedded,
+              )}/${fmtNumber(summary.data.chunks)}`
+            : "Your saved pages, chunked and embedded"
+        }
+        actions={
+          <>
+            <Tooltip content="Re-run the query against the server">
+              <IconButton label="Refresh list" variant="ghost" onClick={() => list.refetch()}>
+                <RefreshCcw className={cn("size-4", list.isFetching && "animate-spin")} aria-hidden />
+              </IconButton>
+            </Tooltip>
+            <Button variant="primary" size="md" icon={<Sparkles className="size-4" />} onClick={() => openIngest()}>
+              Add page
+            </Button>
+          </>
+        }
+      />
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
+        <div className="mx-auto w-full max-w-[1400px] space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <StatTile
+              label="Documents"
+              value={fmtNumber(summary.data?.documents)}
+              hint="Pages, notes and pasted HTML in the index"
+              icon={<Boxes className="size-4" aria-hidden />}
+            />
+            <StatTile
+              label="Chunks"
+              value={fmtNumber(summary.data?.chunks)}
+              hint={`${fmtNumber(summary.data?.chunks_embedded ?? 0)} embedded · ${fmtNumber(
+                (summary.data?.chunks ?? 0) - (summary.data?.chunks_embedded ?? 0),
+              )} pending`}
+              icon={<Layers className="size-4" aria-hidden />}
+            />
+            <StatTile label="Words" value={fmtNumber(summary.data?.words_total)} hint="Extracted, boilerplate removed" />
+            <StatTile
+              label="Failed jobs"
+              value={fmtNumber(summary.data?.jobs_failed)}
+              tone={summary.data?.jobs_failed ? "danger" : "neutral"}
+              hint={summary.data?.last_ingested_at ? `Last ingest ${relativeTime(summary.data.last_ingested_at)}` : "No ingests yet"}
+            />
+          </div>
+
+          <Card>
+            <CardHeader
+              dense
+              title="Saved documents"
+              subtitle="Click a title to inspect its chunks, tags and embedding state."
+              actions={
+                <>
+                  {selected.length ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<MessageSquare className="size-3.5" />}
+                        onClick={() => {
+                          scope(selected, Object.fromEntries(items.filter((item) => selected.includes(item.id)).map((item) => [item.id, item.title])));
+                          navigate("/chat");
+                        }}
+                      >
+                        Ask these {selected.length}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<RefreshCcw className="size-3.5" />}
+                        loading={reindex.isPending}
+                        onClick={() => selected.forEach((id) => reindex.mutate(id))}
+                      >
+                        Re-index
+                      </Button>
+                      <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirm({ ids: selected, kind: "delete" })}>
+                        Delete
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => useLibraryStore.setState({ selected: [] })}>
+                        Clear
+                      </Button>
+                    </>
+                  ) : null}
+                </>
+              }
+            />
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
+              <div className="relative min-w-[12rem] flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
+                <input
+                  type="search"
+                  results={0}
+                  value={inputTerm}
+                  onChange={(event) => setInputTerm(event.target.value)}
+                  placeholder="Search titles, URLs and chunk text..."
+                  aria-label="Search the library"
+                  className="h-9 w-full rounded-lg border border-line bg-surface-2 pr-8 pl-8.5 text-sm outline-none transition-colors hover:border-line-strong focus:border-accent [&::-webkit-search-cancel-button]:appearance-none"
+                />
+                {inputTerm ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setInputTerm("")}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-muted hover:bg-surface-3 hover:text-ink"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : null}
+              </div>
+
+              <Select value={store.status} onChange={(event) => store.setStatus(event.target.value)} aria-label="Filter by status" className="w-36">
+                <option value="">Any status</option>
+                <option value="pending">pending</option>
+                <option value="processing">processing</option>
+                <option value="embedded">embedded</option>
+                <option value="completed">completed</option>
+                <option value="failed">failed</option>
+              </Select>
+
+              <Select value={store.sort} onChange={(event) => store.setSort(event.target.value)} aria-label="Sort" className="w-32">
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+                <option value="title">Title A-Z</option>
+                <option value="chunks">Most chunks</option>
+                <option value="words">Most words</option>
+              </Select>
+
+              <Select
+                value={String(store.limit)}
+                onChange={(event) => store.setPaging(Number(event.target.value), 0)}
+                aria-label="Rows per page"
+                className="w-28"
+              >
+                {PAGE_SIZES.map((size) => (
+                  <option key={size} value={size}>
+                    {size} rows
+                  </option>
+                ))}
+              </Select>
+
+              {store.query || store.status || store.tags.length ? (
+                <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={store.resetFilters}>
+                  Reset
+                </Button>
+              ) : null}
+            </div>
+
+            {tagPool.length || store.tags.length ? (
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
+                  <TagIcon className="size-3" aria-hidden /> tags
+                </span>
+                {store.tags.map((tag) => (
+                  <TagChip key={`active-${tag}`} tag={tag} active onRemove={() => store.toggleTag(tag)} />
+                ))}
+                {tagPool
+                  .filter(([tag]) => !store.tags.includes(tag))
+                  .slice(0, 12)
+                  .map(([tag, count]) => (
+                    <TagChip key={tag} tag={`${tag} · ${count}`} onClick={() => store.toggleTag(tag)} />
+                  ))}
+                {store.tags.length ? <span className="text-[11px] text-muted">AND-ed: a document must carry every selected tag</span> : null}
+              </div>
+            ) : null}
+
+            {list.isLoading ? (
+              <div className="p-3">
+                <SkeletonRows rows={6} />
+              </div>
+            ) : list.error ? (
+              <ErrorState title="The document list failed to load" error={list.error?.message} onRetry={list.refetch} />
+            ) : !items.length ? (
+              store.query || store.status || store.tags.length ? (
+                <EmptyState
+                  icon={Search}
+                  title="No documents match those filters"
+                  description={
+                    <>
+                      Nothing matched <span className="font-mono">{store.query || "the filters"}</span>. Try a shorter phrase, clear the status
+                      filter, or reset everything.
+                    </>
+                  }
+                  action={
+                    <Button size="sm" variant="secondary" onClick={store.resetFilters}>
+                      Reset filters
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  icon={Boxes}
+                  title="Your knowledge base is empty"
+                  description="Save a page from the Chrome extension, paste a URL, or drop in a note. Everything you save becomes searchable and quotable in chat."
+                  action={
+                    <Button size="sm" variant="primary" onClick={() => openIngest()}>
+                      Add your first page
+                    </Button>
+                  }
+                  secondaryAction={
+                    <a
+                      href="https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked"
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="text-[12.5px] text-[color:var(--brand)] hover:underline"
+                    >
+                      How to load the extension
+                    </a>
+                  }
+                />
+              )
+            ) : (
+              <>
+                <DocumentTable
+                  items={items}
+                  selected={selected}
+                  total={total}
+                  sort={store.sort}
+                  busyIds={busyIds}
+                  activeTags={store.tags}
+                  onSortChange={store.setSort}
+                  onTagClick={(tag) => store.toggleTag(tag)}
+                  onOpen={(item, action) => openDocument(item.id, 0, action === "tags" ? { openTagEditor: true } : {})}
+                  onToggleSelect={store.toggleSelected}
+                  onToggleAll={(checked, ids) => (checked ? store.selectMany(ids) : useLibraryStore.setState({ selected: [] }))}
+                  onReindex={(id) => reindex.mutate(id)}
+                  onDelete={(item) => setConfirm({ ids: [item.id], kind: "delete", title: item.title })}
+                />
+
+                <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-2 text-[12px] text-muted">
+                  <span className="font-mono tabular-nums">
+                    {store.offset + 1}-{Math.min(store.offset + store.limit, total)} of {fmtNumber(total)}
+                    {total > 0 ? ` · page ${currentPage}/${pages}` : ""}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <Button size="sm" variant="ghost" disabled={store.offset === 0} onClick={() => store.setPaging(store.limit, store.offset - store.limit)} icon={<ChevronLeft className="size-3.5" />}>
+                      Previous
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={store.offset + store.limit >= total}
+                      onClick={() => store.setPaging(store.limit, store.offset + store.limit)}
+                    >
+                      Next <ChevronRight className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+          </Card>
+
+          {total ? (
+            <p className="text-center text-[11.5px] text-muted">
+              Deleting a document removes its chunks and vectors; conversations that cited it keep the stored citation
+              text.
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(confirm)}
+        onOpenChange={(value) => (value ? null : setConfirm(null))}
+        title={confirm?.ids?.length === 1 ? "Delete this document?" : `Delete ${confirm?.ids?.length ?? 0} documents?`}
+        description={
+          confirm?.title
+            ? `“${confirm.title}” and all of its chunks will be removed from the index. Conversations keep the answers you already got.`
+            : `${confirm?.ids?.length ?? 0} documents and all of their chunks will be removed from the index. This cannot be undone.`
+        }
+        confirmLabel="Delete"
+        busy={deleteMany.isPending}
+        onConfirm={() => {
+          deleteMany.mutate(confirm.ids, { onSuccess: () => useLibraryStore.setState({ selected: [] }) });
+          setConfirm(null);
+        }}
+      />
+
+    </div>
+  );
+}
+
+export default LibraryPage;

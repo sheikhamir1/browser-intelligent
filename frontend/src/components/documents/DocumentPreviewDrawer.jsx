@@ -1,0 +1,475 @@
+/**
+ * Document reader drawer (spec §15 "document preview").
+ *
+ * Answers three questions in one place, which is what you actually want when a
+ * citation looks off:
+ *   1. what did we capture? (metadata + extraction stats)
+ *   2. how was it cut up?   (chunk list with heading path, block type, token size,
+ *                           embedding state per chunk)
+ *   3. is the text sane?    (raw chunk content, with the active search term marked)
+ *
+ * Chunks are paged from `GET /api/documents/{id}/preview` (default page size 20)
+ * instead of shipping a 2 MB document into the client.
+ */
+import { useEffect, useMemo, useState } from "react";
+import {
+  Clock,
+  ExternalLink,
+  FileText,
+  Hash,
+  Layers,
+  Link2,
+  RefreshCcw,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+
+import { cn, fullTime, hostOf, number as fmtNumber, relativeTime, tokenEstimate } from "@/lib/format.js";
+import { useDrawerStore } from "@/store/uiStore.js";
+import { Badge, Button, IconButton, StatusBadge, TagChip } from "@/components/ui/Button.jsx";
+import { Card, EmptyState, ErrorState, Progress, SkeletonRows } from "@/components/ui/Surfaces.jsx";
+import { ConfirmDialog, Drawer, Tooltip } from "@/components/ui/Overlays.jsx";
+import { Input } from "@/components/ui/Forms.jsx";
+import { isJobActive, useDeleteDocuments, useDocument, useDocumentPreview, useJobWatcher, useReindexDocument, useUpdateTags } from "@/hooks/queries.js";
+
+const PAGE_SIZE = 20;
+
+/** Highlight the search term inside a chunk without using innerHTML. */
+function Marked({ text, term }) {
+  if (!term || term.length < 2) return text;
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = String(text).split(new RegExp(`(${escaped})`, "gi"));
+  return parts.map((part, index) =>
+    index % 2 === 1 ? (
+      <mark key={index} className="rounded bg-[color:var(--warn-soft)] px-0.5 text-ink">
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
+function TagEditor({ tags, onSave, onCancel, saving }) {
+  const [draft, setDraft] = useState((tags ?? []).join(", "));
+  return (
+    <div className="rounded-xl border border-line bg-surface-2 p-2.5">
+      <label htmlFor="tag-editor" className="mb-1 block text-[12px] font-medium text-ink-soft">
+        Tags (comma separated, max 12 - replaces the current set)
+      </label>
+      <div className="flex items-center gap-2">
+        <Input
+          id="tag-editor"
+          value={draft}
+          autoFocus
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="research, ml, to-summarise"
+          className="bg-surface"
+        />
+        <Button
+          size="sm"
+          variant="primary"
+          loading={saving}
+          icon={<Save className="size-3.5" />}
+          onClick={() =>
+            onSave(
+              draft
+                .split(",")
+                .map((tag) => tag.trim().toLowerCase())
+                .filter(Boolean)
+                .slice(0, 12),
+            )
+          }
+        >
+          Save
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel} icon={<X className="size-3.5" />}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Metadata strip; `null`/empty values are dropped so it never shows a row of dashes. */
+function Meta({ icon: Icon, label, value, title }) {
+  if (value === null || value === undefined || value === "") return null;
+  return (
+    <div className="min-w-0" title={title ?? String(value)}>
+      <dt className="flex items-center gap-1 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
+        {Icon ? <Icon className="size-3" aria-hidden /> : null}
+        {label}
+      </dt>
+      <dd className="mt-0.5 truncate text-[12.5px] text-ink">{value}</dd>
+    </div>
+  );
+}
+
+/**
+ * @param {{documentId?: string|null, open: boolean, onClose: ()=>void, initialTab?: string,
+ *          onDeleted?: (id: string)=>void}} props
+ * Deleting/reindexing are wired here (not in the parent) because the drawer is the
+ * one place that knows the full document, and the mutations already invalidate the
+ * shared queries - so the table behind it updates without any prop plumbing.
+ */
+/** @param {{documentId, open, onClose, initialTab, onDeleted}} props */
+export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = "chunks", onDeleted }) {
+  const { data: document, isLoading, error, refetch } = useDocument(open ? documentId : null);
+  const [offset, setOffset] = useState(0);
+  const [tab, setTab] = useState(initialTab);
+  const [term, setTerm] = useState("");
+  const [editingTags, setEditingTags] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const preview = useDocumentPreview(open ? documentId : null, { limit: PAGE_SIZE, offset });
+  const updateTags = useUpdateTags();
+  const reindex = useReindexDocument();
+  const remove = useDeleteDocuments();
+
+  // Reset paging/editor whenever a different document is opened.
+  const pendingAction = useDrawerStore((state) => state.pending);
+  const clearPending = useDrawerStore((state) => state.clearPending);
+  useEffect(() => {
+    setOffset(0);
+    setEditingTags(false);
+    setTab(initialTab);
+  }, [documentId, initialTab, open]);
+
+  // "Edit tags" from the table menu opens the drawer *and* the tag editor.
+  useEffect(() => {
+    if (open && pendingAction?.openTagEditor) {
+      setEditingTags(true);
+      clearPending();
+    }
+  }, [open, pendingAction, clearPending]);
+
+  const chunks = useMemo(() => preview.data?.chunks ?? [], [preview.data]);
+  const totalChunks = preview.data?.total_chunks ?? document?.chunk_count ?? 0;
+  const job = document?.job ?? null;
+  // Poll only while the job is actually running; a finished job is cached and
+  // needs no watcher (and re-opening the drawer must not start a timer).
+  const watcher = useJobWatcher(job && isJobActive(job.status) && open ? { [job.id]: documentId } : {});
+  const watched = job ? watcher.progress?.[job.id] : null;
+  const liveJob = watched
+    ? {
+        ...job,
+        status: watched.status ?? job.status,
+        percent: watched.progress?.percent ?? job.percent,
+        embedded_chunks: watched.progress?.embedded ?? job.embedded_chunks,
+        total_chunks: watched.progress?.total ?? job.total_chunks,
+        failed_chunks: watched.progress?.failed ?? job.failed_chunks,
+        error_message: watched.error_message ?? job.error_message,
+      }
+    : job;
+
+  const filtered = useMemo(() => {
+    if (term.trim().length < 2) return chunks;
+    const needle = term.trim().toLowerCase();
+    return chunks.filter((chunk) => `${chunk.content ?? ""} ${chunk.heading_path ?? ""}`.toLowerCase().includes(needle));
+  }, [chunks, term]);
+
+  const page = Math.floor(offset / PAGE_SIZE) + 1;
+  const pages = Math.max(1, Math.ceil(totalChunks / PAGE_SIZE));
+
+  return (
+    <>
+      <Drawer
+        open={open}
+        onOpenChange={(value) => (value ? null : onClose())}
+        title={document?.title ?? "Document"}
+        subtitle={
+          document ? (
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <StatusBadge status={liveJob?.status ?? document.ingestion_status} />
+              <span className="font-mono">{hostOf(document.url)}</span>
+              <span>·</span>
+              <span>saved {relativeTime(document.created_at)}</span>
+            </span>
+          ) : (
+            "loading..."
+          )
+        }
+        actions={
+          document ? (
+            <>
+              {String(document.url).startsWith("http") ? (
+                <Tooltip content="Open the original page">
+                  <IconButton
+                    label="Open original URL"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => window.open(document.url, "_blank", "noopener")}
+                  >
+                    <ExternalLink className="size-4" />
+                  </IconButton>
+                </Tooltip>
+              ) : null}
+              <Tooltip content="Re-chunk and re-embed from the stored text">
+                <span>
+                  <IconButton
+                    label="Re-index document"
+                    variant="ghost"
+                    size="icon"
+                    disabled={isJobActive(liveJob?.status)}
+                    onClick={() => reindex.mutate(document.id)}
+                  >
+                    <RefreshCcw className="size-4" />
+                  </IconButton>
+                </span>
+              </Tooltip>
+              <Tooltip content="Delete this document">
+                <IconButton label="Delete document" variant="ghost" size="icon" onClick={() => setConfirmDelete(true)}>
+                  <Trash2 className="size-4 text-[color:var(--danger)]" />
+                </IconButton>
+              </Tooltip>
+            </>
+          ) : null
+        }
+      >
+        {isLoading ? (
+          <div className="p-4">
+            <SkeletonRows rows={5} />
+          </div>
+        ) : error ? (
+          <ErrorState title="Could not load this document" error={error?.message} onRetry={refetch} />
+        ) : document ? (
+          <div className="flex h-full flex-col">
+            <div className="border-b border-line px-4 py-3">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                <Meta icon={Layers} label="Chunks" value={`${fmtNumber(document.chunk_count)} (${fmtNumber(liveJob?.embedded_chunks ?? document.chunk_count)} embedded)`} />
+                <Meta icon={FileText} label="Words" value={fmtNumber(document.word_count)} />
+                <Meta label="Characters" value={fmtNumber(document.char_count)} />
+                <Meta label="Reading time" value={document.reading_minutes ? `${document.reading_minutes} min` : null} />
+                <Meta icon={Hash} label="Source" value={document.source} />
+                <Meta icon={Clock} label="Updated" value={fullTime(document.updated_at)} title={relativeTime(document.updated_at)} />
+                <Meta label="Language" value={document.language} />
+                <Meta label="Author" value={document.author} />
+                <Meta label="Site" value={document.site_name} />
+                <Meta
+                  label="Extractor"
+                  value={document.extraction_stats?.blocks ? `${document.extraction_stats.blocks} blocks` : null}
+                  title={JSON.stringify(document.extraction_stats ?? {})}
+                />
+                <Meta label="Prep time" value={document.extraction_stats?.prepared_ms ? `${Math.round(document.extraction_stats.prepared_ms)} ms` : null} />
+                <Meta label="Words/chunk" value={document.chunk_count ? Math.round((document.word_count ?? 0) / document.chunk_count) : null} />
+              </dl>
+
+              {String(document.url).startsWith("http") ? (
+                <a
+                  href={document.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="mt-3 flex items-center gap-1.5 truncate font-mono text-[11.5px] text-muted hover:text-[color:var(--brand)]"
+                  title={document.url}
+                >
+                  <Link2 className="size-3 shrink-0" aria-hidden />
+                  {document.url}
+                </a>
+              ) : null}
+
+              {document.error_message ? (
+                <p className="mt-2 rounded-lg border border-[color:color-mix(in_oklab,var(--danger)_35%,transparent)] bg-[color:var(--danger-soft)] px-2.5 py-1.5 text-[12px] text-ink-soft">
+                  {document.error_message}
+                </p>
+              ) : null}
+
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                {(document.tags ?? []).map((tag) => (
+                  <TagChip key={tag} tag={tag} />
+                ))}
+                {!editingTags ? (
+                  <button
+                    type="button"
+                    onClick={() => setEditingTags(true)}
+                    className="rounded-md border border-dashed border-line-strong px-1.5 py-0.5 text-[11px] text-muted hover:text-ink"
+                  >
+                    + tags
+                  </button>
+                ) : null}
+              </div>
+
+              {editingTags ? (
+                <div className="mt-2">
+                  <TagEditor
+                    tags={document.tags}
+                    saving={updateTags.isPending}
+                    onCancel={() => setEditingTags(false)}
+                    onSave={async (tags) => {
+                      await updateTags.mutateAsync({ id: document.id, tags });
+                      setEditingTags(false);
+                    }}
+                  />
+                </div>
+              ) : null}
+
+              {liveJob && liveJob.status !== "embedded" && liveJob.status !== "completed" ? (
+                <Card className="mt-3 p-2.5">
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
+                    <StatusBadge status={liveJob.status} />
+                    <span className="font-mono text-muted tabular-nums">
+                      {fmtNumber(liveJob.embedded_chunks)}/{fmtNumber(liveJob.total_chunks)} chunks
+                    </span>
+                  </div>
+                  <Progress value={Number.isFinite(Number(liveJob.percent)) ? Number(liveJob.percent) : null} className="mt-2" />
+                  <p className="mt-1.5 text-[11px] text-muted">
+                    Embedding runs in the background; this drawer and the library refresh themselves when it finishes.
+                  </p>
+                </Card>
+              ) : null}
+            </div>
+
+            <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+              <div className="flex items-center gap-1" role="tablist" aria-label="Preview section">
+                {[
+                  { id: "chunks", label: "Chunks", icon: Layers },
+                  { id: "text", label: "Full text", icon: FileText },
+                  { id: "stats", label: "Ingest details", icon: Sparkles },
+                ].map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    role="tab"
+                    aria-selected={tab === id}
+                    onClick={() => setTab(id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium transition-colors",
+                      tab === id ? "bg-[color:var(--accent-soft)] text-ink" : "text-muted hover:bg-surface-2 hover:text-ink",
+                    )}
+                  >
+                    <Icon className="size-3.5" aria-hidden />
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative ms-auto w-40 sm:w-56">
+                <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
+                <Input
+                  value={term}
+                  onChange={(event) => setTerm(event.target.value)}
+                  placeholder="Find in page"
+                  className="h-8 ps-7 text-[12.5px]"
+                  aria-label="Filter chunks by text"
+                />
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              {tab === "stats" ? (
+                <div className="space-y-2">
+                  <p className="text-[12px] text-muted">
+                    Job <span className="font-mono">{job?.id ?? "-"}</span> · {job?.status ?? "no job"} ·{" "}
+                    {job?.duration_ms ? `${fmtNumber(job.duration_ms)} ms` : "-"}
+                  </p>
+                  <pre className="overflow-x-auto rounded-lg border border-line bg-surface-2 p-3 font-mono text-[11.5px] leading-relaxed text-ink-soft">
+                    {JSON.stringify(
+                      { extraction_stats: document.extraction_stats, metadata: document.metadata, job: job ? { ...job, document: undefined } : null },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                  <p className="text-[11.5px] text-muted">
+                    Re-indexing re-chunks and re-embeds the <em>stored</em> text; it does not re-fetch the page. Use the
+                    extension (or URL ingest) to capture a newer version.
+                  </p>
+                </div>
+              ) : preview.isLoading ? (
+                <SkeletonRows rows={4} />
+              ) : preview.error ? (
+                <ErrorState title="Chunk preview failed" error={preview.error?.message} onRetry={preview.refetch} />
+              ) : !filtered.length ? (
+                <EmptyState
+                  icon={Search}
+                  title={term ? "No chunk matches that text" : "No chunks stored"}
+                  description={
+                    term
+                      ? "Search runs over the chunks loaded on this page only. Try fewer words, or open the full text tab."
+                      : "The document exists but has no chunks yet - it is probably still being processed."
+                  }
+                />
+              ) : tab === "text" ? (
+                <article className="space-y-3">
+                  {filtered.map((chunk) => (
+                    <section key={chunk.id}>
+                      {chunk.heading_path ? (
+                        <h3 className="mb-1 font-mono text-[10.5px] tracking-wide text-muted uppercase">{chunk.heading_path}</h3>
+                      ) : null}
+                      <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap text-ink-soft">
+                        <Marked text={chunk.content ?? ""} term={term} />
+                      </p>
+                    </section>
+                  ))}
+                </article>
+              ) : (
+                <ol className="space-y-2">
+                  {filtered.map((chunk) => (
+                    <li key={chunk.id} className="rounded-xl border border-line bg-surface p-2.5">
+                      <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <Badge tone="neutral" mono>
+                          #{Number(chunk.chunk_index) + 1}
+                        </Badge>
+                        {chunk.block_type && chunk.block_type !== "paragraph" ? <Badge tone="info">{chunk.block_type}</Badge> : null}
+                        <Badge tone={chunk.has_embedding ? "ok" : "warn"}>{chunk.has_embedding ? "embedded" : "not embedded"}</Badge>
+                        <span className="font-mono text-muted">{fmtNumber(chunk.token_estimate)} tok</span>
+                        <span className="font-mono text-muted">{fmtNumber(chunk.char_count)} ch</span>
+                        <span className="ms-auto font-mono text-muted">{tokenEstimate(chunk.content)} est</span>
+                      </div>
+                      {chunk.heading_path ? (
+                        <p className="mb-1 truncate font-mono text-[10.5px] text-muted" title={chunk.heading_path}>
+                          {chunk.heading_path}
+                        </p>
+                      ) : null}
+                      <p className="max-h-40 overflow-hidden text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-ink-soft">
+                        <Marked text={chunk.content ?? ""} term={term} />
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+
+            {tab !== "stats" && totalChunks > PAGE_SIZE ? (
+              <footer className="flex items-center justify-between gap-2 border-t border-line px-4 py-2 text-[12px] text-muted">
+                <span className="font-mono tabular-nums">
+                  page {page} / {pages} · chunk {offset + 1}-{Math.min(offset + PAGE_SIZE, totalChunks)} of {fmtNumber(totalChunks)}
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button size="sm" variant="ghost" disabled={offset === 0} onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}>
+                    Previous
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={offset + PAGE_SIZE >= totalChunks}
+                    onClick={() => setOffset((value) => Math.min(Math.max(0, totalChunks - PAGE_SIZE), value + PAGE_SIZE))}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </footer>
+            ) : null}
+          </div>
+        ) : (
+          <EmptyState title="Document not found" description="It may have been deleted in another tab." />
+        )}
+      </Drawer>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title="Delete this document?"
+        description={`${document?.title ?? "This document"} and its ${fmtNumber(document?.chunk_count ?? 0)} chunks will be removed from the knowledge base. This cannot be undone.`}
+        confirmLabel="Delete document"
+        busy={false}
+        onConfirm={() => {
+          setConfirmDelete(false);
+          remove.mutate([documentId], { onSuccess: () => onDeleted?.(documentId) });
+        }}
+      />
+    </>
+  );
+}
+
+export default DocumentPreviewDrawer;
