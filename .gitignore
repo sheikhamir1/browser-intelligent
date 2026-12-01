@@ -47,3 +47,15 @@ Thumbs.db
 *.swp
 agent.md
 check.md
+
+# --- Local-only artifacts (never push) ---
+# Playwright MCP browser-testing scrap: snapshots, console dumps, screenshots
+.playwright-mcp/
+# Cross-encoder weights (~130MB): pull or convert them locally, see the README
+reranker_models/
+# The rotating app.log audit trail
+logs/
+# Vite dep cache when it lands outside frontend/
+.vite/
+# Local pg_dump output
+backups/

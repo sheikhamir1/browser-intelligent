@@ -1,17 +1,29 @@
 /**
- * App shell: sidebar + routed views + the two global overlays (document drawer,
- * ingest dialog) + global hotkeys.
+ * App shell — single source of truth for the sidebar/main split.
  *
- * Why the drawer and dialog live here: any view can open them (a citation in chat,
- * a row in the library, a job on the dashboard, the New-page button in the
- * header), and one instance each means one state, one animation and no
- * prop-drilling. `useJobWatcher` at this level keeps polling the jobs the user
- * just queued until they finish, wherever the user has navigated in the meantime.
+ * Uses `react-resizable-panels` (v4, already a dependency) instead of a
+ * hand-rolled drag hook:
+ *   - built-in pointer capture + keyboard resize on the separator, with the
+ *     ARIA separator role and focus handling the library owns;
+ *   - layout persistence through the `useDefaultLayout` hook (localStorage) —
+ *     v4 removed v3's `autoSaveId` prop, so persistence is wired here;
+ *   - a collapsible sidebar: dragging the separator past the minimum, the
+ *     collapse button, and the "b" hotkey all snap it to an icon rail.
+ *
+ * The panel is the single source of truth for the sidebar's width. Icon-rail
+ * mode is *derived* from the panel's rendered width (ResizeObserver), so a drag
+ * that snaps the panel closed and the collapse button can never disagree about
+ * what the sidebar looks like.
+ *
+ * Two trees on purpose: below `lg` the sidebar is an overlay drawer opened from
+ * the header hamburger, so no panel machinery is mounted and the main column
+ * takes the full width. At `lg` and up the two-panel Group is rendered.
  */
-import { useCallback, useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Route, Routes, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useHotkeys } from "react-hotkeys-hook";
+import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { toast } from "sonner";
 
 import { Sidebar } from "@/components/layout/Sidebar.jsx";
@@ -23,13 +35,51 @@ import { Button } from "@/components/ui/Button.jsx";
 import { EmptyState } from "@/components/ui/Surfaces.jsx";
 
 import ChatPage from "@/pages/ChatPage.jsx";
+import HomePage from "@/pages/HomePage.jsx";
 import LibraryPage from "@/pages/LibraryPage.jsx";
 import DashboardPage from "@/pages/DashboardPage.jsx";
 import SearchPage from "@/pages/SearchPage.jsx";
 import SettingsPage from "@/pages/SettingsPage.jsx";
 
 import { useJobWatcher } from "@/hooks/queries.js";
+import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import { useDrawerStore, useIngestStore, useSidebarStore } from "@/store/uiStore.js";
+
+const SIDEBAR_MIN = "16rem";
+/** Generous but bounded: beyond this the content area stops being usable. */
+const SIDEBAR_MAX = "40rem";
+const SIDEBAR_DEFAULT = "17rem";
+/** Collapsed to an icon rail rather than to zero: navigation survives a drag. */
+const SIDEBAR_COLLAPSED = "3.5rem";
+/** Rendered width at which the sidebar content switches to the rail layout. */
+const SIDEBAR_RAIL_MAX_PX = 88;
+/** SIDEBAR_MIN as pixels, for the remembered-width check. */
+const SIDEBAR_MIN_PX = 256;
+/**
+ * The panel's own persisted layout stores the *rail* width once collapsed, and
+ * its "most recent size" memory is in-memory only - so a collapsed sidebar that
+ * is reloaded would expand to the minimum instead of where the user left it.
+ * This key remembers the last expanded width separately, VS Code style.
+ */
+const SIDEBAR_REMEMBER_KEY = "browser-intelligence:sidebar-width";
+const LAYOUT_STORAGE_ID = "browser-intelligence:app-layout";
+
+function readRememberedWidth() {
+  try {
+    const value = Number(window.localStorage.getItem(SIDEBAR_REMEMBER_KEY));
+    return Number.isFinite(value) && value >= SIDEBAR_MIN_PX ? value : null;
+  } catch {
+    return null; // private mode / storage disabled
+  }
+}
+
+function writeRememberedWidth(width) {
+  try {
+    window.localStorage.setItem(SIDEBAR_REMEMBER_KEY, String(width));
+  } catch {
+    // storage unavailable: the in-memory ref still covers this session
+  }
+}
 
 function NotFound() {
   const navigate = useNavigate();
@@ -50,9 +100,10 @@ function NotFound() {
 }
 
 export default function App() {
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+
   const mobileOpen = useSidebarStore((state) => state.mobileOpen);
   const setMobileOpen = useSidebarStore((state) => state.setMobileOpen);
-  const toggleSidebar = useSidebarStore((state) => state.toggle);
 
   const drawerId = useDrawerStore((state) => state.documentId);
   const closeDrawer = useDrawerStore((state) => state.close);
@@ -61,48 +112,95 @@ export default function App() {
   const ingest = useIngestStore();
   const navigate = useNavigate();
 
-  // Jobs queued from anywhere in the app, watched until they settle.
   const [queued, setQueued] = useState({});
   const watcher = useJobWatcher(queued);
 
-  const onQueued = useCallback((jobs, response) => {
-    if (jobs && Object.keys(jobs).length) setQueued((previous) => ({ ...previous, ...jobs }));
-    const documentId = response?.document_id;
-    if (documentId) {
-      toast("Saved - embedding in the background", {
-        action: { label: "Inspect", onClick: () => openAtChunk(documentId, 0) },
-        duration: 8000,
-      });
-    }
-  }, [openAtChunk]);
-
-  // Global shortcuts. `enableOnFormTags` stays false so "n" while typing a note
-  // does not throw away your question.
-  useHotkeys(
-    "n",
-    () => navigate("/chat"),
-    { description: "New chat", enableOnFormTags: false, preventDefault: true },
-    [navigate],
+  const onQueued = useCallback(
+    (jobs, response) => {
+      if (jobs && Object.keys(jobs).length) setQueued((previous) => ({ ...previous, ...jobs }));
+      const documentId = response?.document_id;
+      if (documentId) {
+        toast("Saved - embedding in the background", {
+          action: { label: "Inspect", onClick: () => openAtChunk(documentId, 0) },
+          duration: 8000,
+        });
+      }
+    },
+    [openAtChunk],
   );
+
+  // --- Sidebar panel: persisted layout, imperative handle, rail detection ---
+  const { defaultLayout, onLayoutChanged: saveLayout } = useDefaultLayout({ id: LAYOUT_STORAGE_ID });
+  const sidebarPanel = usePanelRef();
+  const sidebarElement = useRef(null);
+  const [railMode, setRailMode] = useState(false);
+  const lastExpandedWidth = useRef(null);
+  const seededWidth = useRef(false);
+
+  // Icon-rail mode follows the panel's real rendered width, so it stays correct
+  // whether the width came from the collapse button, the "b" hotkey, or a drag.
+  useEffect(() => {
+    const element = sidebarElement.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width ?? 0;
+      setRailMode(width > 0 && width <= SIDEBAR_RAIL_MAX_PX);
+      if (width <= SIDEBAR_RAIL_MAX_PX) return;
+      lastExpandedWidth.current = width;
+      // Seed the memory on first paint, so a collapse/expand that never saw a
+      // drag still returns to the default width rather than the minimum.
+      if (!seededWidth.current) {
+        seededWidth.current = true;
+        if (!readRememberedWidth()) writeRememberedWidth(Math.round(width));
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isDesktop]);
+
+  // Persist the drag result once the pointer is released (onLayoutChanged does
+  // not fire per pointer move), so a later expand restores this exact width.
+  const onShellLayoutChanged = useCallback(
+    (layout, meta) => {
+      saveLayout(layout, meta);
+      if (!meta?.isUserInteraction) return;
+      const width = sidebarPanel.current?.getSize?.().inPixels ?? 0;
+      if (width > SIDEBAR_RAIL_MAX_PX) writeRememberedWidth(Math.round(width));
+    },
+    [saveLayout, sidebarPanel],
+  );
+
+  const toggleSidebar = useCallback(() => {
+    const panel = sidebarPanel.current;
+    if (!panel) return;
+    if (!panel.isCollapsed()) {
+      panel.collapse();
+      return;
+    }
+    const remembered = lastExpandedWidth.current ?? readRememberedWidth();
+    if (remembered && remembered >= SIDEBAR_MIN_PX) panel.resize(remembered);
+    else panel.expand();
+    // `sidebarPanel` is the stable ref object from usePanelRef(), not the panel.
+  }, [sidebarPanel]);
+
+  useHotkeys("n", () => navigate("/chat"), { description: "New chat", enableOnFormTags: false, preventDefault: true }, [navigate]);
   useHotkeys(
     "b",
-    () => toggleSidebar(),
-    { description: "Collapse sidebar", enableOnFormTags: false, preventDefault: true },
-    [toggleSidebar],
+    () => (isDesktop ? toggleSidebar() : setMobileOpen(!mobileOpen)),
+    { description: "Toggle sidebar", enableOnFormTags: false, preventDefault: true },
+    [isDesktop, toggleSidebar, setMobileOpen, mobileOpen],
   );
 
-  // The watcher already knows whether anything is unfinished; reuse that rather
-  // than re-implementing the terminal-status list here.
+  // The drawer is a mobile-only affordance: leaving the breakpoint closes it so
+  // it can never reappear over the desktop panels when the window grows back.
+  useEffect(() => {
+    if (isDesktop && mobileOpen) setMobileOpen(false);
+  }, [isDesktop, mobileOpen, setMobileOpen]);
+
   const activeCount = watcher.hasActive ? Object.keys(queued).length : 0;
 
-  return (
-    <div className="relative flex h-full min-h-0 overflow-hidden bg-canvas text-ink">
-      {/* Static sidebar on desktop */}
-      <div className="hidden h-full shrink-0 lg:block">
-        <Sidebar />
-      </div>
-
-      {/* Same component as a sheet on small screens: one implementation, two hosts. */}
+  const mainColumn = (
+    <>
       <AnimatePresence>
         {mobileOpen ? (
           <>
@@ -128,11 +226,9 @@ export default function App() {
       </AnimatePresence>
 
       <main className="flex min-w-0 flex-1 flex-col" aria-live="polite">
-        {/* One error boundary around the routed view: a crash in one page must not
-            blank the sidebar or the overlays you need to recover. */}
         <ErrorBoundary>
           <Routes>
-            <Route path="/" element={<Navigate to="/chat" replace />} />
+            <Route path="/" element={<HomePage />} />
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/c/:id" element={<ChatPage />} />
             <Route path="/library" element={<LibraryPage />} />
@@ -143,22 +239,48 @@ export default function App() {
           </Routes>
         </ErrorBoundary>
       </main>
+    </>
+  );
+
+  return (
+    <div className="relative flex h-full min-h-0 overflow-hidden bg-canvas text-ink">
+      {isDesktop ? (
+        <Group
+          id={LAYOUT_STORAGE_ID}
+          orientation="horizontal"
+          defaultLayout={defaultLayout}
+          onLayoutChanged={onShellLayoutChanged}
+        >
+          <Panel
+            id="sidebar"
+            elementRef={sidebarElement}
+            panelRef={sidebarPanel}
+            className="flex min-h-0 w-full flex-col"
+            defaultSize={SIDEBAR_DEFAULT}
+            minSize={SIDEBAR_MIN}
+            maxSize={SIDEBAR_MAX}
+            collapsible
+            collapsedSize={SIDEBAR_COLLAPSED}
+          >
+            <Sidebar collapsed={railMode} onToggleCollapse={toggleSidebar} />
+          </Panel>
+
+          <Separator aria-label="Resize sidebar" className="separator" />
+
+          <Panel id="main" className="flex min-h-0 w-full flex-col">
+            {mainColumn}
+          </Panel>
+        </Group>
+      ) : (
+        <div className="flex min-h-0 w-full flex-1 flex-col">{mainColumn}</div>
+      )}
 
       <ErrorBoundary>
         <DocumentPreviewDrawer documentId={drawerId} open={Boolean(drawerId)} onClose={closeDrawer} />
       </ErrorBoundary>
 
-      <IngestDialog
-        open={ingest.open}
-        // The store owns open/close so the header button, the empty states and the
-        // library all open the same dialog instance.
-        onOpenChange={(value) => (value ? ingest.openDialog() : ingest.closeDialog())}
-        seed={ingest.seed}
-        onQueued={onQueued}
-      />
+      <IngestDialog open={ingest.open} onOpenChange={(value) => (value ? ingest.openDialog() : ingest.closeDialog())} seed={ingest.seed} onQueued={onQueued} />
 
-      {/* Small footer chip while just-queued work is running, so the user knows a
-          refresh is automatic and does not hammer the save button. */}
       {activeCount ? (
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-30 -translate-x-1/2">
           <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-[12px] shadow-panel">

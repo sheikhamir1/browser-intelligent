@@ -15,7 +15,7 @@ import { ExternalLink, FileText, Layers, MoreHorizontal, RefreshCcw, Tag as TagI
 
 import { fullTime, hostOf, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { IconButton, StatusBadge, TagChip } from "@/components/ui/Button.jsx";
-import { Menu, MenuContent, MenuItem, MenuSeparator, Tooltip } from "@/components/ui/Overlays.jsx";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from "@/components/ui/Overlays.jsx";
 import { JobProgress } from "@/components/documents/JobProgress.jsx";
 import { isJobActive } from "@/hooks/queries.js";
 
@@ -174,11 +174,13 @@ export function DocumentTable({
 
               <span className="justify-self-end">
                 <Menu>
-                  <Tooltip content="Row actions">
-                    <IconButton label={`Actions for ${item.title}`} size="icon-sm" variant="ghost">
-                      <MoreHorizontal className="size-4" />
-                    </IconButton>
-                  </Tooltip>
+                  <MenuTrigger asChild>
+                    <Tooltip content="Row actions">
+                      <IconButton label={`Actions for ${item.title}`} size="icon-sm" variant="ghost">
+                        <MoreHorizontal className="size-4" />
+                      </IconButton>
+                    </Tooltip>
+                  </MenuTrigger>
                   <MenuContent>
                     <MenuItem icon={<FileText className="size-3.5" />} onSelect={() => onOpen?.(item)}>
                       Preview chunks

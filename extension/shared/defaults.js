@@ -24,6 +24,8 @@ export const DEFAULT_SETTINGS = {
   bulkMode: "scrape",
   /** Ask before queueing more than three tabs. */
   confirmBulk: true,
+  /** Popup and options theme: "light", "dark", or "system" (follows OS). */
+  theme: "light",
 };
 
 const HISTORY_LIMIT = 30;

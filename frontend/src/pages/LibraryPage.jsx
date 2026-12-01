@@ -8,7 +8,7 @@
  * and it doubles as the react-query cache key (see `queryParams()`), which is
  * why there is no separate "search" mutation to keep in sync.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Boxes,
@@ -20,9 +20,11 @@ import {
   Search,
   Sparkles,
   Tag as TagIcon,
+  Tags,
   Trash2,
   X,
 } from "lucide-react";
+import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 
 import { cn, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { Button, IconButton, TagChip } from "@/components/ui/Button.jsx";
@@ -32,10 +34,18 @@ import { Select } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
+import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import { useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
 
 const PAGE_SIZES = [15, 25, 50, 100];
+
+/** Persisted sizing for the documents/facets split (wide screens only). */
+const LIBRARY_LAYOUT_ID = "browser-intelligence:library-layout";
+const FACETS_PANEL_ID = "library-facets";
+const FACETS_DEFAULT = "15rem";
+const FACETS_MIN = "12rem";
+const FACETS_MAX = "22rem";
 
 export function LibraryPage() {
   const navigate = useNavigate();
@@ -51,7 +61,8 @@ export function LibraryPage() {
   // The debounced box writes into the store, which is the query key - so typing
   // does not fire a request per keystroke but the state is still shareable.
   useEffect(() => {
-    if (debouncedTerm !== store.query) store.setQuery(debouncedTerm);
+    const trimmed = (debouncedTerm || "").trim();
+    if (trimmed !== store.query) store.setQuery(trimmed);
   }, [debouncedTerm, store]);
 
   // ...and the store has to be able to push back. Without this, anything that
@@ -102,32 +113,126 @@ export function LibraryPage() {
   const pages = Math.max(1, Math.ceil(total / store.limit));
   const currentPage = Math.floor(store.offset / store.limit) + 1;
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <Header
-        title="Library"
-        subtitle={
-          summary.data
-            ? `${fmtNumber(summary.data.documents)} documents · ${fmtNumber(summary.data.chunks)} chunks · ${fmtNumber(summary.data.words_total)} words · embedded ${fmtNumber(
-                summary.data.chunks_embedded,
-              )}/${fmtNumber(summary.data.chunks)}`
-            : "Your saved pages, chunked and embedded"
-        }
-        actions={
-          <>
-            <Tooltip content="Re-run the query against the server">
-              <IconButton label="Refresh list" variant="ghost" onClick={() => list.refetch()}>
-                <RefreshCcw className={cn("size-4", list.isFetching && "animate-spin")} aria-hidden />
+  // --- Tag facets as a resizable right panel (wide screens only) -------------
+  const isWide = useMediaQuery("(min-width: 1280px)");
+  const { defaultLayout: libraryLayout, onLayoutChanged: saveLibraryLayout } = useDefaultLayout({
+    id: LIBRARY_LAYOUT_ID,
+    // Only a real drag is remembered: the facets panel hides itself whenever
+    // there is nothing to filter on, and that must not eat the user's width.
+    onlySaveAfterUserInteractions: true,
+  });
+  const facetsPanel = usePanelRef();
+  const [facetsOpen, setFacetsOpen] = useState(true);
+
+  const facetsVisible = isWide && facetsOpen && tagPool.length > 0;
+
+  const onLibraryLayoutChanged = useCallback(
+    (layout, meta) => {
+      saveLibraryLayout(layout, meta);
+      if (!meta?.isUserInteraction) return;
+      // Dragging the facets shut is the same intent as the header toggle, so
+      // both directions sync back to the button's state.
+      setFacetsOpen((layout[FACETS_PANEL_ID] ?? 0) > 0);
+    },
+    [saveLibraryLayout],
+  );
+
+  useLayoutEffect(() => {
+    const panel = facetsPanel.current;
+    if (!panel) return;
+    if (facetsVisible) {
+      if (panel.isCollapsed()) panel.expand();
+    } else if (!panel.isCollapsed()) {
+      panel.collapse();
+    }
+  }, [facetsVisible, facetsPanel]);
+
+  const header = (
+    <Header
+      title="Library"
+      subtitle={
+        summary.data
+          ? `${fmtNumber(summary.data.documents)} documents · ${fmtNumber(summary.data.chunks)} chunks · ${fmtNumber(summary.data.words_total)} words · embedded ${fmtNumber(
+              summary.data.chunks_embedded,
+            )}/${fmtNumber(summary.data.chunks)}`
+          : "Your saved pages, chunked and embedded"
+      }
+      actions={
+        <>
+          {isWide && tagPool.length ? (
+            <Tooltip content={facetsOpen ? "Hide the tag facets" : "Show the tag facets"}>
+              <IconButton
+                label="Toggle tag facets"
+                variant="ghost"
+                className={facetsOpen ? "" : "text-muted"}
+                onClick={() => setFacetsOpen(!facetsOpen)}
+              >
+                <Tags className="size-4" />
               </IconButton>
             </Tooltip>
-            <Button variant="primary" size="md" icon={<Sparkles className="size-4" />} onClick={() => openIngest()}>
-              Add page
-            </Button>
-          </>
-        }
-      />
+          ) : null}
+          <Tooltip content="Re-run the query against the server">
+            <IconButton label="Refresh list" variant="ghost" onClick={() => list.refetch()}>
+              <RefreshCcw className={cn("size-4", list.isFetching && "animate-spin")} aria-hidden />
+            </IconButton>
+          </Tooltip>
+          <Button variant="primary" size="md" icon={<Sparkles className="size-4" />} onClick={() => openIngest()}>
+            Add page
+          </Button>
+        </>
+      }
+    />
+  );
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
+  // The inline tag row is the narrow-screen fallback; wide screens get the
+  // resizable facets panel instead, so the tags are not shown twice.
+  const tagRow =
+    !isWide && (tagPool.length || store.tags.length) ? (
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
+        <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
+          <TagIcon className="size-3" aria-hidden /> tags
+        </span>
+        {store.tags.map((tag) => (
+          <TagChip key={`active-${tag}`} tag={tag} active onRemove={() => store.toggleTag(tag)} />
+        ))}
+        {tagPool
+          .filter(([tag]) => !store.tags.includes(tag))
+          .slice(0, 12)
+          .map(([tag, count]) => (
+            <TagChip key={tag} tag={`${tag} · ${count}`} onClick={() => store.toggleTag(tag)} />
+          ))}
+        {store.tags.length ? <span className="text-[11px] text-muted">AND-ed: a document must carry every selected tag</span> : null}
+      </div>
+    ) : null;
+
+  const facetsRail = (
+    <aside className="flex h-full min-h-0 w-full flex-col border-l border-line bg-surface" aria-label="Tag facets">
+      <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+        <h2 className="text-[12px] font-semibold tracking-wide text-muted uppercase">Tags</h2>
+        <span className="font-mono text-[11px] text-ink">{tagPool.length}</span>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+        <p className="mb-2 px-0.5 text-[11px] leading-relaxed text-muted">
+          Click a tag to filter. Selecting several requires a document to carry all of them.
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {tagPool.map(([tag, count]) => (
+            <TagChip key={tag} tag={`${tag} · ${count}`} active={store.tags.includes(tag)} onClick={() => store.toggleTag(tag)} />
+          ))}
+        </div>
+        {store.tags.length ? (
+          <div className="mt-3 border-t border-line pt-2">
+            <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={() => store.setTags([])}>
+              Clear {store.tags.length} tag{store.tags.length === 1 ? "" : "s"}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </aside>
+  );
+
+  const body = (
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
         <div className="mx-auto w-full max-w-[1400px] space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <StatTile
@@ -255,23 +360,7 @@ export function LibraryPage() {
               ) : null}
             </div>
 
-            {tagPool.length || store.tags.length ? (
-              <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
-                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
-                  <TagIcon className="size-3" aria-hidden /> tags
-                </span>
-                {store.tags.map((tag) => (
-                  <TagChip key={`active-${tag}`} tag={tag} active onRemove={() => store.toggleTag(tag)} />
-                ))}
-                {tagPool
-                  .filter(([tag]) => !store.tags.includes(tag))
-                  .slice(0, 12)
-                  .map(([tag, count]) => (
-                    <TagChip key={tag} tag={`${tag} · ${count}`} onClick={() => store.toggleTag(tag)} />
-                  ))}
-                {store.tags.length ? <span className="text-[11px] text-muted">AND-ed: a document must carry every selected tag</span> : null}
-              </div>
-            ) : null}
+            {tagRow}
 
             {list.isLoading ? (
               <div className="p-3">
@@ -298,23 +387,30 @@ export function LibraryPage() {
                 />
               ) : (
                 <EmptyState
-                  icon={Boxes}
+                  icon={Sparkles}
                   title="Your knowledge base is empty"
-                  description="Save a page from the Chrome extension, paste a URL, or drop in a note. Everything you save becomes searchable and quotable in chat."
+                  description={
+                    <>
+                      Save a page from the Chrome extension, paste a URL, or drop in a note. Everything you
+                      save becomes searchable and quotable in chat.
+                    </>
+                  }
                   action={
                     <Button size="sm" variant="primary" onClick={() => openIngest()}>
                       Add your first page
                     </Button>
                   }
                   secondaryAction={
-                    <a
-                      href="https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked"
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="text-[12.5px] text-[color:var(--brand)] hover:underline"
-                    >
-                      How to load the extension
-                    </a>
+                    <>
+                      <a
+                        href="https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="text-[12.5px] text-[color:var(--brand)] hover:underline"
+                      >
+                        How to load the extension
+                      </a>
+                    </>
                   }
                 />
               )
@@ -367,6 +463,43 @@ export function LibraryPage() {
           ) : null}
         </div>
       </div>
+    );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {isWide ? (
+        <Group
+          id={LIBRARY_LAYOUT_ID}
+          orientation="horizontal"
+          defaultLayout={libraryLayout}
+          onLayoutChanged={onLibraryLayoutChanged}
+        >
+          <Panel id="library" className="flex min-h-0 w-full flex-col">
+            {header}
+            {body}
+          </Panel>
+
+          <Separator aria-label="Resize tag facets" className="separator" />
+
+          <Panel
+            id={FACETS_PANEL_ID}
+            panelRef={facetsPanel}
+            className="flex min-h-0 w-full flex-col"
+            defaultSize={FACETS_DEFAULT}
+            minSize={FACETS_MIN}
+            maxSize={FACETS_MAX}
+            collapsible
+            collapsedSize="0rem"
+          >
+            {facetsRail}
+          </Panel>
+        </Group>
+      ) : (
+        <>
+          {header}
+          {body}
+        </>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirm)}

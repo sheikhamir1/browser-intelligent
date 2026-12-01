@@ -49,6 +49,7 @@ router = APIRouter(prefix="/conversations", tags=["conversations"])
 )
 def create_conversation(payload: ConversationCreate, session: SessionDep) -> ConversationResponse:
     conversation = conversation_repo.create(session, **payload.model_dump(exclude_none=True))
+    session.commit()
     return ConversationResponse(**conversation_payload(conversation))  # type: ignore[arg-type]
 
 

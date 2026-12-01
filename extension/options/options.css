@@ -1,5 +1,6 @@
 /* Options page styling - one column, comfortable line lengths, no framework. */
-:root {
+:root,
+[data-theme="light"] {
   --bg: #fbfbfd;
   --surface: #ffffff;
   --line: #e2e5ea;
@@ -10,8 +11,19 @@
   --bad: #b91c1c;
 }
 
+[data-theme="dark"] {
+  --bg: #14161b;
+  --surface: #1b1e25;
+  --line: #2a2e37;
+  --ink: #f1f3f6;
+  --muted: #98a1af;
+  --accent: #60a5fa;
+  --ok: #4ade80;
+  --bad: #f87171;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #14161b;
     --surface: #1b1e25;
     --line: #2a2e37;

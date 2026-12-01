@@ -83,6 +83,9 @@ services:
       # Hot reload without rebuilding: only the source tree is mounted, never
       # .venv or __pycache__ (which is why .dockerignore lists them too).
       - ./backend/app:/app/app:delegated
+      # Persist the JSON-lines audit trail on the host so logs survive restarts
+      # and rotate incrementally (app.log → app.log.1 → app.log.2 …) at 10k lines.
+      - ./logs:/app/logs:delegated
     ports:
       - "${BACKEND_PORT:-8001}:8001"
     depends_on:
@@ -104,9 +107,9 @@ services:
     container_name: bi-frontend
     restart: unless-stopped
     environment:
-      # The dev server always listens on 5173 *inside* the container; FRONTEND_PORT
+      # The dev server always listens on 5174 *inside* the container; FRONTEND_PORT
       # only changes the host side of the mapping below.
-      VITE_PORT: "5173"
+      VITE_PORT: "5174"
       VITE_PROXY_TARGET: http://api:8001
       # File watching over a bind mount needs polling outside Linux.
       VITE_USE_POLLING: "true"
@@ -118,7 +121,7 @@ services:
       - ./frontend/vite.config.js:/app/vite.config.js:delegated
       - ./frontend/eslint.config.js:/app/eslint.config.js:delegated
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
+      - "${FRONTEND_PORT:-5174}:5174"
     depends_on:
       - api
 

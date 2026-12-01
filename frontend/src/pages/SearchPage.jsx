@@ -10,12 +10,13 @@
  *   - one click from a hit to the chunk in context, or to a grounded question
  *     about that document (which hands the text to Chat and sends it).
  */
-import { useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, Braces, Layers, MessageCircleQuestionMark, Search, Timer, WandSparkles } from "lucide-react";
+import { AlertTriangle, Braces, Check, Layers, MessageCircleQuestionMark, Search, Timer, WandSparkles, X } from "lucide-react";
+import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 
 import { searchApi } from "@/lib/api.js";
-import { duration, hostOf, number as fmtNumber, percent } from "@/lib/format.js";
+import { cn, duration, hostOf, number as fmtNumber, percent } from "@/lib/format.js";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
 import { Card, CardHeader, CardBody, EmptyState, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
 import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.jsx";
@@ -23,9 +24,17 @@ import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { useConfig, useDocumentList, errorMessage } from "@/hooks/queries.js";
 import { useDebouncedCallback } from "@/hooks/useDebounced.js";
+import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import { useDrawerStore, useScopeStore } from "@/store/uiStore.js";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/queryClient.js";
+
+/** Persisted sizing for the results/scope split (wide screens only). */
+const SEARCH_LAYOUT_ID = "browser-intelligence:search-layout";
+const SCOPE_PANEL_ID = "search-scope";
+const SCOPE_DEFAULT = "16rem";
+const SCOPE_MIN = "13rem";
+const SCOPE_MAX = "24rem";
 
 // The API exposes exactly two arms to choose between (`SearchRequest.hybrid`): the
 // keyword arm is always part of a hybrid search, so offering a third option the
@@ -60,7 +69,7 @@ export function SearchPage() {
   const config = useConfig().data;
   const openAtChunk = useDrawerStore((state) => state.openAtChunk);
   const scope = useScopeStore((state) => state);
-  const recent = useDocumentList({ limit: 8, sort: "newest" });
+  const recent = useDocumentList({ limit: 25, sort: "newest" });
 
   const [query, setQuery] = useState("");
   const [strategy, setStrategy] = useState("hybrid");
@@ -107,14 +116,111 @@ export function SearchPage() {
     navigate("/chat", { state: { question: `What does this document say about: ${hit.heading_path || hit.snippet.slice(0, 60)}?` } });
   };
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <Header
-        title="Retrieval lab"
-        subtitle="Query the index directly: scores, timing and which arm matched, before the model is involved."
-      />
+  // --- Document scope as a resizable right panel (wide screens only) ---------
+  const isWide = useMediaQuery("(min-width: 1280px)");
+  const { defaultLayout: searchLayout, onLayoutChanged: saveSearchLayout } = useDefaultLayout({
+    id: SEARCH_LAYOUT_ID,
+    onlySaveAfterUserInteractions: true,
+  });
+  const scopePanel = usePanelRef();
+  const [scopeOpen, setScopeOpen] = useState(true);
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
+  const scopeVisible = isWide && scopeOpen;
+
+  const onSearchLayoutChanged = useCallback(
+    (layout, meta) => {
+      saveSearchLayout(layout, meta);
+      if (!meta?.isUserInteraction) return;
+      setScopeOpen((layout[SCOPE_PANEL_ID] ?? 0) > 0);
+    },
+    [saveSearchLayout],
+  );
+
+  useLayoutEffect(() => {
+    const panel = scopePanel.current;
+    if (!panel) return;
+    if (scopeVisible) {
+      if (panel.isCollapsed()) panel.expand();
+    } else if (!panel.isCollapsed()) {
+      panel.collapse();
+    }
+  }, [scopeVisible, scopePanel]);
+
+  const header = (
+    <Header
+      title="Retrieval lab"
+      subtitle="Query the index directly: scores, timing and which arm matched, before the model is involved."
+      actions={
+        isWide ? (
+          <Tooltip content={scopeOpen ? "Hide the scope panel" : "Show the scope panel"}>
+            <IconButton label="Toggle scope panel" variant="ghost" onClick={() => setScopeOpen(!scopeOpen)}>
+              <Layers className="size-4" />
+            </IconButton>
+          </Tooltip>
+        ) : null
+      }
+    />
+  );
+
+  const scopeRail = (
+    <aside className="flex h-full min-h-0 w-full flex-col border-l border-line bg-surface" aria-label="Search scope">
+      <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+        <h2 className="text-[12px] font-semibold tracking-wide text-muted uppercase">Scope</h2>
+        {scope.ids.length ? (
+          <button type="button" onClick={scope.clear} className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-ink">
+            <X className="size-3" aria-hidden /> clear
+          </button>
+        ) : (
+          <span className="font-mono text-[11px] text-muted">all</span>
+        )}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <p className="mb-2 px-0.5 text-[11px] leading-relaxed text-muted">
+          Restrict the search to the documents you pick. An empty scope searches the whole corpus.
+        </p>
+        {recent.isLoading ? (
+          <SkeletonRows rows={5} />
+        ) : recent.error ? (
+          <ErrorState title="Could not list documents" error={errorMessage(recent.error)} onRetry={recent.refetch} />
+        ) : !recent.data?.items?.length ? (
+          <p className="px-0.5 text-[12px] text-muted">No documents saved yet.</p>
+        ) : (
+          <ul className="space-y-0.5">
+            {recent.data.items.map((item) => {
+              const checked = scope.ids.includes(item.id);
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => scope.toggle(item.id, item.title)}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors",
+                      checked
+                        ? "bg-[color:color-mix(in_oklab,var(--brand)_12%,transparent)] text-ink"
+                        : "text-ink-soft hover:bg-surface-2 hover:text-ink",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "grid size-4 shrink-0 place-items-center rounded border",
+                        checked ? "border-[color:var(--brand)] bg-[color:var(--brand)] text-accent-ink" : "border-line",
+                      )}
+                    >
+                      {checked ? <Check className="size-3" aria-hidden /> : null}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{item.title || "Untitled"}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </aside>
+  );
+
+  const body = (
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
         <div className="mx-auto w-full max-w-[1100px] space-y-4">
           <Card>
             <CardBody className="space-y-3">
@@ -348,6 +454,43 @@ export function SearchPage() {
           </Card>
         </div>
       </div>
+    );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {isWide ? (
+        <Group
+          id={SEARCH_LAYOUT_ID}
+          orientation="horizontal"
+          defaultLayout={searchLayout}
+          onLayoutChanged={onSearchLayoutChanged}
+        >
+          <Panel id="lab" className="flex min-h-0 w-full flex-col">
+            {header}
+            {body}
+          </Panel>
+
+          <Separator aria-label="Resize scope panel" className="separator" />
+
+          <Panel
+            id={SCOPE_PANEL_ID}
+            panelRef={scopePanel}
+            className="flex min-h-0 w-full flex-col"
+            defaultSize={SCOPE_DEFAULT}
+            minSize={SCOPE_MIN}
+            maxSize={SCOPE_MAX}
+            collapsible
+            collapsedSize="0rem"
+          >
+            {scopeRail}
+          </Panel>
+        </Group>
+      ) : (
+        <>
+          {header}
+          {body}
+        </>
+      )}
     </div>
   );
 }

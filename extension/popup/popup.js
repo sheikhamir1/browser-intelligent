@@ -43,6 +43,10 @@ function status(message, kind = "idle") {
   node.dataset.kind = message ? kind : "idle";
 }
 
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+}
+
 function setBusy(busy, label = "Working...") {
   state.busy = busy;
   for (const id of ["save-page", "save-selection", "save-tabs", "url-form"]) {
@@ -174,6 +178,7 @@ async function loadActiveTab() {
 async function refresh({ scrapeTab = true } = {}) {
   const snapshot = await send("GET_SNAPSHOT");
   state.settings = snapshot.settings;
+  applyTheme(state.settings.theme);
   state.history = snapshot.history;
   state.pending = snapshot.pending ?? [];
   if (scrapeTab) await loadActiveTab();
@@ -234,6 +239,12 @@ $("save-page").addEventListener("click", () => {
     );
     await refresh({ scrapeTab: false });
   }, "Saving page...");
+});
+
+$("open-dashboard").addEventListener("click", (event) => {
+  event.preventDefault();
+  const url = $("open-dashboard").href;
+  if (url && url !== "#") chrome.tabs.create({ url });
 });
 
 $("save-selection").addEventListener("click", () => {

@@ -47,7 +47,9 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     #: Emit one JSON object per log line (good for docker logs / log shippers).
     log_json: bool = True
-    #: Include ``GET /docs`` + OpenAPI schema. Turn off in exposed deployments.
+    #: Append JSON-lines application logs to this file. Empty disables file logging.
+    log_file: str = "logs/app.log"
+    # Include ``GET /docs`` + OpenAPI schema. Turn off in exposed deployments.
     enable_api_docs: bool = True
 
     # ------------------------------------------------------------- database ---
@@ -185,6 +187,10 @@ class Settings(BaseSettings):
     enable_hybrid_search: bool = True
     #: LLM listwise reranking: better ordering, +1 model call of latency.
     enable_reranking: bool = False
+    #: Optional local cross-encoder reranker model path (repo-root relative or absolute).
+    #: When set, this takes priority over LLM reranking. Point it at a folder containing
+    #: a HuggingFace-format cross-encoder (config.json + model weights + tokenizer).
+    reranker_model_path: str = ""
     #: Rewrite follow-up questions into standalone queries using chat history.
     enable_query_rewrite: bool = True
     #: Context token budget for the prompt (chars are estimated as 4 chars/token).
@@ -202,9 +208,13 @@ class Settings(BaseSettings):
     min_embedded_ratio: float = 0.6
 
     # -------------------------------------------------------------- server ---
-    backend_host: str = "0.0.0.0"
+    backend_host: str = "127.0.0.1"
     backend_port: int = 8001
     cors_origins: str = "http://localhost:5173,http://localhost:4173,http://localhost:3000"
+    #: Hosts the API will answer for (DNS-rebinding / Host-header guard for local-only use).
+    #: Includes the Docker service name ``api`` so the Vite dev proxy (which rewrites
+    #: Host to the target container) works in development without weakening security.
+    allowed_hosts: str = "localhost,127.0.0.1,api"
     #: The extension ships without a fixed origin, so allow all chrome-extension pages.
     cors_allow_chrome_extensions: bool = True
     #: Emit an SSE comment every N seconds so proxies do not close idle streams.
@@ -312,6 +322,11 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [o for o in self.cors_origins.split(",") if o]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def allowed_hosts_list(self) -> list[str]:
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
 
     @computed_field  # type: ignore[prop-decorator]
     @property

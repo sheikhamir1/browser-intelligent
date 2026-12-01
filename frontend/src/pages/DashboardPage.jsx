@@ -33,6 +33,14 @@ import { JobProgress } from "@/components/documents/JobProgress.jsx";
 import { isJobActive, useConfig, useDocumentList, useHealth, useIngestJobList, useStats } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore } from "@/store/uiStore.js";
 
+function normaliseCheck(value) {
+  if (!value || typeof value === "string") return { status: String(value ?? "unknown"), detail: null };
+  if (typeof value.ok === "boolean") {
+    return { status: value.ok ? "ok" : "error", detail: value.error ?? value.detail ?? value.message ?? null };
+  }
+  return { status: String(value.status ?? "unknown"), detail: value.detail ?? value.message ?? null };
+}
+
 /** Small labelled value used in the "how is the server configured" grid. */
 function ConfigItem({ label, value, hint, mono = true }) {
   return (
@@ -164,8 +172,8 @@ export function DashboardPage() {
                 ) : (
                   <>
                     {Object.entries(checks).map(([key, value]) => {
-                      const check = typeof value === "string" ? { status: value } : (value ?? {});
-                      const ok = String(check.status).toLowerCase() === "ok";
+                      const check = normaliseCheck(value);
+                      const ok = check.status === "ok";
                       const Icon = key === "database" ? Database : key === "embeddings" ? Sparkles : Activity;
                       return (
                         <div key={key} className="flex items-start gap-2.5">

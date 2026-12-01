@@ -57,3 +57,9 @@ cachetools==7.2.0                 # TTL caches for query embeddings + answers
 pytest==9.1.1
 pytest-asyncio==1.4.0
 ruff==0.15.1                      # lint + format (optional but recommended)
+
+# --- Local reranker (opt-in, loads from RERANKER_MODEL_PATH) -----------------
+# torch CPU-only keeps the image lighter; sentence-transformers loads the
+# cross-encoder from a local folder when RERANKER_MODEL_PATH is set.
+torch==2.15.0                      # CPU-only wheel (no CUDA) - small, works on laptop
+sentence-transformers==4.1.0       # loads local cross-encoder models

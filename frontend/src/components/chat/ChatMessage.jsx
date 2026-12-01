@@ -178,6 +178,11 @@ export function ChatMessage({
           {message.model ? <Badge mono>{message.model}</Badge> : null}
           {Number.isFinite(message.latency_ms) ? <Badge tone="neutral">{duration(message.latency_ms)}</Badge> : null}
           {(message.retrieval ?? message.retrieval_meta)?.stopped ? <Badge tone="neutral">stopped early</Badge> : null}
+          {(message.retrieval ?? message.retrieval_meta)?.low_confidence ? (
+            <Badge tone="warn" title="The similarity floor dropped every candidate; the answer is grounded on weak fallback hits. Verify before relying on it.">
+              low confidence
+            </Badge>
+          ) : null}
           {sources.length ? (
             <button
               type="button"

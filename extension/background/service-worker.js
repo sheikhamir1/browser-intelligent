@@ -318,7 +318,7 @@ const MENU_ID = { save: "kb-save-page", selection: "kb-save-selection", link: "k
 
 function createMenus() {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: MENU_ID.save, title: "Save this page to Knowledge Base", contexts: ["page", "article"] });
+    chrome.contextMenus.create({ id: MENU_ID.save, title: "Save this page to Knowledge Base", contexts: ["page"] });
     chrome.contextMenus.create({ id: MENU_ID.selection, title: "Save selection as a note", contexts: ["selection"] });
     chrome.contextMenus.create({ id: MENU_ID.link, title: "Save linked page", contexts: ["link"] });
   });

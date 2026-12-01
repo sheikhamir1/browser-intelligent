@@ -1,22 +1,22 @@
 # Browser Intelligence RAG
 
 Local-first "save the web, then ask about it". A Chrome extension captures pages, a FastAPI backend
-cleans / chunks / embeds them into PostgreSQL + pgvector, and a React dashboard gives you grounded
+cleans / chunks / embeds them into PostgreSQL + pgvector, and a React app gives you grounded
 chat with clickable citations, hybrid search, an ingestion queue you can watch, and per-thread
-retrieval controls.
+retrieval controls — in a VS Code-style shell of resizable panels.
 
 Everything runs on your machine. The only network calls are (a) the pages you choose to save and
-(b) the Gemini API for embeddings and generation — and both of those are optional (see
-[Running with no API keys](#running-with-no-api-keys)).
+(b) an external LLM/embedding API — and both of those are optional. The default local mode runs
+**fully offline on Ollama** (see [Running with no API keys](#running-with-no-api-keys)).
 
 ```
 Chrome extension ──POST /api/ingest──▶ FastAPI ──▶ clean (readability+bs4) ──▶ chunk (LangChain splitters)
-        │                                   │                                        │
-        │                                   ▼                                        ▼
-        └── progress polling ◀──── jobs table ◀────────────────────────── embed (Gemini / local hash)
+         │                                   │                                        │
+         │                                   ▼                                        ▼
+         └── progress polling ◀──── jobs table ◀────────────────────────── embed (Gemini / Ollama bge-m3)
                                           │                                                                    ▼
-React dashboard ──SSE /api/chat/stream──▶ RAG service: rewrite → hybrid retrieve (vector + tsvector, RRF)
-        ▲                                        → optional rerank → token-budget packing → Gemini answer
+React app ──SSE /api/chat/stream──▶ RAG service: rewrite → hybrid retrieve (vector + tsvector, RRF)
+        ▲                                        → optional cross-encoder rerank → token-budget packing → answer
         └──────────── [1]-style citations, sources with headings, timings ─────────────────────────────────────┘
 ```
 
@@ -24,9 +24,9 @@ React dashboard ──SSE /api/chat/stream──▶ RAG service: rewrite → hyb
 | --- | --- |
 | Backend | Python 3.11+ · FastAPI · SQLAlchemy · psycopg 3 · **LangChain** (orchestration only — LangGraph is deliberately not used) · `google-genai` |
 | Database | PostgreSQL 16 · pgvector (HNSW) · `tsvector` GIN for keyword search |
-| Frontend | React 19 + Vite 8 + Tailwind v4, plain **JavaScript/JSX** (no TypeScript), react-query, zustand, Radix, framer-motion, react-markdown |
+| Frontend | React 19 + Vite 8 + Tailwind v4, plain **JavaScript/JSX** (no TypeScript), react-query, zustand, Radix, framer-motion, react-markdown, **react-resizable-panels v4** (the panel shell) |
 | Extension | Manifest V3, zero dependencies, load-unpacked |
-| Providers | Gemini API for both embeddings (`gemini-embedding-001`, 768-d) and chat (`gemini-2.5-flash`) |
+| Providers | Chosen per arm: `gemini` (hosted) or `ollama` (local) or `offline`. The current working copy runs **Ollama end-to-end** — chat `llama3.2:1b`, embeddings `bge-m3` (1024-d) — plus a local cross-encoder reranker |
 
 ---
 
@@ -49,11 +49,50 @@ React dashboard ──SSE /api/chat/stream──▶ RAG service: rewrite → hyb
 
 ---
 
+## Current architecture at a glance
+
+What this copy actually runs today (verified end-to-end in the browser):
+
+**Runtime.** Postgres in Docker (`bi-postgres`, host port `5434`), the FastAPI backend native on
+`:8001`, Vite dev on `:5173`. Ollama native on `:11434` serves chat (`llama3.2:1b`) and embeddings
+(`bge-m3`, 1024-d); a local cross-encoder (`reranker_models/ms-marco-MiniLM-L12-v2`, weights
+git-ignored — download or convert them yourself) reranks the hybrid shortlist. No external API key
+is configured — nothing leaves the machine.
+
+**App shell.** One resizable-panel shell (`react-resizable-panels` v4, swapped in for the old
+hand-rolled drag hook) everywhere:
+
+- **Sidebar ↔ main** — drag to resize (16–40rem), collapse to a 3.5rem icon rail via the header
+  button or `b`; the rail is derived from the panel's real width, so a drag and the button can never
+  disagree. Sizes, the collapsed state and the last expanded width persist across reloads.
+- **Chat** — three panes: **History | Thread | Citation rail**, each with its own separator,
+  persisted sizing and collapse. History is a panel *inside* Chat, not a sidebar list.
+- **Library** — a **Tags facets** rail (counts, click-to-filter) beside the document table.
+- **Retrieval lab** — a **Scope** rail (document checklist) beside the results.
+- The sidebar is **navigation only** (5 sections + New chat; the logo links home). Every
+  page-specific list lives in that page's panel — see
+  [What's inside](frontend/src/pages/HomePage.jsx) on the home page.
+
+**Pages.** `/` is a product home (hero, live corpus counts and provider stack from
+`/api/health`, the 5-stage pipeline, feature grid, a card per section); `/chat`, `/c/:id`,
+`/library`, `/search`, `/dashboard`, `/settings` follow.
+
+**Themes.** Light and dark, both complete token sets in `index.css`, applied before first paint by
+`lib/theme.js` (no flash), toggled from any page header and in Settings → Interface. The Chrome
+extension separately offers System / Light / Dark in its options page.
+
+**Mobile** (<1024px): the sidebar becomes an overlay drawer; <1280px the inner rails become
+overlays or hide — the panel machinery is simply not mounted where it cannot be used.
+
+Reference screenshots for every page live in [`docs/design-references/`](docs/design-references/).
+
+---
+
 ## Prerequisites
 
 | Requirement | Version | Check | Notes |
 | --- | --- | --- | --- |
-| Python | **3.11+** (3.12 recommended) | `python3 --version` | `requires-python = ">=3.11"` in `backend/pyproject.toml` |
+| Python | **3.11+** (3.12/3.14 fine; this copy runs 3.14) | `python --version` | `requires-python = ">=3.11"` in `backend/pyproject.toml` |
 | Node.js | **20.19+ or 22+** | `node --version` | Vite 8 requires `^20.19.0 \|\| >=22.12.0`; 20.20 LTS is what this was built with |
 | npm | 10+ | `npm --version` | ships with Node |
 | PostgreSQL | **15+** with **pgvector 0.5+** | `psql -c "select extversion from pg_extension where extname='vector'"` | Docker path needs nothing installed (see step 3) |
@@ -333,6 +372,83 @@ with SSE-safe settings (`proxy_buffering off`, 1h read timeout).
 To use the API port directly while testing (e.g. the extension against `:8001`), either temporarily
 add a `ports:` entry to the `api` service or use the dev file.
 
+### Local stack with native Ollama (GPU on Windows)
+
+Three Docker containers + Ollama running natively on your machine:
+
+```powershell
+.\scripts\local-setup.ps1
+```
+
+That single command:
+1. Checks if Ollama is installed (opens the download page if not)
+2. Starts Ollama if it is not running
+3. Pulls the models listed in `.env` (`OLLAMA_LLM_MODEL`, `OLLAMA_EMBEDDING_MODEL`)
+4. Starts postgres + api + frontend in Docker
+5. Restarts the API so it picks up the Ollama URL
+
+What it starts:
+
+| Service | Where | URL |
+| --- | --- | --- |
+| `postgres` | Docker | `localhost:5432` |
+| `api` | Docker | `localhost:8001` |
+| `frontend` | Docker | `localhost:5173` |
+| `ollama` | **Native Windows** | `localhost:11434` (full GPU access) |
+
+The API container reaches Ollama via `host.docker.internal:11434` — no port publishing needed.
+
+#### .env for local Ollama
+
+```bash
+LLM_PROVIDER=ollama
+EMBEDDING_PROVIDER=ollama
+OLLAMA_LLM_MODEL=llama3.1:8b
+OLLAMA_EMBEDDING_MODEL=nomic-embed-text
+```
+
+Leave the `GEMINI_*` keys in place — they are ignored when the provider is `ollama`.
+
+#### One-click re-run
+
+After the first run, models are cached by Ollama. Re-running the script just restarts the Docker containers:
+
+```powershell
+.\scripts\local-setup.ps1
+```
+
+#### Force re-pull models
+
+```powershell
+.\scripts\local-setup.ps1 -ForcePullModels
+```
+
+#### Stop everything
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.local.yml down
+# Ollama keeps running natively (no Docker to stop)
+```
+
+### Fully-local Ollama in Docker (no GPU)
+
+If you do not want Ollama on your host at all, use the Docker-based override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build
+```
+
+Ollama runs in a container (CPU only, unless you add the GPU override below). Models are auto-pulled
+on first run by the entrypoint script.
+
+### GPU passthrough for Docker-based Ollama (experimental)
+
+If you have NVIDIA Container Toolkit set up in WSL2, layer this file on top:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.ollama.yml -f docker-compose.ollama.gpu.yml up -d --build
+```
+
 ### Environment inside containers
 
 `env_file: .env` feeds the whole file to the API container, and `environment:` then overrides the
@@ -460,7 +576,7 @@ deployments are the crossed ones:
 | `ollama` | `gemini` | Your question text and the answer never leave the box, while the *index* uses the strongest free embedder. The usual "private answers, good retrieval" setup. | key + `ollama pull nomic-embed-text` |
 | `gemini` | `ollama` | Indexed locally and for free (embedding a 10k-page archive costs nothing), while Gemini writes the answers. | `ollama pull nomic-embed-text` |
 | `offline` | `local` | Nothing to install at all: hashed vectors + extractive answers. What CI and the no-key demo run on. | nothing |
-| `offline` | `ollama` | Real semantic search with zero generation cost — retrieval quality without any model talking back. | `ollama pull nomic-embed-text` |
+| `offline` | `ollama` | Real semantic search with zero generation cost — retrieval quality without any model talking back. | `ollama pull bge-m3` |
 
 All six share one code path: retrieval, chunking, hybrid fusion, reranking, citations,
 streaming and persistence are identical whichever pair is active.
@@ -538,17 +654,22 @@ cannot detect on its own.
 ```bash
 # 1. the daemon (https://ollama.com/download installs the CLI too)
 ollama serve                       # another terminal; listens on 127.0.0.1:11434
-ollama pull llama3.1:8b            # chat (multi-GB download; use llama3.2:1b to try the path cheaply)
-ollama pull nomic-embed-text       # vectors (768-d, so it matches EMBEDDING_DIMENSION exactly)
+ollama pull llama3.2:1b            # chat — the small model this copy runs; llama3.1:8b is the stronger option
+ollama pull bge-m3                 # vectors — 1024-d (matches EMBEDDING_DIMENSION below)
 curl -s localhost:11434/api/tags | python3 -m json.tool   # both should be listed
 
 # 2. tell the backend to use it — .env at the repo root
+#    (these are exactly the values the current working copy runs)
 cat >> .env <<'INI'
 LLM_PROVIDER=ollama
 EMBEDDING_PROVIDER=ollama
 OLLAMA_BASE_URL=http://127.0.0.1:11434
-OLLAMA_LLM_MODEL=llama3.1:8b
-OLLAMA_EMBEDDING_MODEL=nomic-embed-text
+OLLAMA_LLM_MODEL=llama3.2:1b
+OLLAMA_EMBEDDING_MODEL=bge-m3
+EMBEDDING_DIMENSION=1024
+OLLAMA_EMBEDDING_DIMENSIONS=1024
+ENABLE_RERANKING=true
+RERANKER_MODEL_PATH=reranker_models/ms-marco-MiniLM-L12-v2
 INI
 
 # 3. restart the API (Ctrl-C the uvicorn process), then confirm both arms
@@ -580,7 +701,7 @@ named volume so `down` keeps them) and points the API at it over the compose net
 
 ```bash
 make docker-ollama        # postgres + api + vite + ollama, --build included
-make ollama-pull          # docker exec … ollama pull nomic-embed-text + llama3.1:8b
+make ollama-pull          # docker exec … ollama pull bge-m3 + llama3.2:1b
 make ollama-list          # what that daemon actually has
 make docker-ollama-down   # stop; the ollama_models volume survives
 ```
@@ -590,7 +711,7 @@ Without `make`, and layered onto the production file instead:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build
 docker compose -f docker-compose.yml -f docker-compose.ollama.yml \
-  exec ollama ollama pull nomic-embed-text
+  exec ollama ollama pull bge-m3
 printf 'LLM_PROVIDER=ollama\nEMBEDDING_PROVIDER=ollama\n' >> .env
 docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d api   # re-read .env
 curl -s localhost:8001/api/providers | python3 -m json.tool
@@ -636,7 +757,8 @@ UI and `.env` cannot drift into different meanings of the same setting.
 
 | Model | Output width | Notes |
 | --- | --- | --- |
-| `nomic-embed-text` | 768 | The default, and the least friction: it equals `EMBEDDING_DIMENSION=768`, so no schema change, and it is one of the smaller downloads in the library (a few hundred MB). Wants its `search_document:` / `search_query:` prefixes, which this app applies for it. |
+| `bge-m3` | 1024 | **What this copy runs.** Multilingual (strong on Arabic/Urdu/Chinese), no prefix ceremony, and the corpus was indexed at `EMBEDDING_DIMENSION=1024`. |
+| `nomic-embed-text` | 768 | The low-friction default: it equals `EMBEDDING_DIMENSION=768`, so no schema change, and it is one of the smaller downloads (a few hundred MB). Wants its `search_document:` / `search_query:` prefixes, which this app applies for it. |
 | `snowflake-arctic-embed-m-v2.0` | 768 (MRL: 256/512/768) | Also fits the column as-is; truncate with `OLLAMA_EMBEDDING_DIMENSIONS` when index size matters more than a little recall. |
 | `mxbai-embed-large` | 1024 | Strong, but it does NOT match the 768-dim column: set `EMBEDDING_DIMENSION=1024` *before* the first index, or ask for 768 via `OLLAMA_EMBEDDING_DIMENSIONS`. |
 | `all-minilm` | 384 | Tiny and fast. Fine for a laptop demo or CI; weaker on long chunks. Same column caveat — it needs `EMBEDDING_DIMENSION=384`. |
@@ -722,7 +844,7 @@ All of it is optional except `GOOGLE_API_KEY`. Defined once in `backend/app/core
 # Providers
 GOOGLE_API_KEY=                       # chat + embeddings
 GEMINI_LLM_MODEL=gemini-2.5-flash
-GEMINI_FAST_MODEL=gemini-flash-lite-latest   # query rewrite, titles, rerank
+GEMINI_FAST_MODEL=gemini-flash-lite-latest   # query rewrite, conversation titles
 EMBEDDING_MODEL=gemini-embedding-001
 EMBEDDING_DIMENSION=768
 EMBEDDING_PROVIDER=                     # auto: gemini if key, else local hash
@@ -836,7 +958,7 @@ UI polls, so the dashboard shows `embedded 18/50 · ~6s left` rather than a spin
 **Retrieval** → optional query rewrite (fast model; also handles short follow-ups) → *vector*
 similarity via HNSW **and** *keyword* via the stored `tsvector` + `websearch_to_tsquery` →
 **Reciprocal Rank Fusion** (`RRF_K`) → per-document cap (`MAX_CHUNKS_PER_DOCUMENT`, so one long article cannot eat the
-context) → `min_similarity` floor → optional LLM rerank → token-budget packing (`CONTEXT_TOKEN_BUDGET`)
+context) → `min_similarity` floor → optional cross-encoder rerank → token-budget packing (`CONTEXT_TOKEN_BUDGET`)
 with `[n]` markers assigned in the order the model sees them. `strategy`, per-stage `timing_ms` and
 `matched_by` come back in the response, and the UI's debug panel renders them verbatim — that
 visibility is the point of the "quality is most important" brief.
@@ -950,36 +1072,40 @@ that caused it.
 │   ├── eslint.config.js             flat config: @eslint/js + react-hooks + react-refresh
 │   ├── package.json                 scripts: dev/build/preview/test/lint/check:api/verify
 │   ├── .env / .env.example          VITE_API_URL (empty = proxy mode), VITE_PROXY_TARGET
+│   ├── public/                      logo.svg + favicon PNGs (the same mark as the sidebar and extension icons)
 │   ├── scripts/check_api_paths.mjs  every client path must exist on the server
 │   └── src/
-│       ├── main.jsx, App.jsx         providers, routes, app-level drawer/dialog, hotkeys
+│       ├── main.jsx, App.jsx         providers, routes, resizable app shell (panels, drawer, dialog), hotkeys
 │       ├── index.css                 Tailwind v4 entry + theme tokens (light/dark)
 │       ├── lib/                      api.js (typed JSDoc + ApiError), sse.js, format.js,
 │       │                             overrides.js, queryClient.js, theme.js
-│       ├── store/                    settingsStore (persisted), uiStore (drawer/ingest/sidebar/library/scope)
-│       ├── hooks/                    queries.js (every server read), useChatStream, useDebounced, useTheme
-│       ├── components/ui/            Button, Surfaces, Forms, Overlays (Radix primitives)
+│       ├── store/                    settingsStore (persisted), uiStore (drawer/ingest/library/scope)
+│       ├── hooks/                    queries.js (every server read), useChatStream, useDebounced,
+│       │                             useTheme, useMediaQuery (breakpoint switches for the panel shell)
+│       ├── components/ui/            Button, Surfaces, Forms, Overlays (Radix primitives), Logo (the product mark)
 │       ├── components/common/        Markdown (rehype-sanitize + highlight + citation markers), ErrorBoundary, HealthBadge
-│       ├── components/chat/          ChatWindow, ChatMessage, Composer, SourceList, RetrievalPanel, LoadingIndicator
+│       ├── components/chat/          ChatWindow, ChatMessage, Composer, SourceList, RetrievalPanel,
+│       │                             LoadingIndicator, ConversationsRail (chat's own history panel)
 │       ├── components/documents/     DocumentTable, DocumentPreviewDrawer, IngestDialog, JobProgress
-│       ├── components/layout/        Sidebar (conversations, scoped-question affordance), Header
+│       ├── components/layout/        Sidebar (navigation only), Header
 │       ├── components/settings/      OverrideControls (shared by the panel and the page)
-│       ├── pages/                    ChatPage, LibraryPage, SearchPage, DashboardPage, SettingsPage
+│       ├── pages/                    HomePage (product home), ChatPage, LibraryPage, SearchPage,
+│       │                             DashboardPage, SettingsPage
 │       ├── test/                     setup.js (jsdom shims), utils.jsx (renderWithProviders, fixtures)
-│       └── **/__tests__/             9 files, 84 tests — incl. the extension's extractor
+│       └── **/__tests__/             10 files, 96 tests — incl. the extension's extractor
 ├── extension/                       MV3, dependency-free
 │   ├── manifest.json                storage/tabs/scripting/contextMenus/alarms; http/https/file hosts
 │   ├── background/service-worker.js API client, job tracking, badge, context menus, message router
 │   ├── popup/                       page card, tags, save/selection/bulk/url, recent saves with progress
-│   ├── options/                     settings form + connection test + "what gets sent"
+│   ├── options/                     settings form + system/light/dark theme + connection test
 │   ├── shared/                      extract.js (in-page heuristic), api.js, defaults.js
-│   └── icons/                       16/32/48/128 PNG
+│   └── icons/                       16/32/48/128 PNG (the same mark as the web app)
 ├── docker/
 │   ├── nginx.conf                   SPA fallback + SSE-safe /api proxy (resolver + 1h timeouts)
 │   └── init/01-pgvector.sql         CREATE EXTENSION on first volume creation
 ├── docker-compose.yml               dev: postgres + api(--reload) + frontend(vite)
 ├── docker-compose.prod.yml          postgres + api + web(nginx :3000, single origin)
-├── docker-compose.ollama.yml        optional override: local ollama daemon + model volume
+├── docker-compose.local.yml         local override: native Ollama on the host, ports published on 127.0.0.1
 ├── scripts/
 │   ├── seed_samples.sh              real pages through the full pipeline
 │   ├── dev_provision.sh             Debian/Ubuntu native postgres+pgvector+venv (idempotent)
@@ -993,8 +1119,8 @@ that caused it.
 └── README.md                        this file
 ```
 
-Backend: 58 Python modules. Frontend: 40 JS/JSX source files + 9 test files. Extension: 6 modules.
-Every file carries a header comment explaining *why* it exists, not just what it does.
+Backend: 61 app modules + 10 test modules. Frontend: 43 JS/JSX source files + 10 test files (96 tests).
+Extension: 11 modules. Every file carries a header comment explaining *why* it exists, not just what it does.
 
 ---
 

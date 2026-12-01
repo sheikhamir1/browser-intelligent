@@ -33,6 +33,10 @@ function markDirty(dirty) {
   form.querySelector(".primary").setAttribute("aria-dirty", String(dirty));
 }
 
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+}
+
 function report(node, message, kind = "idle") {
   node.textContent = message;
   node.dataset.kind = kind;
@@ -52,6 +56,7 @@ form.addEventListener("submit", async (event) => {
 
   await saveSettings(next);
   markDirty(false);
+  applyTheme(next.theme);
   report(document.getElementById("test-result"), "Saved.", "ok");
 });
 
@@ -106,6 +111,7 @@ document.getElementById("clear-history").addEventListener("click", async () => {
 
 getSettings().then((settings) => {
   fill(settings);
+  applyTheme(settings.theme);
   // Tell the user immediately if the saved base URL is dead, because every other
   // failure mode of this extension looks like a bug in the extension.
   chrome.runtime

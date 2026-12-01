@@ -34,7 +34,7 @@ from app.api.routers import chat, conversations, documents, health, ingest, prov
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import get_logger, log_data, setup_logging
-from app.core.middleware import RequestIdMiddleware, cors_middleware_kwargs
+from app.core.middleware import HostOriginGuardMiddleware, RequestIdMiddleware, cors_middleware_kwargs
 from app.db.database import dispose_engine
 from app.db.init_db import init_db
 
@@ -147,11 +147,13 @@ def create_app() -> FastAPI:
     )
 
     # Middlewares run bottom-up in Starlette, so they are added innermost-first:
+    # HostOriginGuard rejects foreign hosts first (DNS-rebinding defense), then
     # CORS is checked before anything else (preflights never reach a handler),
     # then gzip for JSON list payloads, and RequestId is outermost so every log
     # line - including rejections - carries the id.
     # NOTE: GZipMiddleware streams SSE through un-buffered for
     # text/event-stream, so token streaming is unaffected.
+    app.add_middleware(HostOriginGuardMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=1500)
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(CORSMiddleware, **cors_middleware_kwargs())

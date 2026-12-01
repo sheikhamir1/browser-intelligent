@@ -37,6 +37,7 @@
     "react-dom": "^19.3.0",
     "react-hotkeys-hook": "^5.3.3",
     "react-markdown": "^10.1.0",
+    "react-resizable-panels": "^4.27.0",
     "react-router-dom": "^7.18.4",
     "rehype-highlight": "^7.0.2",
     "rehype-sanitize": "^6.0.0",

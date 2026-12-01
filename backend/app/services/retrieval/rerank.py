@@ -17,9 +17,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
+from pathlib import Path
 
+from app.core.config import settings
 from app.core.logging import get_logger, log_data
-from app.services.providers.llm import get_chat_model, supports_extras
 from app.services.retrieval.search import RetrievedChunk
 from app.utils.text import truncate
 
@@ -27,6 +28,10 @@ logger = get_logger(__name__)
 
 _MAX_CANDIDATES = 16
 _EXCERPT_CHARS = 420
+
+#: Lazy-loaded cross-encoder model (None until first use).
+_CROSS_ENCODER = None
+_CROSS_ENCODER_PATH = None
 
 RERANK_SYSTEM = """You are a strict retrieval relevance judge for a personal knowledge base.
 Rank the candidate passages by how well they help ANSWER the question.
@@ -49,6 +54,86 @@ Return JSON exactly of this shape:
 Include every candidate id exactly once."""
 
 _JSON_BLOCK = re.compile(r"\{.*\}", re.S)
+
+
+def _load_cross_encoder():
+    """Lazy-load the local cross-encoder reranker from ``RERANKER_MODEL_PATH``."""
+    global _CROSS_ENCODER, _CROSS_ENCODER_PATH
+    path = settings.reranker_model_path
+    if not path:
+        return None
+    if _CROSS_ENCODER is not None and _CROSS_ENCODER_PATH == path:
+        return _CROSS_ENCODER
+    try:
+        from sentence_transformers import CrossEncoder
+
+        model_path = Path(path)
+        if not model_path.exists():
+            logger.warning(
+                "reranker model path not found",
+                extra=log_data(path=str(model_path)),
+            )
+            return None
+        _CROSS_ENCODER = CrossEncoder(str(model_path))
+        _CROSS_ENCODER_PATH = path
+        logger.info(
+            "local reranker loaded",
+            extra=log_data(path=str(model_path)),
+        )
+        return _CROSS_ENCODER
+    except Exception as exc:  # noqa: BLE001 - optional arm
+        logger.warning(
+            "reranker model load failed; falling back to LLM reranking",
+            extra=log_data(error=str(exc)[:200]),
+        )
+        return None
+
+
+def rerank_with_cross_encoder(
+    question: str, hits: Sequence[RetrievedChunk], *, top_n: int | None = None
+) -> list[RetrievedChunk]:
+    """
+    Re-order ``hits`` using a local cross-encoder reranker.
+
+    Scores each (question, passage) pair directly — more accurate than
+    bi-encoder similarity alone, especially for multi-word queries and
+    non-English passages (bge-m3 embeddings + cross-encoder reranking is a
+    strong multilingual combination for Hindi, Urdu, Arabic, Chinese, etc.).
+    """
+    if len(hits) < 2:
+        return list(hits)
+
+    model = _load_cross_encoder()
+    if model is None:
+        return list(hits)
+
+    candidates = list(hits)[:_MAX_CANDIDATES]
+    pairs = [
+        (
+            question,
+            truncate(
+                hit.retrieval_text if hasattr(hit, "retrieval_text") else hit.content, 512
+            ),
+        )
+        for hit in candidates
+    ]
+    try:
+        scores = model.predict(pairs, show_progress_bar=False)
+    except Exception as exc:  # noqa: BLE001 - advisory step
+        logger.warning("cross-encoder rerank failed", extra=log_data(error=str(exc)[:200]))
+        return list(hits)
+
+    scored = list(zip(candidates, scores, strict=False))
+    scored.sort(key=lambda item: item[1], reverse=True)
+    ranked = [item[0] for item in scored]
+    for position, hit in enumerate(ranked, start=1):
+        hit.rerank_score = float(scored[position - 1][1])
+        hit.rank = position
+        hit.citation = position
+
+    tail = list(hits)[len(candidates) :]
+    output = ranked + tail
+    return output[:top_n] if top_n else output
 
 
 async def rerank_with_llm(

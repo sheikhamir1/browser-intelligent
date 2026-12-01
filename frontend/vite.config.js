@@ -14,6 +14,7 @@
  * 2. `server.host` is 0.0.0.0 so the containerised setup (docker compose) can
  *    expose the dev server without an extra flag.
  */
+import path from "node:path";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -27,17 +28,17 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
-        "@": new URL("./src", import.meta.url).pathname,
+        "@": path.resolve(process.cwd(), "src"),
         // The extension's pure modules (extraction heuristic, tag builder) are
         // imported by tests here so that logic is covered without a browser.
-        "@extension": new URL("../extension", import.meta.url).pathname,
+        "@extension": path.resolve(process.cwd(), "../extension"),
       },
     },
     server: {
       host: "0.0.0.0",
       // The extension's pure modules are imported by tests (see `@extension`
       // above); they live outside this Vite root, so serving them must be allowed.
-      fs: { allow: [new URL("..", import.meta.url).pathname] },
+      fs: { allow: [path.resolve(process.cwd(), "..")] },
       port,
       strictPort: false,
       // The preview environment and Docker both reach this through a proxy;
@@ -50,7 +51,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         "/api": {
           target: proxyTarget,
-          changeOrigin: true,
+          changeOrigin: false,
           // SSE must not be buffered by the proxy, and long streams must not be
           // cut off while the model is thinking.
           configure: (proxy) => {

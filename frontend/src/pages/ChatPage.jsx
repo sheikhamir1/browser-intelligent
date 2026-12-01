@@ -11,11 +11,12 @@
  * composer. The citation rail on the right is the last answer's sources, kept
  * mounted while you scroll so a [n] click always has something to highlight.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import {
   Download,
   Layers,
+  PanelLeft,
   PanelRightClose,
   PanelRightOpen,
   Pin,
@@ -26,6 +27,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { AnimatePresence } from "framer-motion";
+import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { toast } from "sonner";
 
 import { downloadConversation } from "@/lib/api.js";
@@ -33,13 +36,15 @@ import { describeOverrides } from "@/lib/overrides.js";
 import { queryKeys } from "@/lib/queryClient.js";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
-import { Menu, MenuContent, MenuItem, MenuSeparator, Tooltip } from "@/components/ui/Overlays.jsx";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from "@/components/ui/Overlays.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { ChatWindow } from "@/components/chat/ChatWindow.jsx";
 import { Composer, clearDraft } from "@/components/chat/Composer.jsx";
+import { ConversationsRail } from "@/components/chat/ConversationsRail.jsx";
 import { SourceList } from "@/components/chat/SourceList.jsx";
 import { RetrievalPanel } from "@/components/chat/RetrievalPanel.jsx";
 import { useChatStream } from "@/hooks/useChatStream.js";
+import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import {
   useClearConversation,
   useConfig,
@@ -51,6 +56,24 @@ import {
 } from "@/hooks/queries.js";
 import { useSettings } from "@/store/settingsStore.js";
 import { useDrawerStore, useIngestStore, useScopeStore } from "@/store/uiStore.js";
+
+/**
+ * Persisted sizing for the conversation-history / thread / citation-rail split
+ * (wide screens only). Three panels, so the layout id is versioned apart from
+ * the older two-panel one: a saved layout must list the same panel ids as the
+ * group that restores it.
+ */
+const CHAT_LAYOUT_ID = "browser-intelligence:chat-panels";
+const HISTORY_PANEL_ID = "conversations";
+const RAIL_PANEL_ID = "rail";
+const HISTORY_DEFAULT = "17rem";
+const HISTORY_MIN = "14rem";
+const HISTORY_MAX = "24rem";
+const THREAD_MIN = "24rem";
+const RAIL_DEFAULT = "21rem";
+const RAIL_MIN = "14rem";
+/** Generous but bounded: a wider rail than this starves the transcript. */
+const RAIL_MAX = "48rem";
 
 /** Starter questions, derived from what is actually in the corpus. */
 function useStarterQuestions() {
@@ -128,6 +151,60 @@ export function ChatPage() {
   const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
   const sources = lastAssistant?.sources ?? [];
 
+// --- Chat's own panels: history on the left, citations on the right --------
+  const isWide = useMediaQuery("(min-width: 1280px)");
+  const { defaultLayout: chatLayout, onLayoutChanged: saveChatLayout } = useDefaultLayout({
+    id: CHAT_LAYOUT_ID,
+    // Only a real drag is remembered: both rails hide themselves when they have
+    // nothing to show, and that must not overwrite the user's chosen width.
+    onlySaveAfterUserInteractions: true,
+  });
+  const railPanel = usePanelRef();
+  const historyPanel = usePanelRef();
+  // Persisted like the citation rail: dragging the panel shut and the header
+  // toggle must agree, including after a reload.
+  const showHistoryPanel = useSettings((state) => state.showHistoryPanel);
+  const setShowHistoryPanel = useSettings((state) => state.setShowHistoryPanel);
+  // Narrow screens have no panel group, so history opens as an overlay instead.
+  const [historyOverlay, setHistoryOverlay] = useState(false);
+
+  const railVisible = isWide && showSourceRail && sources.length > 0;
+  const historyVisible = isWide && showHistoryPanel;
+
+  const onChatLayoutChanged = useCallback(
+    (layout, meta) => {
+      saveChatLayout(layout, meta);
+      if (!meta?.isUserInteraction) return;
+      // Dragging a rail shut is the same intent as its header toggle, so both
+      // directions are written back to the state that drives it.
+      if ((layout[RAIL_PANEL_ID] ?? 0) <= 0) setShowSourceRail(false);
+      else setShowSourceRail(true);
+      if ((layout[HISTORY_PANEL_ID] ?? 0) <= 0) setShowHistoryPanel(false);
+      else setShowHistoryPanel(true);
+    },
+    [saveChatLayout, setShowSourceRail, setShowHistoryPanel],
+  );
+
+  useLayoutEffect(() => {
+    const panel = historyPanel.current;
+    if (!panel) return;
+    if (historyVisible) {
+      if (panel.isCollapsed()) panel.expand();
+    } else if (!panel.isCollapsed()) {
+      panel.collapse();
+    }
+  }, [historyVisible, historyPanel]);
+
+  useLayoutEffect(() => {
+    const panel = railPanel.current;
+    if (!panel) return;
+    if (railVisible) {
+      if (panel.isCollapsed()) panel.expand();
+    } else if (!panel.isCollapsed()) {
+      panel.collapse();
+    }
+  }, [railVisible, railPanel]);
+
   // Keep the rail pointed at the newest answer.
   useEffect(() => {
     setActiveCitation(null);
@@ -160,9 +237,8 @@ export function ChatPage() {
     downloadConversation(conversationId, format).catch((error) => toast.error(`Export failed: ${error.message}`));
   };
 
-  return (
-    <div className="flex min-h-0 flex-1">
-      <section className="flex min-w-0 flex-1 flex-col">
+  const thread = (
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Header
           title={conversation.data?.title || (conversationId ? "Conversation" : "New chat")}
           subtitle={
@@ -174,6 +250,20 @@ export function ChatPage() {
           }
           actions={
             <>
+              {/* History lives inside Chat: a panel on wide screens, an overlay below. */}
+{isWide ? (
+              <Tooltip content={showHistoryPanel ? "Hide conversation history" : "Show conversation history"}>
+                <IconButton label="Toggle conversation history" variant="ghost" className="hidden xl:inline-flex" onClick={() => setShowHistoryPanel(!showHistoryPanel)}>
+                  <PanelLeft className="size-4" />
+                </IconButton>
+              </Tooltip>
+            ) : (
+                <Tooltip content="Conversation history">
+                  <IconButton label="Show conversation history" variant="ghost" onClick={() => setHistoryOverlay(true)}>
+                    <PanelLeft className="size-4" />
+                  </IconButton>
+                </Tooltip>
+              )}
               {sources.length ? (
                 <Tooltip content={showSourceRail ? "Hide the citation rail" : "Show the citation rail"}>
                   <IconButton
@@ -192,9 +282,11 @@ export function ChatPage() {
                 </IconButton>
               </Tooltip>
               <Menu>
-                <IconButton label="Conversation actions" variant="ghost">
-                  <Layers className="size-4" />
-                </IconButton>
+                <MenuTrigger asChild>
+                  <IconButton label="Conversation actions" variant="ghost">
+                    <Layers className="size-4" />
+                  </IconButton>
+                </MenuTrigger>
                 <MenuContent>
                   <MenuItem icon={<Sparkles className="size-3.5" />} disabled={!conversationId} onSelect={() => regenerateTitle.mutate(conversationId)}>
                     Re-title with model
@@ -281,19 +373,62 @@ export function ChatPage() {
           maxChars={config?.limits?.max_message_chars ?? 8000}
         />
       </section>
+  );
 
-      {/* Citation rail: only for the newest answer; sticky so it survives scrolling. */}
-      {showSourceRail && sources.length ? (
-        <aside className="hidden w-[21rem] shrink-0 border-l border-line bg-surface/60 xl:flex xl:flex-col">
-          <SourceList
-            sources={sources}
-            activeCitation={activeCitation}
-            onSelect={setActiveCitation}
-            onOpenChunk={(documentId, chunkIndex) => openAtChunk(documentId, chunkIndex)}
-            title={`Sources for the last answer`}
-          />
-        </aside>
-      ) : null}
+  return (
+    <div className="flex min-h-0 flex-1">
+      {isWide ? (
+        <Group
+          id={CHAT_LAYOUT_ID}
+          orientation="horizontal"
+          defaultLayout={chatLayout}
+          onLayoutChanged={onChatLayoutChanged}
+        >
+          <Panel
+            id={HISTORY_PANEL_ID}
+            panelRef={historyPanel}
+            className="flex min-h-0 w-full flex-col"
+            defaultSize={HISTORY_DEFAULT}
+            minSize={HISTORY_MIN}
+            maxSize={HISTORY_MAX}
+            collapsible
+            collapsedSize="0rem"
+          >
+            <ConversationsRail />
+          </Panel>
+
+          <Separator aria-label="Resize conversation history" className="separator" />
+
+          <Panel id="thread" className="flex min-h-0 w-full flex-col" minSize={THREAD_MIN}>
+            {thread}
+          </Panel>
+
+          <Separator aria-label="Resize citation rail" className="separator" />
+
+          <Panel
+            id={RAIL_PANEL_ID}
+            panelRef={railPanel}
+            className="flex min-h-0 w-full flex-col border-l border-line"
+            defaultSize={RAIL_DEFAULT}
+            minSize={RAIL_MIN}
+            maxSize={RAIL_MAX}
+            collapsible
+            collapsedSize="0rem"
+          >
+            {railVisible ? (
+              <SourceList
+                sources={sources}
+                activeCitation={activeCitation}
+                onSelect={setActiveCitation}
+                onOpenChunk={(documentId, chunkIndex) => openAtChunk(documentId, chunkIndex)}
+                title="Sources for the last answer"
+              />
+            ) : null}
+          </Panel>
+        </Group>
+      ) : (
+        thread
+      )}
 
       <RetrievalPanel
         open={panelOpen}
@@ -302,6 +437,11 @@ export function ChatPage() {
         question={input}
         scopedDocumentIds={scope}
       />
+
+      {/* Narrow screens have no panel group, so history opens as an overlay. */}
+      <AnimatePresence>
+        {historyOverlay ? <ConversationsRail overlay onNavigate={() => setHistoryOverlay(false)} /> : null}
+      </AnimatePresence>
     </div>
   );
 }

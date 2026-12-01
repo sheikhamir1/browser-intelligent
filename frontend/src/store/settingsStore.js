@@ -58,6 +58,8 @@ const initialState = {
   jobPollMs: 2500,
   /** Open the citation rail next to the answer on wide screens. */
   showSourceRail: true,
+  /** Open the conversation-history panel inside Chat on wide screens. */
+  showHistoryPanel: true,
 };
 
 export const useSettings = create(
@@ -68,6 +70,7 @@ export const useSettings = create(
       setStreaming: (value) => set({ streaming: value }),
       setShowRetrievalDebug: (value) => set({ showRetrievalDebug: value }),
       setShowSourceRail: (value) => set({ showSourceRail: value }),
+      setShowHistoryPanel: (value) => set({ showHistoryPanel: value }),
       setJobPollMs: (value) => set({ jobPollMs: value }),
 
       /** Set one override; `null`/`undefined` removes it (back to server default). */
@@ -114,6 +117,7 @@ export const useSettings = create(
         streaming: state.streaming,
         showRetrievalDebug: state.showRetrievalDebug,
         showSourceRail: state.showSourceRail,
+        showHistoryPanel: state.showHistoryPanel,
         jobPollMs: state.jobPollMs,
       }),
     },

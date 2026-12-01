@@ -12,10 +12,9 @@ export function useDebounced(value, delay = 300) {
   const [debounced, setDebounced] = useState(value);
 
   useEffect(() => {
-    if (value === debounced) return undefined;
     const timer = setTimeout(() => setDebounced(value), delay);
     return () => clearTimeout(timer);
-  }, [value, delay, debounced]);
+  }, [value, delay]);
 
   return debounced;
 }
@@ -24,7 +23,7 @@ export function useDebounced(value, delay = 300) {
  * Debounced *callback* for actions (mutate-on-blur, save-on-stop). `flush` lets a
  * form submit force the pending call immediately.
  */
-export function useDebouncedCallback(callback, delay = 400) {
+export function useDebouncedCallback(delay = 400) {
   const [timer, setTimer] = useState(null);
   useEffect(
     () => () => {
@@ -34,11 +33,13 @@ export function useDebouncedCallback(callback, delay = 400) {
   );
 
   return {
-    run(...args) {
+    run(callback, ...args) {
+      if (typeof callback !== "function") throw new TypeError("useDebouncedCallback.run: callback is required");
       if (timer) clearTimeout(timer);
       setTimer(setTimeout(() => callback(...args), delay));
     },
-    flush(...args) {
+    flush(callback, ...args) {
+      if (typeof callback !== "function") throw new TypeError("useDebouncedCallback.flush: callback is required");
       if (timer) clearTimeout(timer);
       setTimer(null);
       return callback(...args);

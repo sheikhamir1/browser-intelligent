@@ -1,5 +1,5 @@
 /**
- * Design tokens and global styles (Tailwind v4 is configured in CSS, not JS).
+ * Design tokens and global styles (Tailwind v4 configured in CSS, not JS).
  *
  * Everything the app colours with is a CSS variable, so light/dark is a single
  * class swap on <html> instead of `dark:` prefixes on hundreds of elements.
@@ -12,53 +12,61 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --canvas: #f6f7f9;
+  --canvas: #f8fafc;
   --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --surface-3: #e6e9ee;
-  --line: #d9dee6;
-  --line-strong: #bfc7d3;
-  --ink: #10151c;
-  --ink-soft: #3d4753;
-  --muted: #64707f;
+  --surface-2: #f1f5f9;
+  --surface-3: #e2e8f0;
+  --line: #cbd5e1;
+  --line-strong: #94a3b8;
+  --ink: #0f172a;
+  --ink-soft: #334155;
+  --muted: #64748b;
   --accent: #0f766e;
-  --accent-soft: #ccf1ea;
+  --accent-soft: #ccfbf1;
   --accent-ink: #ffffff;
   --brand: #0ea5a4;
-  --danger: #b42318;
-  --danger-soft: #fde8e6;
-  --warn: #b45309;
-  --warn-soft: #fdf1dc;
+  --brand-soft: #e0f2fe;
+  --danger: #b91c1c;
+  --danger-soft: #fecaca;
+  --warn: #d97706;
+  --warn-soft: #fef3c7;
   --ok: #15803d;
-  --ok-soft: #dcf5e4;
-  --info: #1d4ed8;
-  --info-soft: #e2ebfe;
-  --shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 8px 24px -12px rgb(16 24 40 / 0.18);
+  --ok-soft: #dcfce7;
+  --info: #2563eb;
+  --info-soft: #dbeafe;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 24px -12px rgb(0 0 0 / 0.10);
+  --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --radius-card: 16px;
+  --radius-xl: 24px;
 }
 
 .dark {
-  --canvas: #0a0e14;
-  --surface: #10151d;
-  --surface-2: #151c26;
-  --surface-3: #1c242f;
-  --line: #232c38;
-  --line-strong: #33404f;
-  --ink: #e8edf4;
-  --ink-soft: #c3ccd8;
-  --muted: #8a97a8;
-  --accent: #2dd4bf;
-  --accent-soft: #12332f;
-  --accent-ink: #04211d;
-  --brand: #2dd4bf;
-  --danger: #f97066;
-  --danger-soft: #351715;
-  --warn: #f5b544;
-  --warn-soft: #33260d;
-  --ok: #5dd39e;
-  --ok-soft: #122e21;
-  --info: #7aa2f7;
-  --info-soft: #14213c;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px -20px rgb(0 0 0 / 0.7);
+  --canvas: #020617;
+  --surface: #0f172a;
+  --surface-2: #1e293b;
+  --surface-3: #334155;
+  --line: #334155;
+  --line-strong: #475569;
+  --ink: #f8fafc;
+  --ink-soft: #cbd5e1;
+  --muted: #94a3b8;
+  --accent: #14b8a6;
+  --accent-soft: #064e3b;
+  --accent-ink: #064e3b;
+  --brand: #22d3ee;
+  --brand-soft: #064e3b;
+  --danger: #ef4444;
+  --danger-soft: #7f1d1d;
+  --warn: #f59e0b;
+  --warn-soft: #451a03;
+  --ok: #22c55e;
+  --ok-soft: #14532d;
+  --info: #3b82f6;
+  --info-soft: #1e3a8a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 20px 25px -5px rgb(0 0 0 / 0.3), 0 8px 10px -6px rgb(0 0 0 / 0.2);
+  --shadow-xl: 0 25px 50px -12px rgb(0 0 0 / 0.5);
+  --radius-card: 16px;
+  --radius-xl: 28px;
 }
 
 @theme inline {
@@ -75,6 +83,7 @@
   --color-accent-soft: var(--accent-soft);
   --color-accent-ink: var(--accent-ink);
   --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-warn: var(--warn);
@@ -85,52 +94,71 @@
   --color-info-soft: var(--info-soft);
 
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
 
-  --radius-card: 14px;
+  --radius-card: var(--radius-card);
+  --radius-xl: var(--radius-xl);
   --shadow-panel: var(--shadow);
+  --shadow-xl: var(--shadow-xl);
   --animate-pop: pop 160ms ease-out;
   --animate-fade: fade 200ms ease-out;
   --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-slide-up: slide-up 300ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-slide-down: slide-down 200ms ease-out;
+  --animate-scale: scale 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  font-variant-numeric: tabular-nums;
+  src: url("https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap") format("text/css");
 }
 
 @keyframes pop {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; transform: translateY(4px) scale(0.985); }
+  to   { opacity: 1; transform: none; }
 }
 @keyframes fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 @keyframes shimmer {
-  from {
-    background-position: -200% 0;
-  }
-  to {
-    background-position: 200% 0;
-  }
+  from { background-position: -200% 0; }
+  to   { background-position: 200% 0; }
+}
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(20px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes slide-down {
+  from { opacity: 0; transform: translateY(-10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes scale {
+  from { transform: scale(0.95); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+@keyframes blob {
+  0% { transform: translate(0px, 0px) scale(1); }
+  33% { transform: translate(30px, -50px) scale(1.1); }
+  66% { transform: translate(-20px, 20px) scale(0.9); }
+  100% { transform: translate(0px, 0px) scale(1); }
+}
+@keyframes pulse-ring {
+  0% { transform: scale(0.8); opacity: 0.5; }
+  100% { transform: scale(1.5); opacity: 0; }
 }
 
 @layer base {
-  * {
-    border-color: var(--line);
-  }
+  * { border-color: var(--line); }
 
-  html,
-  body,
-  #root {
+  html, body, #root {
     height: 100%;
+    scroll-behavior: smooth;
   }
 
   body {
@@ -141,50 +169,50 @@
     font-synthesis-weight: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
-  /* Keyboard focus stays visible for every interactive element, but a plain
-     mouse click does not draw a ring. */
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
     border-radius: 6px;
   }
 
-  ::selection {
-    background: var(--accent-soft);
-    color: var(--ink);
-  }
+  ::selection { background: var(--accent-soft); color: var(--ink); }
 
-  /* Thin scrollbars read better in a dense dashboard. */
-  ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb {
     background: var(--line-strong);
     border: 3px solid var(--canvas);
     border-radius: 999px;
   }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 
-  input,
-  textarea,
-  select,
-  button {
-    font: inherit;
-  }
+  input, textarea, select, button { font: inherit; }
 }
 
 @layer components {
-  /* Reusable surfaces. Composed with utilities rather than @apply so the
-     generated CSS stays predictable. */
   .panel {
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius-card);
+    box-shadow: var(--shadow);
+  }
+
+  .panel-xl {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-xl);
+  }
+
+  .glass-panel {
+    background: color-mix(in oklab, var(--surface) 85%, transparent);
+    border: 1px solid color-mix(in oklab, var(--line) 50%, transparent);
+    border-radius: var(--radius-card);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     box-shadow: var(--shadow);
   }
 
@@ -196,28 +224,18 @@
   }
 
   .skeleton {
-    background: linear-gradient(
-      90deg,
-      var(--surface-2) 0%,
-      var(--surface-3) 40%,
-      var(--surface-2) 80%
-    );
+    background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-3) 40%, var(--surface-2) 80%);
     background-size: 200% 100%;
     animation: var(--animate-shimmer);
     border-radius: 8px;
   }
 
-  /* Markdown answers: tighter than the plugin default and themed by our vars. */
   .answer {
     line-height: 1.65;
     word-break: break-word;
   }
-  .answer > :first-child {
-    margin-top: 0;
-  }
-  .answer > :last-child {
-    margin-bottom: 0;
-  }
+  .answer > :first-child { margin-top: 0; }
+  .answer > :last-child { margin-bottom: 0; }
   .answer :where(pre) {
     background: var(--surface-2);
     border: 1px solid var(--line);
@@ -232,15 +250,9 @@
     padding: 0.05rem 0.28rem;
     font-size: 0.85em;
   }
-  .answer :where(code::before, code::after) {
-    content: none;
-  }
-  .answer :where(table) {
-    font-size: 0.85em;
-  }
-  .answer :where(th, td) {
-    border-color: var(--line);
-  }
+  .answer :where(code::before, code::after) { content: none; }
+  .answer :where(table) { font-size: 0.85em; }
+  .answer :where(th, td) { border-color: var(--line); }
   .answer :where(blockquote) {
     border-left-color: var(--brand);
     color: var(--ink-soft);
@@ -250,7 +262,6 @@
     text-decoration-color: color-mix(in oklab, var(--brand) 45%, transparent);
   }
 
-  /* Inline [1] citation markers emitted by the model. */
   .cite {
     display: inline-flex;
     align-items: center;
@@ -274,15 +285,55 @@
     background: color-mix(in oklab, var(--brand) 30%, var(--surface));
   }
 
-  .scroll-ease {
-    scroll-behavior: smooth;
-  }
+  .scroll-ease { scroll-behavior: smooth; }
+}
+
+/* react-resizable-panels Separator - visible drag handle between sidebar and main */
+.separator {
+  position: relative;
+  width: 4px;
+  background: transparent;
+  cursor: col-resize;
+  z-index: 10;
+  touch-action: none;
+}
+.separator::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-50%);
+  background: color-mix(in oklab, var(--line) 50%, transparent);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.separator:hover,
+.separator:focus-visible {
+  background: color-mix(in oklab, var(--brand) 22%, transparent);
+  outline: none;
+}
+.separator:hover::after,
+.separator:focus-visible::after {
+  opacity: 1;
+}
+
+/* Touch users can't hover a 4px handle, so widen it on touch devices. */
+@media (hover: none) {
+  .separator { width: 1.5rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  .separator { transition: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .resize-handle { transition: none; }
+  }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }

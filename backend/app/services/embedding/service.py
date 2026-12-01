@@ -151,6 +151,7 @@ class GeminiEmbeddings(EmbeddingProvider):
         started = time.perf_counter()
         vector = await self.embed_query("healthcheck")
         return {
+            "ok": True,
             "provider": "gemini",
             "model": settings.embedding_model,
             "dimension": len(vector),

@@ -48,6 +48,12 @@ class RetrievalOutcome:
     def found(self) -> bool:
         return bool(self.hits)
 
+    @property
+    def low_confidence(self) -> bool:
+        """True when the similarity floor dropped every candidate and the answer
+        is grounded on weak fallback hits rather than strong semantic matches."""
+        return "similarity floor dropped every candidate" in " ".join(self.notes)
+
     def context(self, *, budget_chars: int | None = None) -> str:
         return build_context(self.hits, budget_chars=budget_chars)
 
@@ -78,6 +84,7 @@ class RetrievalOutcome:
             "rewritten": self.rewritten,
             "strategy": self.strategy,
             "hit_count": len(self.hits),
+            "low_confidence": self.low_confidence,
             "timing_ms": self.timing.as_dict(),
             "notes": self.notes,
             "candidates": [
@@ -226,8 +233,14 @@ async def retrieve(
     if use_reranking and fused:
         t0 = time.perf_counter()
         try:
-            fused = await kb_rerank.rerank_with_llm(search_query, fused, top_n=top_k * 2)
-            notes.append("LLM listwise rerank applied")
+            if settings.reranker_model_path:
+                fused = kb_rerank.rerank_with_cross_encoder(
+                    search_query, fused, top_n=top_k * 2
+                )
+                notes.append("local cross-encoder rerank applied")
+            else:
+                fused = await kb_rerank.rerank_with_llm(search_query, fused, top_n=top_k * 2)
+                notes.append("LLM listwise rerank applied")
         except Exception as exc:  # noqa: BLE001 - rerank is an optimisation, never fatal
             logger.warning("reranking failed; keeping fusion order", extra=log_data(error=str(exc)[:200]))
             notes.append(f"rerank skipped ({type(exc).__name__})")

@@ -97,13 +97,12 @@ export const useIngestStore = create((set) => ({
   closeDialog: () => set({ open: false, seed: {} }),
 }));
 
-export const useSidebarStore = create(
-  // Persisted because collapsing the rail is a durable preference, not a mood.
-  (set, get) => ({
-    collapsed: false,
-    mobileOpen: false,
-    toggle: () => set({ collapsed: !get().collapsed }),
-    setCollapsed: (collapsed) => set({ collapsed }),
-    setMobileOpen: (mobileOpen) => set({ mobileOpen }),
-  }),
-);
+/**
+ * Mobile drawer state for the sidebar (the desktop sidebar is a resizable
+ * panel owned by the app shell, so its width and collapsed state live in the
+ * panel's persisted layout, not here).
+ */
+export const useSidebarStore = create((set) => ({
+  mobileOpen: false,
+  setMobileOpen: (mobileOpen) => set({ mobileOpen }),
+}));

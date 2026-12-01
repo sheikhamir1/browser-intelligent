@@ -9,11 +9,12 @@
       content="Browser Intelligence - retrieval-augmented chat over the pages you save."
     />
     <title>Browser Intelligence</title>
-    <!-- Inline favicon: avoids a 404 in the console and needs no asset pipeline. -->
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f1720'/%3E%3Cpath d='M9 21V11l7 6 7-6v10' stroke='%237dd3c0' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
-    />
+    <!-- The product mark, shared with the sidebar and the extension icons:
+         public/logo.svg is the source of truth, the PNGs cover old browsers + iOS. -->
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   </head>
   <body>
     <div id="root"></div>
