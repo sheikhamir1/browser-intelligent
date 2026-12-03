@@ -10,6 +10,116 @@
 
 ---
 
+## ▶ START HERE — the next session's queue (updated 2026-12-02)
+
+**Pick up at the top of this list and work down. Each entry says where to resume.**
+
+**Completed 2026-12-01/02 (do not redo — details in `tracker.md` §6):**
+VS Code-style panel shell (sidebar/chat/library/lab, persisted + collapsible) · nav-only sidebar
+with `ConversationsRail` · per-message sources rail (eye icon pins any answer's sources) ·
+**chat streaming fixed** (StrictMode `unmountedRef` swallowed every `setPending`) · **layout
+overflow fixed** (`<main>` lacked `min-h-0`, panels grew past the viewport) · product home page ·
+logo everywhere · **multi-model config** (`OLLAMA_LLM_MODELS` etc. → `GET /api/providers/models`
+catalog → per-request `model` override, verified live) · `ModelPicker` in Settings ·
+backup/restore scripts (U-DATA-02) · README/STARTUP/tracker/docs refresh.
+
+**Completed 2026-12-04 (CHAT-PRV-01/02/03 — details in `tracker.md` §3):** per-request
+**provider + model picker in the chat composer**. `ChatRequest.provider` (gemini|ollama|offline)
++ `get_chat_model(provider=...)` let the backend answer a question with the *other* engine than
+the server default (so if Gemini is down the user switches to Ollama for that question — and back);
+`GET /api/providers/models` now advertises **both** engines with real availability + each engine's
+models (`chat.arms`). The chat UI `ProviderModelControls` - two dropdowns: pick the provider, then that
+provider's configured models only - is driven entirely by that backend catalog, so nothing is
+hardcoded. Embeddings are untouched, so switching the chat engine never disturbs the vector space.
+
+**Completed 2026-12-04 (CHAT-META-01):** corpus-**metadata** questions ("how many documents",
+"which pages came from a URL", "what did I save recently", "ingestion status", "list my documents")
+are answered from the document table (`corpus_meta.py`, `mode="meta"`) instead of RAG, because those
+facts live in metadata, not page text - previously they always returned "not enough information".
+Content questions still retrieve and answer with citations.
+
+**Completed 2026-12-04 (ING-BATCH-01):** model-aware **batching + re-embed**. Embedding runs in
+batches sized by the *embedding model in use* (`EmbeddingProvider.batch_size` - Gemini clamps near
+its ≤100 API limit, Ollama caps small; the pipeline batches at that size); the *reranker* batch is
+model-derived too (`RERANK_CROSS_ENCODER_BATCH` / `RERANK_LLM_CANDIDATES`). `GET /api/providers/models`
+exposes a `batching` block, and `POST /api/documents/reindex` re-embeds the whole corpus in those
+batches (roadmap **U-RAG-04**). Verified live on the 20-doc seed corpus (ollama/bge-m3@1024d, batch 7;
+reranker ms-marco, batch 16).
+
+**Completed 2026-12-04 (SPEECH-01/02 + UI-DIV-01):** chat **microphone → text**. A mic button in
+the composer records a clip (MediaRecorder), sends it to `POST /api/chat/transcribe`, which calls Groq's
+Whisper `whisper-large-v3`, and drops the transcript into the prompt — the red pulsing button toggles
+recording. Key lives only in `.env` (`TRANSCRIBE_PROVIDER`/`GROQ_API_KEY`/...) and is never returned.
+Also restored the permanent thin divider between the chat-history and the main chat column.
+
+**Completed 2026-12-04 (CHAT-BADGE-01):** the transcript header now shows the engine/model that
+*actually answered* (Gemini 3.5 flash-lite vs Llama, per request) instead of the conversation's stored
+default. Root cause: the streaming `meta`/`done` frames only carried the answering model after the
+assistant message was persisted, so the header silently fell back to the default. The model is now
+emitted up-front on both frames and shown from the last answer.
+
+**Completed 2026-12-04 (SEC-01):** security hardening. Central request-body/upload cap
+(`MAX_UPLOAD_MB` → 413) and hardening response headers (lock-down CSP, nosniff,
+X-Frame-Options, Referrer-Policy, Permissions-Policy, COOP/CORP); server-side
+`sanitize_text` strips markup from every ingested `<title>`/og:title and derived title
+(render path already `rehype-sanitize`, so this is defence-in-depth). U-SEC-02
+(Host/Origin allowlist) was already shipped. 4 new tests; backend 231/0.
+
+**Completed 2026-12-04 (RAG-OVR-01):** whole-corpus summaries now work. "Summarise everything in my
+knowledge base" retrieves broadly (top_k ≥ 30) and answers with a synthesising `OVERVIEW_SYSTEM`
+prompt, so it produces a one-paragraph overview of the library's breadth instead of the previous
+"not enough information" refusal. Topic summaries ("summarise my saved pages on X") are untouched -
+still scoped RAG.
+
+**Queue — unfinished, in order:**
+
+1. **F-UX-17 — Docs dock (DONE 2026-12-03).** A side panel listing the repo's
+   root Markdown files (README, STARTUP, tracker, future, SECURITY) and rendering
+   the selected one inside the app. Shipped as a dedicated `/docs` route
+   (`DocsPage.jsx`): a resizable, collapsible file-list rail on wide screens
+   (persisted via `useDefaultLayout`, Library-facets pattern) + a dropdown on
+   narrow ones, content rendered with the shared `Markdown`. Backend
+   `GET /api/docs` + `GET /api/docs/{name}` (`routers/docs.py`, `DOCS_DIR` config,
+   repo root by default, path-traversal-safe). Verified: API 200, traversal 404,
+   3 new tests green, lint/build clean. **Resume:** none — done.
+2. **F-UX-01 — Command palette, Ctrl/⌘+K (DONE 2026-12-03).** `CommandPalette.jsx`
+   (Radix Dialog, `mod+k`): grouped Navigate / Actions / Conversations, filter + ↑/↓/Enter,
+   actions (new chat, save page, toggle theme, toggle sidebar). **Resume:** none — done.
+3. **U-DOC-05 — "Which models are supported" reference prompt (NOT STARTED).** A
+   copy-paste prompt the user can hand to any AI so it lists the models that actually work
+   with this codebase (LLM + embedding + reranker, with widths/caveats), so model choices stop
+   being guesswork. Plain Markdown doc + a link from the Settings Models card.
+4. **Model badge check (DONE 2026-12-04).** Resolved by CHAT-BADGE-01: the chat header now
+   shows the engine/model that actually answered (from the streamed `meta`/`done` frames), not
+   the conversation's stored default — verified live for gemini-3.5-flash-lite and llama3.2:1b.
+5. **Update the 2 ChatMessage tests (DONE).** The frontend suite is now 104/104 green across
+   13 files (these were updated in an earlier session to assert the per-message sources rail).
+   Stale note kept for traceability only.
+   `src/components/chat/__tests__/ChatMessage.test.jsx` has 2 tests still asserting the OLD
+   behaviour that the per-message sources rail replaced:
+   - *"calls onCitation with the marker number when it is clicked"* — the callback is now
+     `(message, number)` (it pins the message's sources first), so the assertion must
+     expect two arguments;
+   - *"lists the cited passage and its scores so a claim can be verified"* — the inline
+     `<SourceList>` was removed on purpose; sources now live in the right rail, so the test
+     should assert the eye button and an `onShowSources(message)` callback instead.
+   Everything else is green: 94/96 tests, lint clean, build passes. **Fix these two, then re-run
+   `npm test`.**
+6. **Finish U-SEC-01's Docker half (DONE 2026-12-03).** Compose published ports are now
+   prefixed with `127.0.0.1:` (postgres/api/frontend in `docker-compose.yml`, web in
+   `docker-compose.prod.yml`). **Resume:** none — done.
+5. **Then the roadmap below**, in this order: **F-UX-02 global search** (docs + conversations,
+   shares the palette), **U-UX-01 first-run onboarding**, **U-DATA-05 + U-ING-05 bulk re-index
+   with progress**, **U-DATA-03 + U-UX-07 soft-delete + undo toast**, **U-UX-03 + U-UX-04
+   state/a11y audits**, then Phase 2 (U-RAG-02 multilingual FTS, U-ING-01 PDF ingestion,
+   U-TEST-02 Playwright E2E).
+
+**Port reference (corrected 2026-12-02):** dev frontend **5174** in Docker / **5173** native ·
+API **8001** · prod nginx **3000** (prod only) · Postgres **5434** (Docker, never published on
+all interfaces) · Ollama **11434**.
+
+---
+
 ## Git branches — READ BEFORE CHANGING ANYTHING
 
 > The branches below are the **old, frozen codebase**. Do **NOT** edit, commit to, merge
@@ -81,26 +191,32 @@ Everything else is normal product improvement.
 
 ## A1. Local trust boundary & security hygiene (no auth)
 
-- [ ] **U-SEC-01 — Bind loopback by default.** Set `BACKEND_HOST=127.0.0.1`; publish Docker
-      ports as `127.0.0.1:8001:8001` / `127.0.0.1:3000:3000`; never publish Postgres.
-      **P0 · S · Phase 0.** Accept: the API and DB are unreachable from another machine on the LAN.
-- [ ] **U-SEC-02 — `Host`/`Origin` allowlist middleware (DNS-rebinding / CSRF defense).**
+- [ ] **U-SEC-01 — Bind loopback by default.** `BACKEND_HOST` already defaults to
+      `127.0.0.1` in `backend/app/core/config.py` (done). **Remaining:** publish the Docker
+      ports on the loopback interface explicitly instead of every interface —
+      dev: `127.0.0.1:${BACKEND_PORT:-8001}:8001` (API) and
+      `127.0.0.1:${FRONTEND_PORT:-5174}:5174` (Vite; the *native* frontend is 5173);
+      prod: `127.0.0.1:${WEB_PORT:-3000}:3000` (nginx — 3000 is the **prod** web port only)
+      and `127.0.0.1:8001:8001`; Postgres is never published (local dababase only,
+      `127.0.0.1:5434:5432` at most). **P0 · S · Phase 0.**
+      Accept: the API and DB are unreachable from another machine on the LAN.
+- [x] **U-SEC-02 — `Host`/`Origin` allowlist middleware (DNS-rebinding / CSRF defense).** *Done — see SEC-01.*
       Accept only `localhost`/`127.0.0.1` in `Host`; allow only the configured web origins and
       (optionally) the known extension id. Reject others with 403. **P0 · S · Phase 0.**
 - [ ] **U-SEC-03 — Narrow the extension CORS wildcard.** `chrome-extension://.*` is currently
       allowed for every extension. Keep it only if you use the extension, and document it; a
       config flag to disable it. **P1 · S · Phase 0.**
-- [ ] **U-SEC-04 — Security response headers.** CSP, `X-Content-Type-Options: nosniff`,
+- [x] **U-SEC-04 — Security response headers.** *Done 2026-12-04 — see SEC-01.* CSP, `X-Content-Type-Options: nosniff`,
       `X-Frame-Options: DENY` (or CSP frame-ancestors), `Referrer-Policy`, `Permissions-Policy`.
       (No HSTS — that is a server-only concern.) **P1 · S · Phase 0.**
 - [ ] **U-SEC-05 — SSRF hardening.** The guard is string/host-based: also reject redirects to
       private ranges, resolve DNS then re-check (rebinding), allow only http/https, cap redirects.
       Keep `ALLOW_PRIVATE_URLS=false` default. **P1 · M · Phase 1.**
-- [ ] **U-SEC-06 — Stored-XSS defense.** Sanitize ingested HTML/text and page titles server-side;
+- [x] **U-SEC-06 — Stored-XSS defense.** *Done 2026-12-04 (server title sanitisation + already-sanitised render path) — see SEC-01.* Sanitize ingested HTML/text and page titles server-side;
       keep `rehype-sanitize` on every render path (confirm the preview drawer too). **P0 · S · Phase 0.**
-- [ ] **U-SEC-07 — Central body/upload size limits.** Enforce max bytes on multipart and JSON
+- [x] **U-SEC-07 — Central body/upload size limits.** *Done 2026-12-04 (`MAX_UPLOAD_MB` → 413) — see SEC-01.* Enforce max bytes on multipart and JSON
       bodies centrally, not only `MAX_HTML_CHARS`. **P1 · S · Phase 1.**
-- [ ] **U-SEC-08 — No secrets/PII in logs.** Audit `log_data(...)` calls; ensure API keys and
+- [x] **U-SEC-08 — No secrets/PII in logs.** *Redaction shipped; message-text redaction closed 2026-12-04 — see SEC-01.* Audit `log_data(...)` calls; ensure API keys and
       tokens never print, and full page URLs can be redacted in production. **P1 · S · Phase 0.**
 - [ ] **U-SEC-09 — Error output.** Confirm stack traces never leak to the browser; keep the
       structured error envelope. **P1 · S · Phase 0.**
@@ -108,7 +224,7 @@ Everything else is normal product improvement.
       `embedding/service._looks_unreachable`. **P2 · S · Phase 0.**
 - [ ] **U-SEC-11 — Local Postgres credentials.** Defaults to `postgres/postgres`. Even on
       loopback, set a random password in the local `.env` (cheap hygiene). **P2 · S · Phase 1.**
-- [ ] **U-SEC-12 — Loopback guard rail.** If someone sets a non-loopback `BACKEND_HOST`, log a
+- [x] **U-SEC-12 — Loopback guard rail.** *Done 2026-12-04 (loud startup warning on non-loopback BACKEND_HOST) — see SEC-01.* If someone sets a non-loopback `BACKEND_HOST`, log a
       loud startup warning ("this exposes your corpus to the network — local-only expects
       127.0.0.1"). **P2 · S · Phase 0.**
 - [ ] **U-SEC-13 (OPTIONAL) — App-lock passphrase.** A single local passphrase gate for shared
@@ -118,8 +234,12 @@ Everything else is normal product improvement.
 
 - [ ] **U-DATA-01 — Schema migrations (Alembic).** Today schema is `create_all` in `init_db`.
       Add versioned migrations so upgrades don't require dropping data. **P1 · L · Phase 2.**
-- [ ] **U-DATA-02 — Backup / restore.** Add `pg_dump`/restore scripts + a documented backup
-      note; the entire product value is the DB volume. **P0 · S · Phase 1.**
+- [x] **U-DATA-02 — Backup / restore.** `scripts/backup.ps1` + `backup.sh` (pg_dump inside the
+      container, timestamped custom-format dumps into `backups/`, retention via `-Keep`/arg) and
+      `scripts/restore.ps1` + `restore.sh` (pre-restore safety dump, confirmation gate,
+      row-count self-verification, rollback hint). Documented in README → Backups.
+      Verified live: dump → restore → `documents=2 chunks=2`, pg_restore exit 0, backend pool
+      recovered without a restart. **P0 · S · Phase 1.**
 - [ ] **U-DATA-03 — Soft-delete + undo.** Deletes are hard. Add `deleted_at` (trash) plus an
       "Undo" toast for destructive actions. **P1 · M · Phase 1.**
 - [ ] **U-DATA-04 — Whole-corpus export/import.** Only per-conversation export exists. Add a
@@ -150,8 +270,9 @@ Everything else is normal product improvement.
 
 ## A4. Retrieval quality
 
-- [ ] **U-RAG-01 — Optional local cross-encoder reranker** (e.g. bge-reranker) so reranking is
-      cheap enough to leave on. **P1 · M · Phase 3.**
+- [x] **U-RAG-01 — Optional local cross-encoder reranker.** Shipped (tracker RER-00/01/02):
+      `ms-marco-MiniLM-L12-v2` in `reranker_models/`, preferred by `retrieve()` when
+      `RERANKER_MODEL_PATH` is set; weights git-ignored. **P1 · M · Phase 3.**
 - [ ] **U-RAG-02 — Keyword arm is English-hardcoded.** `to_tsvector('english')` + English
       stopwords. Add language-aware FTS and a `simple`/trigram fallback so Arabic/Urdu/Chinese
       keyword search works. **P1 · L · Phase 2.**
@@ -160,6 +281,10 @@ Everything else is normal product improvement.
       pretending the answer is grounded. **P1 · S · Phase 1.**
 - [ ] **U-RAG-04 — Optional query expansion / HyDE** for vague questions (opt-in).
       **P2 · M · Phase 3.**
+- [x] **U-RAG-06 — Adaptive routing (LLM router).** The model decides per question:
+      `retrieve` / `direct` / `clarify`, with a greeting fast-path. Shipped 2026-12-03
+      (`chains.route_query`, `service._prepare`, `enable_adaptive_routing`, Settings
+      toggle). Fixes the "greeting → garbage RAG wall" bug. **P1 · M · Phase 1.**
 - [ ] **U-RAG-05 — Multilingual embeddings preset.** Add a documented BGE-M3 / multilingual-e5
       option (works locally via Ollama) for Urdu/Arabic/Chinese. **P1 · M · Phase 2.**
 
@@ -210,6 +335,11 @@ Everything else is normal product improvement.
       **P2 · M · Phase 2.**
 - [ ] **U-OPS-03 — Optional metrics endpoint** (Prometheus-style) for power users.
       **P3 · M · Phase 3.**
+- [x] **U-OPS-04 — Health badge refresh must bypass the probe cache.** The badge's
+      refresh button hit the same 20s-cached `/api/health` (plus the 10s Ollama daemon
+      cache), so a just-started Ollama kept showing a stale error until the TTL expired
+      (looked like "only a page reload works"). Fixed 2026-12-03: `GET /api/health?fresh=true`
+      clears both caches and probes live; the badge uses it. **P2 · S · Phase 1.**
 
 ## A8. Testing & CI
 
@@ -240,6 +370,11 @@ Everything else is normal product improvement.
       **P1 · S · Phase 1.**
 - [ ] **U-DOC-04 — Architecture diagram + data-flow** (ingest → chunk → embed → retrieve →
       answer). **P2 · S · Phase 1.**
+- [ ] **U-DOC-05 — "Which models are supported" reference prompt.** A copy-paste prompt the
+      user can hand to any AI, containing the exact constraints of this codebase (provider
+      arms, embedding widths vs the pgvector column, reranker format, per-request override),
+      so it returns a list of models that actually work instead of plausible guesses. Plain
+      Markdown, linked from the Settings → Models card. **P1 · S · Phase 1.**
 
 ---
 
@@ -249,6 +384,11 @@ Everything else is normal product improvement.
 
 - [ ] **F-UX-01 — Command palette (Ctrl/⌘+K).** Jump to pages, search, ask, create.
       **P1 · M · Phase 1.**
+- [ ] **F-UX-17 — Docs dock.** A resizable rail listing the repository's root Markdown
+      files (README, STARTUP, tracker, future, SECURITY) and rendering the selected one
+      inside the app, so the full spec is readable without opening an editor. The user is
+      a developer reading this repo before shipping it to GitHub; the doc surface should
+      be in the product. Pattern to copy: the Library's tags facets rail. **P2 · M · Phase 1.**
 - [ ] **F-UX-02 — Global search** across documents **and** conversations in one box.
       **P1 · M · Phase 1.**
 - [ ] **F-UX-03 — Collections / folders** for saved pages (beyond tags). **P1 · M · Phase 2.**

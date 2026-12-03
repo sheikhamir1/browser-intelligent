@@ -32,7 +32,8 @@ function normaliseCheck(value) {
 }
 
 export function HealthBadge({ showLabels = false, className }) {
-  const { data, isError, isFetching, refetch, error } = useHealth();
+  const { data, isError, isFetching, refresh, error } = useHealth();
+  const checking = isFetching || refresh.isPending;
   const checks = Object.entries(data?.checks ?? {}).map(([key, value]) => [key, normaliseCheck(value)]);
   const degraded = checks.filter(([, check]) => !["ok", "healthy", "up", "ready"].includes(String(check.status).toLowerCase()));
   const offline = isError || !data;
@@ -97,7 +98,7 @@ export function HealthBadge({ showLabels = false, className }) {
     <Tooltip content={tooltip} side="bottom">
       <button
         type="button"
-        onClick={() => refetch()}
+        onClick={() => refresh.mutate()}
         className={cn(
           "inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-surface-3",
           className,
@@ -105,7 +106,7 @@ export function HealthBadge({ showLabels = false, className }) {
         aria-label={`Backend health: ${offline ? "unreachable" : degraded.length ? `${degraded.length} degraded` : "healthy"}`}
       >
         <span className={cn("relative grid size-2 place-items-center rounded-full", colour)} aria-hidden>
-          {isFetching ? <RefreshCcw className="absolute size-3 animate-spin text-muted" /> : null}
+          {checking ? <RefreshCcw className="absolute size-3 animate-spin text-muted" /> : null}
         </span>
         {offline ? <AlertTriangle className="size-3 text-[color:var(--danger)]" aria-hidden /> : null}
         <span className="hidden sm:inline">

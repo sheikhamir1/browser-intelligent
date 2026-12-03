@@ -30,11 +30,26 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
-from app.api.routers import chat, conversations, documents, health, ingest, providers, search
+from app.api.routers import (
+    chat,
+    conversations,
+    documents,
+    docs,
+    health,
+    ingest,
+    providers,
+    search,
+    transcribe,
+)
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import get_logger, log_data, setup_logging
-from app.core.middleware import HostOriginGuardMiddleware, RequestIdMiddleware, cors_middleware_kwargs
+from app.core.middleware import (
+    HostOriginGuardMiddleware,
+    RequestIdMiddleware,
+    SecurityHeadersAndSizeMiddleware,
+    cors_middleware_kwargs,
+)
 from app.db.database import dispose_engine
 from app.db.init_db import init_db
 
@@ -59,6 +74,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
     """Startup/shutdown hooks. State is exposed via ``app.state``."""
     started = time.perf_counter()
     setup_logging(settings.log_level, settings.log_json)
+
+    # U-SEC-12: local-only expects loopback. If the operator widens BACKEND_HOST the
+    # corpus becomes reachable from the network, so say so loudly at startup.
+    if settings.backend_host not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        logger.warning(
+            "BACKEND_HOST is not loopback - the API and your corpus are reachable from "
+            "the network; the local-only design expects 127.0.0.1",
+            extra=log_data(backend_host=settings.backend_host),
+        )
 
     app.state.started_at = time.time()
     app.state.schema_summary = None
@@ -143,6 +167,7 @@ def create_app() -> FastAPI:
             {"name": "search", "description": "Hybrid retrieval without generation"},
             {"name": "chat", "description": "Grounded question answering (one-shot and SSE streaming)"},
             {"name": "conversations", "description": "Threads, per-thread settings, history and export"},
+            {"name": "docs", "description": "The repository's own Markdown spec, readable in the app"},
         ],
     )
 
@@ -154,6 +179,9 @@ def create_app() -> FastAPI:
     # NOTE: GZipMiddleware streams SSE through un-buffered for
     # text/event-stream, so token streaming is unaffected.
     app.add_middleware(HostOriginGuardMiddleware)
+    # Just inside the host guard so its 413/403 and every API response both get the
+    # hardening headers, and oversized uploads are refused before any work happens.
+    app.add_middleware(SecurityHeadersAndSizeMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=1500)
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(CORSMiddleware, **cors_middleware_kwargs())
@@ -168,7 +196,9 @@ def create_app() -> FastAPI:
     app.include_router(documents.router, prefix=api_prefix)
     app.include_router(search.router, prefix=api_prefix)
     app.include_router(chat.router, prefix=api_prefix)
+    app.include_router(transcribe.router, prefix=api_prefix)
     app.include_router(conversations.router, prefix=api_prefix)
+    app.include_router(docs.router, prefix=api_prefix)
 
     @app.get("/", include_in_schema=False)
     async def root() -> JSONResponse:
@@ -190,7 +220,9 @@ def create_app() -> FastAPI:
                     "search": f"{api_prefix}/search",
                     "chat": f"{api_prefix}/chat",
                     "chat_stream": f"{api_prefix}/chat/stream",
+                    "chat_transcribe": f"{api_prefix}/chat/transcribe",
                     "conversations": f"{api_prefix}/conversations",
+                    "docs": f"{api_prefix}/docs",
                 },
             }
         )

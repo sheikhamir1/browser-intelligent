@@ -150,6 +150,10 @@ export function ChatPage() {
   const messages = stream.messages;
   const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
   const sources = lastAssistant?.sources ?? [];
+  // The engine/model that actually answered the last question (captured from the
+  // stream's `meta` frame), not the conversation's stored default - so picking a
+  // different provider in the composer is reflected here, not stuck on the default.
+  const subModel = lastAssistant?.model ?? conversation.data?.model ?? null;
 
 // --- Chat's own panels: history on the left, citations on the right --------
   const isWide = useMediaQuery("(min-width: 1280px)");
@@ -168,7 +172,28 @@ export function ChatPage() {
   // Narrow screens have no panel group, so history opens as an overlay instead.
   const [historyOverlay, setHistoryOverlay] = useState(false);
 
-  const railVisible = isWide && showSourceRail && sources.length > 0;
+  // Which answer the sources rail is showing. It follows the newest answer by
+  // default; clicking the eye (or a [n] marker) on an older answer pins that
+  // answer's sources instead - the rail is a per-message inspector, not a
+  // last-message-only widget. A pin clears when the transcript grows, so a new
+  // answer takes the panel back.
+  const [railPinId, setRailPinId] = useState(null);
+  useEffect(() => setRailPinId(null), [messages.length]);
+  const railMessage = railPinId ? messages.find((message) => message.id === railPinId) : lastAssistant;
+  const railSources = railMessage?.sources ?? [];
+  const railTitle = railPinId ? "Sources for the answer you selected" : "Sources for the last answer";
+
+  const showMessageSources = useCallback(
+    (message) => {
+      if (!message?.sources?.length) return;
+      setRailPinId(message.id);
+      // Asking for sources implies wanting to see them: reopen a hidden rail.
+      if (!showSourceRail) setShowSourceRail(true);
+    },
+    [showSourceRail, setShowSourceRail],
+  );
+
+  const railVisible = isWide && showSourceRail && railSources.length > 0;
   const historyVisible = isWide && showHistoryPanel;
 
   const onChatLayoutChanged = useCallback(
@@ -244,7 +269,7 @@ export function ChatPage() {
           subtitle={
             conversationId
               ? `${conversation.data?.message_count ?? messages.length} messages${
-                  conversation.data?.model ? ` · ${conversation.data.model}` : ""
+                  subModel ? ` · ${subModel}` : ""
                 }`
               : "Not saved until you ask a question"
           }
@@ -345,6 +370,7 @@ export function ChatPage() {
           showDebug={showDebug}
           onToggleDebug={() => setShowDebug(!showDebug)}
           onSelectCitation={setActiveCitation}
+          onShowSources={showMessageSources}
           onOpenChunk={(documentId, chunkIndex) => openAtChunk(documentId, chunkIndex)}
           onPreviewRetrieval={() => setPanelOpen(true)}
           emptyAction={
@@ -399,7 +425,7 @@ export function ChatPage() {
 
           <Separator aria-label="Resize conversation history" className="separator" />
 
-          <Panel id="thread" className="flex min-h-0 w-full flex-col" minSize={THREAD_MIN}>
+          <Panel id="thread" className="flex min-h-0 w-full flex-col border-l border-line" minSize={THREAD_MIN}>
             {thread}
           </Panel>
 
@@ -417,11 +443,11 @@ export function ChatPage() {
           >
             {railVisible ? (
               <SourceList
-                sources={sources}
+                sources={railSources}
                 activeCitation={activeCitation}
                 onSelect={setActiveCitation}
                 onOpenChunk={(documentId, chunkIndex) => openAtChunk(documentId, chunkIndex)}
-                title="Sources for the last answer"
+                title={railTitle}
               />
             ) : null}
           </Panel>

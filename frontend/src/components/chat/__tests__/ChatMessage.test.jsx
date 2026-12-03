@@ -41,23 +41,29 @@ describe("ChatMessage", () => {
     expect(document.querySelector(".answer")).not.toBeNull();
   });
 
-  it("calls onCitation with the marker number when it is clicked", async () => {
-    const onCitation = vi.fn();
-    render({ content: "See [1] for the rule." }, { onSelectCitation: onCitation });
+  it("calls onSelectCitation with the message and the marker number when clicked", async () => {
+    const onSelectCitation = vi.fn();
+    render({ content: "See [1] for the rule." }, { onSelectCitation });
 
     await userEvent.click(screen.getByRole("button", { name: /^1$/ }));
-    expect(onCitation).toHaveBeenCalledWith(1);
+    // The callback pins THIS message's sources first, so it receives (message, n).
+    expect(onSelectCitation).toHaveBeenCalledWith(expect.objectContaining({ content: "See [1] for the rule." }), 1);
   });
 
-  it("lists the cited passage and its scores so a claim can be verified", async () => {
-    render();
+  it("pins this message's sources in the rail via the eye button", async () => {
+    const onShowSources = vi.fn();
+    render({}, { onShowSources });
+
     // Sources are collapsed by default (an answer should not lead with a wall of
-    // evidence), so the disclosure has to be opened first.
+    // evidence); the eye button pins them in the right-hand rail instead.
     await userEvent.click(screen.getByRole("button", { name: /1 source/i }));
-    expect(screen.getByText(/Chunking strategies/)).toBeInTheDocument();
-    expect(screen.getByText(/15 percent overlap/)).toBeInTheDocument();
-    expect(screen.getByText(/example\.com/)).toBeInTheDocument();
-    expect(screen.getByText("71%")).toBeInTheDocument();
+    expect(onShowSources).toHaveBeenCalledWith(expect.objectContaining({ sources: [SOURCE] }));
+  });
+
+  it("labels a direct (non-RAG) answer and hides the not-grounded warning", () => {
+    render({ sources: [], content: "Hi there!", retrieval_meta: { mode: "direct" } });
+    expect(screen.getByText("chat")).toBeInTheDocument();
+    expect(screen.queryByText(/not grounded in your saved pages/i)).not.toBeInTheDocument();
   });
 
   it("offers Retry on the errored last message", async () => {

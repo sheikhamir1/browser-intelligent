@@ -24,7 +24,8 @@ const STICK_THRESHOLD = 90;
 /**
  * @param {{messages: object[], phase: string, stageMessage: string, isBusy: boolean,
  *          suggestions?: string[], onSend: (text:string)=>void,
- *          onRetry: ()=>void, onSelectCitation?: (n:number)=>void,
+ *          onRetry?: ()=>void, onSelectCitation?: (n:number)=>void,
+ *          onShowSources?: (message:object)=>void,
  *          onOpenChunk?: Function, renderExtra?: React.ReactNode, loading?: boolean,
  *          emptyTitle?: string, emptyDescription?: string, emptyAction?: React.ReactNode}} props
  */
@@ -38,6 +39,7 @@ export function ChatWindow({
   onSend,
   onRetry,
   onSelectCitation,
+  onShowSources,
   onOpenChunk,
   showDebug,
   onToggleDebug,
@@ -85,13 +87,16 @@ export function ChatWindow({
   const flashTimer = useRef(null);
   useEffect(() => () => clearTimeout(flashTimer.current), []);
   const focusCitation = useCallback(
-    (number) => {
+    (message, number) => {
+      // The rail must be showing THIS message's sources for the marker to mean
+      // anything, so a citation click pins the message the same way the eye does.
+      onShowSources?.(message);
       onSelectCitation?.(number);
       setFlash(number);
       clearTimeout(flashTimer.current);
       flashTimer.current = setTimeout(() => setFlash(null), 1400);
     },
-    [onSelectCitation],
+    [onSelectCitation, onShowSources],
   );
 
   const lastAssistantIndex = [...messages].map((m) => m.role).lastIndexOf("assistant");
@@ -150,7 +155,7 @@ export function ChatWindow({
               onPreviewRetrieval={index === lastAssistantIndex ? onPreviewRetrieval : undefined}
               onSelectCitation={focusCitation}
               onOpenChunk={onOpenChunk}
-              sourcesCollapsed={index !== lastAssistantIndex}
+              onShowSources={onShowSources}
             />
           ))}
 

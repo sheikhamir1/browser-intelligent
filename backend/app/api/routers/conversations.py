@@ -251,6 +251,8 @@ async def conversation_chat(
         conversation_id=str(conversation_id),
         document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
         retrieval_overrides=payload.retrieval.model_dump(exclude_none=True) if payload.retrieval else None,
+        model=payload.model,
+        provider=payload.provider,
     )
     return {
         "answer": result.answer,
@@ -278,6 +280,8 @@ async def conversation_chat_stream(
         conversation_id=str(conversation_id),
         document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
         retrieval_overrides=payload.retrieval.model_dump(exclude_none=True) if payload.retrieval else None,
+        model=payload.model,
+        provider=payload.provider,
     )
     return StreamingResponse(
         sse_stream_events(request, generator),

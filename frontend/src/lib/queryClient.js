@@ -23,6 +23,8 @@ export const STALE = {
 
 export const queryKeys = {
   health: ["health"],
+  /** The model catalog (options + current choice + embedding widths). */
+  modelCatalog: (probe = false) => ["model-catalog", { probe }],
   config: ["config"],
   /** Provider arms + availability; `probe` is part of the key because it changes cost. */
   providers: (probe = false) => ["providers", { probe }],
@@ -38,6 +40,10 @@ export const queryKeys = {
   messages: (id) => ["conversations", "messages", id],
   search: (payload) => ["search", payload ?? {}],
   chatPreview: (payload) => ["chat", "preview", payload ?? {}],
+  /** The Docs dock's file list. */
+  docs: () => ["docs"],
+  /** One Markdown document's content, keyed by file name. */
+  doc: (name) => ["docs", "detail", name],
 };
 
 /**

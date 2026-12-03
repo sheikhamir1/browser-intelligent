@@ -251,8 +251,14 @@
     font-size: 0.85em;
   }
   .answer :where(code::before, code::after) { content: none; }
-  .answer :where(table) { font-size: 0.85em; }
+  .answer :where(table) { width: 100%; font-size: 0.85em; }
   .answer :where(th, td) { border-color: var(--line); }
+  /* A label/value table (e.g. the docs "Piece | Stack" table) otherwise lets the
+     first column collapse to its shortest word. Keep it readable. Cell padding is
+     applied by the Markdown th/td renderers (utilities beat prose here). */
+  .answer :where(th:first-child, td:first-child) { min-width: 6.5rem; }
+  /* Same-page table-of-contents links land here: leave room under the sticky header. */
+  .answer :where(h1, h2, h3, h4, h5, h6) { scroll-margin-top: 4.5rem; }
   .answer :where(blockquote) {
     border-left-color: var(--brand);
     color: var(--ink-soft);

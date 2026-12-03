@@ -27,6 +27,7 @@ import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-re
 import { toast } from "sonner";
 
 import { Sidebar } from "@/components/layout/Sidebar.jsx";
+import { CommandPalette } from "@/components/command/CommandPalette.jsx";
 import { DocumentPreviewDrawer } from "@/components/documents/DocumentPreviewDrawer.jsx";
 import { IngestDialog } from "@/components/documents/IngestDialog.jsx";
 import { ErrorBoundary } from "@/components/common/HealthBadge.jsx";
@@ -40,6 +41,7 @@ import LibraryPage from "@/pages/LibraryPage.jsx";
 import DashboardPage from "@/pages/DashboardPage.jsx";
 import SearchPage from "@/pages/SearchPage.jsx";
 import SettingsPage from "@/pages/SettingsPage.jsx";
+import DocsPage from "@/pages/DocsPage.jsx";
 
 import { useJobWatcher } from "@/hooks/queries.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
@@ -183,12 +185,19 @@ export default function App() {
     // `sidebarPanel` is the stable ref object from usePanelRef(), not the panel.
   }, [sidebarPanel]);
 
+  // Sidebar toggle shared by the "b" hotkey and the command palette: on desktop
+  // it collapses/expands the panel, on mobile it opens/closes the drawer.
+  const toggleNav = useCallback(() => {
+    if (isDesktop) toggleSidebar();
+    else setMobileOpen(!mobileOpen);
+  }, [isDesktop, toggleSidebar, setMobileOpen, mobileOpen]);
+
   useHotkeys("n", () => navigate("/chat"), { description: "New chat", enableOnFormTags: false, preventDefault: true }, [navigate]);
   useHotkeys(
     "b",
-    () => (isDesktop ? toggleSidebar() : setMobileOpen(!mobileOpen)),
+    toggleNav,
     { description: "Toggle sidebar", enableOnFormTags: false, preventDefault: true },
-    [isDesktop, toggleSidebar, setMobileOpen, mobileOpen],
+    [toggleNav],
   );
 
   // The drawer is a mobile-only affordance: leaving the breakpoint closes it so
@@ -225,7 +234,10 @@ export default function App() {
         ) : null}
       </AnimatePresence>
 
-      <main className="flex min-w-0 flex-1 flex-col" aria-live="polite">
+      {/* min-h-0 is load-bearing: without it the flex column refuses to shrink below
+          its content height, the chat's panel group overflows the shell, and the
+          composer ends up below the fold with a dead gap in the transcript. */}
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col" aria-live="polite">
         <ErrorBoundary>
           <Routes>
             <Route path="/" element={<HomePage />} />
@@ -235,6 +247,7 @@ export default function App() {
             <Route path="/search" element={<SearchPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/docs" element={<DocsPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </ErrorBoundary>
@@ -280,6 +293,8 @@ export default function App() {
       </ErrorBoundary>
 
       <IngestDialog open={ingest.open} onOpenChange={(value) => (value ? ingest.openDialog() : ingest.closeDialog())} seed={ingest.seed} onQueued={onQueued} />
+
+      <CommandPalette onToggleSidebar={toggleNav} />
 
       {activeCount ? (
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-30 -translate-x-1/2">

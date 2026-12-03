@@ -26,6 +26,10 @@ export const OVERRIDE_KEYS = [
   "temperature",
   "max_tokens",
   "top_p",
+  // Which engine answers (gemini|ollama|offline) and which model within it. Both
+  // ride in the same sparse bag; `provider` is what makes the chat picker able to
+  // route a question to the OTHER engine than the server default, per request.
+  "provider",
   "model",
   "system_prompt",
 ];
@@ -60,6 +64,8 @@ const initialState = {
   showSourceRail: true,
   /** Open the conversation-history panel inside Chat on wide screens. */
   showHistoryPanel: true,
+  /** Adaptive RAG: let the model decide whether to retrieve, answer directly, or ask back. */
+  adaptiveRouting: true,
 };
 
 export const useSettings = create(
@@ -72,6 +78,7 @@ export const useSettings = create(
       setShowSourceRail: (value) => set({ showSourceRail: value }),
       setShowHistoryPanel: (value) => set({ showHistoryPanel: value }),
       setJobPollMs: (value) => set({ jobPollMs: value }),
+      setAdaptiveRouting: (value) => set({ adaptiveRouting: value }),
 
       /** Set one override; `null`/`undefined` removes it (back to server default). */
       setOverride(key, value) {
@@ -105,6 +112,10 @@ export const useSettings = create(
         ];
         const out = {};
         for (const key of retrievalKeys) if (overrides[key] !== undefined) out[key] = overrides[key];
+        // Adaptive routing is a retrieval-time behaviour, not a generation knob, but
+        // it rides in the same per-request payload so the Settings toggle takes effect
+        // without a backend restart.
+        out.adaptive_routing = get().adaptiveRouting;
         return Object.keys(out).length ? out : undefined;
       },
     }),
@@ -119,6 +130,7 @@ export const useSettings = create(
         showSourceRail: state.showSourceRail,
         showHistoryPanel: state.showHistoryPanel,
         jobPollMs: state.jobPollMs,
+        adaptiveRouting: state.adaptiveRouting,
       }),
     },
   ),

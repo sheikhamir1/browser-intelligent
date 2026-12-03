@@ -51,6 +51,14 @@ class Settings(BaseSettings):
     log_file: str = "logs/app.log"
     # Include ``GET /docs`` + OpenAPI schema. Turn off in exposed deployments.
     enable_api_docs: bool = True
+    #: Directory served by the Docs dock (``GET /api/docs``). Empty = the repo root
+    #: (where README/STARTUP/tracker/future/SECURITY live). Override with an
+    #: absolute path inside the container image, e.g. ``/app/docs``.
+    docs_dir: str = ""
+    #: Adaptive RAG: let the model decide per question whether to retrieve from the
+    #: saved pages, answer directly from its own knowledge, or ask for
+    #: clarification. Off = always retrieve (the old behaviour).
+    enable_adaptive_routing: bool = True
 
     # ------------------------------------------------------------- database ---
     postgres_user: str = "postgres"
@@ -92,13 +100,28 @@ class Settings(BaseSettings):
     #: while chat runs on the laptop. Empty = reuse ``ollama_base_url``.
     ollama_embedding_base_url: str = ""
     #: Chat model name as installed (``ollama list``), e.g. ``llama3.1:8b``.
+    #: This is the *current* choice; `ollama_llm_models` below is the list the
+    #: UI offers. Any installed name works even if it is not in that list.
     ollama_llm_model: str = "llama3.1:8b"
+    #: Chat models offered in Settings for this arm (comma-separated in the env).
+    #: The first entry is the default used when the stored choice is missing.
+    ollama_llm_models: list[str] = ["llama3.2:1b", "llama3.1:8b", "qwen2.5:7b"]
     #: Cheaper model for background chores (query condensation, titles, follow-ups).
     #: Empty = reuse ``ollama_llm_model``.
     ollama_fast_model: str = ""
     #: Embedding model, e.g. ``nomic-embed-text`` (768d), ``mxbai-embed-large`` (1024d),
     #: ``snowflake-arctic-embed2`` (up to 4096d, matryoshka).
     ollama_embedding_model: str = "nomic-embed-text"
+    #: Embedding models offered in Settings for this arm. Widths differ per model
+    #: (see the constants below), so choosing a different width forces a re-index -
+    #: the UI says so instead of silently breaking the vector column.
+    ollama_embedding_models: list[str] = [
+        "bge-m3",
+        "nomic-embed-text",
+        "snowflake-arctic-embed-m-v2.0",
+        "mxbai-embed-large",
+        "all-minilm",
+    ]
     #: Context window given to Ollama, on every request. The server default is small
     #: (documented as 2048, 4096 in recent builds) and it truncates by dropping the
     #: OLDEST prompt tokens - silently, and in a RAG request that is the start of the
@@ -127,7 +150,14 @@ class Settings(BaseSettings):
     # ----------------------------------------------------- Gemini / Google ---
     google_api_key: str = ""
     #: Chat model used for answers and query rewriting.
+    #: This is the *current* choice; `gemini_llm_models` below is the list the
+    #: UI offers. Any model name the API accepts works even if unlisted.
     gemini_llm_model: str = "gemini-2.5-flash"
+    #: Chat models offered in Settings for this arm (comma-separated in the env).
+    gemini_llm_models: list[str] = ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-pro"]
+    #: Embedding models offered in Settings for this arm. Widths differ per model,
+    #: so choosing a different width forces a re-index (the UI says so).
+    gemini_embedding_models: list[str] = ["gemini-embedding-001", "text-embedding-004"]
     #: Cheaper/faster model used for background steps (query condensation,
     #: titles, follow-up suggestions). Use an alias like ``gemini-flash-lite-latest``
     #: to avoid retired point releases; set to "" to reuse ``gemini_llm_model``.
@@ -190,7 +220,31 @@ class Settings(BaseSettings):
     #: Optional local cross-encoder reranker model path (repo-root relative or absolute).
     #: When set, this takes priority over LLM reranking. Point it at a folder containing
     #: a HuggingFace-format cross-encoder (config.json + model weights + tokenizer).
+    #: This is the *current* choice; `reranker_models` below is the list the UI offers.
     reranker_model_path: str = ""
+    #: Cross-encoder rerankers offered in Settings (repo-root relative or absolute
+    #: paths, comma-separated in the env). An empty entry means "no reranker".
+    reranker_models: list[str] = ["reranker_models/ms-marco-MiniLM-L12-v2", ""]
+    #: Cross-encoder rerank batch: how many (query, passage) pairs are scored per
+    #: CrossEncoder.predict call. Sized for the ms-marco cross-encoder; the reranker
+    #: model dictates this, so it is a first-class setting rather than a magic number.
+    rerank_cross_encoder_batch: int = 16
+    #: LLM listwise rerank: how many candidates are packed into the single ranking
+    #: prompt (kept small so the prompt fits comfortably and the call stays cheap).
+    rerank_llm_candidates: int = 16
+    # --- speech-to-text (chat mic) ---
+    #: Transcription provider for the composer mic. ``groq`` (hosts Whisper
+    #: ``whisper-large-v3`` behind an OpenAI-compatible endpoint) | ``none``
+    #: (disabled). Independent of the chat/embedding arms.
+    transcribe_provider: str = "none"
+    #: Groq API key - lives only in ``.env``; never returned by any endpoint.
+    groq_api_key: str = ""
+    groq_transcribe_model: str = "whisper-large-v3"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    #: Largest audio upload the mic endpoint accepts (bytes); ~20 MB is ~20 min.
+    transcribe_max_bytes: int = 20_000_000
+    #: Optional ISO-639-1 language hint for Whisper ("", "en", "ur", ...); "" = auto.
+    transcribe_language: str = ""
     #: Rewrite follow-up questions into standalone queries using chat history.
     enable_query_rewrite: bool = True
     #: Context token budget for the prompt (chars are estimated as 4 chars/token).
@@ -217,10 +271,38 @@ class Settings(BaseSettings):
     allowed_hosts: str = "localhost,127.0.0.1,api"
     #: The extension ships without a fixed origin, so allow all chrome-extension pages.
     cors_allow_chrome_extensions: bool = True
+    #: Central request body / upload cap (U-SEC-07). Requests whose Content-Length
+    #: exceeds this are rejected with 413 before reaching a handler; complements the
+    #: per-field MAX_HTML_CHARS and the transcribe endpoint's own limit.
+    max_upload_mb: int = 50
+    #: Emit hardening response headers (U-SEC-04): CSP, nosniff, X-Frame-Options,
+    #: Referrer-Policy, Permissions-Policy. API responses only; the dev Swagger
+    #: docs keep a CSP that still lets Swagger's own scripts/styles load.
+    security_headers_enabled: bool = True
     #: Emit an SSE comment every N seconds so proxies do not close idle streams.
     sse_heartbeat_seconds: int = 15
 
     # -------------------------------------------------------------- tuning ---
+    @field_validator(
+        "ollama_llm_models",
+        "ollama_embedding_models",
+        "gemini_llm_models",
+        "gemini_embedding_models",
+        "reranker_models",
+        mode="before",
+    )
+    @classmethod
+    def _csv_to_list(cls, v: object) -> object:
+        # These lists double as "what the UI offers", so they are meant to be
+        # edited by hand in .env. pydantic-settings would demand JSON for a
+        # list; accepting a plain comma-separated string keeps the env file
+        # readable, and ``""`` becomes an empty list (nothing offered).
+        if v is None:
+            return None
+        if isinstance(v, str):
+            return [item.strip() for item in v.split(",") if item.strip()]
+        return v
+
     @field_validator(
         "ollama_embedding_dimensions",
         "llm_thinking_budget",
@@ -328,6 +410,11 @@ class Settings(BaseSettings):
     def allowed_hosts_list(self) -> list[str]:
         return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
 
+    @property
+    def max_upload_bytes(self) -> int:
+        """Central request-body / upload cap in bytes (U-SEC-07)."""
+        return self.max_upload_mb * 1_000_000
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def chunk_size_chars(self) -> int:
@@ -342,6 +429,12 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def docs_path(self) -> str:
+        """Resolved directory the Docs dock reads Markdown from (repo root by default)."""
+        return self.docs_dir or str(REPO_ROOT)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

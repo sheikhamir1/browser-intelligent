@@ -12,7 +12,7 @@ import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { ApiError, conversationsApi, documentsApi, healthApi, ingestApi, providersApi, statsApi } from "@/lib/api.js";
+import { ApiError, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, providersApi, statsApi } from "@/lib/api.js";
 import { STALE, queryKeys } from "@/lib/queryClient.js";
 import { useSettings } from "@/store/settingsStore.js";
 
@@ -37,7 +37,8 @@ export const isJobActive = (status) => ACTIVE_JOB_STATUSES.has(String(status ?? 
  * than an error state, so `error` is consumed, not thrown.
  */
 export function useHealth({ enabled = true, refetchInterval = 30_000 } = {}) {
-  return useQuery({
+  const client = useQueryClient();
+  const query = useQuery({
     queryKey: queryKeys.health,
     queryFn: () => healthApi.check(),
     enabled,
@@ -45,6 +46,14 @@ export function useHealth({ enabled = true, refetchInterval = 30_000 } = {}) {
     refetchInterval,
     refetchOnWindowFocus: true,
   });
+  // Manual refresh (the badge click): ask the backend to bypass its 20s probe
+  // cache and re-check live, then write the fresh result into the cache so the
+  // poll and every other consumer see it too. The automatic poll stays cached.
+  const refresh = useMutation({
+    mutationFn: () => healthApi.check({ fresh: true }),
+    onSuccess: (data) => client.setQueryData(queryKeys.health, data),
+  });
+  return { ...query, refresh };
 }
 
 /** Server capabilities: providers, feature flags, limits and default settings. */
@@ -66,6 +75,24 @@ export function useProviders({ probe = false } = {}) {
     queryKey: queryKeys.providers(probe),
     queryFn: () => providersApi.get(probe ? { probe: true } : undefined),
     staleTime: 15_000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * The model catalog: which chat / embedding / reranker models this backend offers,
+ * which one is current, and (for embeddings) each option's native width.
+ *
+ * The options come from the backend's environment, so adding a model there is all
+ * it takes for it to appear in Settings - nothing is hardcoded in the frontend.
+ * `probe: true` additionally reports which Ollama models are installed, which is
+ * why it is opt-in rather than polled.
+ */
+export function useModelCatalog({ probe = false } = {}) {
+  return useQuery({
+    queryKey: queryKeys.modelCatalog(probe),
+    queryFn: () => providersApi.models(probe ? { probe: true } : undefined),
+    staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
 }
@@ -274,6 +301,31 @@ export function useJobWatcher(jobs = {}) {
   }, [terminal, client]);
 
   return { ...query, progress: query.data ?? {}, hasActive: ids.some((id) => isJobActive(query.data?.[id]?.status)) };
+}
+
+// --------------------------------------------------------------------------- //
+// docs (the repository's own Markdown, rendered in the Docs dock)
+// --------------------------------------------------------------------------- //
+
+/** The Docs dock's file list (`GET /api/docs` -> `{items, count, source}`). */
+export function useDocsList() {
+  return useQuery({
+    queryKey: queryKeys.docs,
+    queryFn: () => docsApi.list(),
+    staleTime: STALE.config, // the files only change when the repo changes
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** One Markdown document's raw text (`GET /api/docs/{name}`). */
+export function useDoc(name) {
+  return useQuery({
+    queryKey: queryKeys.doc(name),
+    queryFn: () => docsApi.get(name),
+    enabled: Boolean(name),
+    staleTime: STALE.config,
+    refetchOnWindowFocus: false,
+  });
 }
 
 // --------------------------------------------------------------------------- //

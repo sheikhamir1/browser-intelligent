@@ -41,6 +41,7 @@ from app.services.embedding.service import (
 )
 from app.services.providers import ollama as ollama_support
 from app.services.providers.llm import llm_healthcheck, resolve_provider
+from app.services.retrieval.rerank import rerank_batch_size
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/providers", tags=["providers"])
@@ -331,3 +332,196 @@ def cached_probe_invalidate() -> None:
     from app.api.routers import health as health_router
 
     health_router.clear_probe_cache()
+
+
+# --------------------------------------------------------------------------- #
+# Model catalog
+# --------------------------------------------------------------------------- #
+
+#: Native output widths of the embedding models the README documents. The *effective*
+#: column width is settings.embedding_dimension, which the operator sets to match the
+#: model they picked - so this table is the "what will this model cost me" reference
+#: the UI shows next to each option, not the source of truth for the live dimension.
+KNOWN_EMBEDDING_WIDTHS = {
+    "bge-m3": 1024,
+    "nomic-embed-text": 768,
+    "snowflake-arctic-embed-m-v2.0": 768,
+    "mxbai-embed-large": 1024,
+    "all-minilm": 384,
+    "gemini-embedding-001": 768,
+    "text-embedding-004": 768,
+}
+
+
+@router.get("/models", summary="Which models the UI may offer, and which is current")
+async def get_model_catalog(probe: bool = Query(False, description="Ping the Ollama daemon for installed models")) -> dict:
+    """
+    The model picker's options, straight from configuration - nothing hardcoded in
+    the frontend.
+
+    Each arm reports its `current` choice (from settings), the `options` list (from
+    the environment, so adding a model is a `.env` edit and not a code change) and,
+    where it applies, a constraint the user must see before switching:
+
+    * **embedding** - choosing a model whose native width differs from the one the
+      vector column was created with makes existing vectors unreadable. The option
+      carries its width and the response carries the column width, so the UI can
+      demand a re-index instead of silently degrading retrieval.
+    * **reranker** - an empty entry means "no reranker"; paths are repo-relative.
+
+    ``probe=true`` asks the daemon which Ollama models are actually installed, so the
+    UI can mark uninstalled options instead of failing on first use.
+    """
+    chat_provider = resolve_provider()
+    if chat_provider == "ollama":
+        chat_current = settings.ollama_llm_model
+        chat_options = list(dict.fromkeys(settings.ollama_llm_models or [chat_current]))
+    elif chat_provider == "gemini":
+        chat_current = settings.gemini_llm_model
+        chat_options = list(dict.fromkeys(settings.gemini_llm_models or [chat_current]))
+    else:
+        chat_current = "extractive-offline"
+        chat_options = [chat_current]
+    # Always offer the configured/current model even when it is missing from the
+    # offer list, so the picker never hides the engine's active model.
+    chat_options = list(dict.fromkeys([chat_current, *chat_options]))
+
+    embedding_provider = settings.resolved_embedding_provider()
+    if embedding_provider == "ollama":
+        embedding_current = settings.ollama_embedding_model
+        embedding_options = list(dict.fromkeys(settings.ollama_embedding_models or [embedding_current]))
+    elif embedding_provider == "gemini":
+        embedding_current = settings.embedding_model
+        embedding_options = list(dict.fromkeys(settings.gemini_embedding_models or [embedding_current]))
+    else:
+        embedding_current = settings.embedding_model
+        embedding_options = [embedding_current]
+
+    # The chat picker must offer BOTH engines and show which are usable right now -
+    # a key for Gemini, a reachable daemon with pulled models for Ollama - so the
+    # catalog probes the Ollama chat daemon unconditionally. That probe is a cheap
+    # version + model-list ping (cached ~10s, no model load, no generation), so it
+    # costs nothing like the ``probe=true`` live generation does.
+    ollama_probe = await ollama_support.probe(settings.ollama_base_url)
+    installed: list[str] = list(ollama_probe.get("models") or [])
+    ollama_reachable = bool(ollama_probe.get("reachable"))
+
+    def _installed(name: str) -> bool | None:
+        # None when the daemon is unreachable: we genuinely cannot claim either way,
+        # so the UI shows no badge rather than a lie in either direction.
+        if not ollama_reachable:
+            return None
+        return ollama_support.model_is_installed(ollama_probe, name)
+
+    def with_install(options: list[str]) -> list[dict]:
+        return [
+            {"id": name, "installed": (True if not installed else name in installed)}
+            for name in options
+            if name
+        ]
+
+    gemini_armed = bool(settings.google_api_key)  # the CHAT arm uses the Google key specifically
+    gemini_models = list(dict.fromkeys([settings.gemini_llm_model, *(settings.gemini_llm_models or [])]))
+    ollama_models = list(dict.fromkeys([settings.ollama_llm_model, *(settings.ollama_llm_models or [])]))
+
+    #: Every chat engine this backend can answer with, independent of which one is
+    #: configured. This is what lets the UI say "answer THIS question with Gemini /
+    #: Ollama / offline" instead of only "pick a model within the current engine".
+    arms = [
+        {
+            "provider": "gemini",
+            "label": "Gemini (cloud)",
+            "hint": "Hosted. Needs a GOOGLE_API_KEY on the backend.",
+            "active": chat_provider == "gemini",
+            "per_request": True,
+            "current": settings.gemini_llm_model,
+            "options": [{"id": name} for name in gemini_models if name],
+            "available": gemini_armed,
+            "unavailable_reason": None if gemini_armed else "No GOOGLE_API_KEY is configured on the backend.",
+        },
+        {
+            "provider": "ollama",
+            "label": "Ollama (local)",
+            "hint": f"Your machine on {settings.ollama_base_url}. Nothing leaves the box.",
+            "active": chat_provider == "ollama",
+            "per_request": True,
+            "current": settings.ollama_llm_model,
+            "options": [{"id": name, "installed": _installed(name)} for name in ollama_models if name],
+            "installed_models": installed,
+            "available": ollama_reachable,
+            "unavailable_reason": (
+                None
+                if ollama_reachable
+                else (ollama_probe.get("detail") or ollama_probe.get("error") or "Ollama daemon is unreachable.")
+            ),
+        },
+        {
+            "provider": "offline",
+            "label": "Offline extractive",
+            "hint": "No model: answers are assembled from the retrieved passages.",
+            "active": chat_provider == "offline",
+            "per_request": True,
+            "current": "extractive-offline",
+            "options": [],
+            "available": True,
+            "unavailable_reason": None,
+        },
+    ]
+
+    catalog = {
+        "chat": {
+            "provider": chat_provider,
+            "current": chat_current,
+            "options": with_install(chat_options),
+            # The picker sends this per request, so switching never restarts the API.
+            "selectable_per_request": chat_provider in {"ollama", "gemini"},
+            # The full, engine-independent catalog the chat picker renders.
+            "arms": arms,
+        },
+        "embedding": {
+            "provider": embedding_provider,
+            "current": embedding_current,
+            # The width the vector column was actually created with.
+            "column_width": settings.embedding_dimension,
+            "options": [
+                {"id": name, "width": KNOWN_EMBEDDING_WIDTHS.get(name)}
+                for name in embedding_options
+                if name
+            ],
+            "note": (
+                "Switching to a model whose width differs from the live column requires re-indexing: "
+                "existing vectors are not comparable. Library -> select all -> Re-index afterwards."
+            ),
+        },
+        "reranker": {
+            "enabled": bool(settings.reranker_model_path),
+            "current": settings.reranker_model_path,
+            "options": [{"id": name or "", "label": "(none)" if not name else name} for name in (settings.reranker_models or [])],
+        },
+    }
+    # The batch sizes actually in force, per the models we are using: embedding
+    # embeds in `batch_size` chunks (clamped to the model), the reranker scores
+    # `batch_size` pairs per call. Exposed so they are observable, not hidden.
+    try:
+        _embedder = create_embedding_provider()
+        embedding_batch = int(getattr(_embedder, "batch_size", settings.embedding_batch_size))
+    except Exception:  # noqa: BLE001 - a misconfig must not break the catalog
+        embedding_batch = int(settings.embedding_batch_size)
+    reranker_on = bool(settings.enable_reranking and settings.reranker_model_path)
+    catalog["batching"] = {
+        "embedding": {
+            "provider": embedding_provider,
+            "model": embedding_current,
+            "dimension": settings.embedding_dimension,
+            "batch_size": embedding_batch,
+        },
+        "reranker": {
+            "enabled": reranker_on,
+            "model": settings.reranker_model_path or None,
+            "batch_size": rerank_batch_size() if reranker_on else 0,
+        },
+    }
+    if installed:
+        catalog["chat"]["installed_models"] = installed
+        catalog["embedding"]["installed_models"] = installed
+    return catalog

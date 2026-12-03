@@ -11,13 +11,16 @@
  *     an older thread and back does not lose a half-typed question. It is
  *     intentionally *not* localStorage: a restart should start clean.
  */
-import { useEffect, useRef } from "react";
-import { CornerDownLeft, Layers, Loader2, Send, SlidersHorizontal, Square } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CornerDownLeft, Layers, Loader2, Mic, Send, SlidersHorizontal, Square } from "lucide-react";
+import { toast } from "sonner";
 
 import { cn } from "@/lib/format.js";
+import { chatApi } from "@/lib/api.js";
 import { Button, Badge } from "@/components/ui/Button.jsx";
 import { Kbd } from "@/components/ui/Forms.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
+import { ProviderModelControls } from "@/components/chat/ProviderModelControls.jsx";
 
 /** conversationId | "__scratch__" -> draft text. */
 const drafts = new Map();
@@ -45,6 +48,12 @@ export function Composer({
 }) {
   const ref = useRef(null);
   const tooLong = value.length > maxChars;
+
+  // --- voice input (mic -> server transcription -> prompt text) ---
+  const mediaRecorderRef = useRef(null);
+  const streamRef = useRef(null);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
 
   // Auto-grow up to ~8 lines, then scroll internally. Measuring after every
   // change (rather than only on height change) keeps IME composition smooth.
@@ -74,6 +83,116 @@ export function Composer({
     onSend?.(value.trim());
   };
 
+  // --- voice input plumbing ---------------------------------------------
+  // Record with MediaRecorder, POST the clip to /api/chat/transcribe, and drop
+  // the text back into the textarea. The recorder picks the container the browser
+  // actually supports (Chrome=webm/opus, Firefox=ogg/opus, Safari=mp4) so the
+  // transcript service always gets a file it can read.
+  const pickMimeType = () => {
+    if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+    const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
+    return candidates.find((type) => {
+      try {
+        return MediaRecorder.isTypeSupported(type);
+      } catch {
+        return false;
+      }
+    }) || "";
+  };
+  const extFor = (type) => {
+    const t = type || "";
+    if (t.includes("ogg")) return "ogg";
+    if (t.includes("mp4") || t.includes("m4a")) return "m4a";
+    if (t.includes("wav")) return "wav";
+    return "webm";
+  };
+  const stopTracks = () => streamRef.current?.getTracks().forEach((track) => track.stop());
+
+  const insertTranscript = (text) => {
+    const base = value || "";
+    const joined = base && !/\s$/.test(base) ? `${base} ${text}` : `${base}${text}`;
+    onChange?.(joined);
+    requestAnimationFrame(() => ref.current?.focus());
+  };
+
+  const sendForTranscription = async (blob, type) => {
+    if (!blob || !blob.size) {
+      toast.error("Nothing was recorded - try again.");
+      return;
+    }
+    const form = new FormData();
+    form.append("file", blob, `voice.${extFor(type)}`);
+    setTranscribing(true);
+    try {
+      const result = await chatApi.transcribe(form);
+      const text = (result?.text || "").trim();
+      if (text) {
+        insertTranscript(text);
+        toast.success("Transcribed");
+      } else {
+        toast("No speech detected - try speaking a bit longer.");
+      }
+    } catch (error) {
+      toast.error(`Transcription failed: ${error?.message || error}`);
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const startRecording = async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast.error("Voice input needs a modern browser over HTTPS or localhost.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const mime = pickMimeType();
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      const chunks = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size) chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        const type = recorder.mimeType || mime || "audio/webm";
+        const blob = new Blob(chunks, { type });
+        stopTracks();
+        streamRef.current = null;
+        mediaRecorderRef.current = null;
+        setRecording(false);
+        void sendForTranscription(blob, type);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch (error) {
+      stopTracks();
+      streamRef.current = null;
+      toast.error(`Could not start the microphone: ${error?.message || error}`);
+    }
+  };
+
+  const stopRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  };
+  const toggleRecording = () => (recording ? stopRecording() : startRecording());
+
+  // Release the mic if the composer unmounts (thread switch, route change) mid-recording.
+  useEffect(
+    () => () => {
+      try {
+        const r = mediaRecorderRef.current;
+        if (r && r.state !== "inactive") r.stop();
+      } catch {
+        /* recorder already gone */
+      }
+      stopTracks();
+    },
+    [],
+  );
+  // ---------------------------------------------------- end voice plumbing
+
   const remaining = maxChars - value.length;
 
   return (
@@ -96,6 +215,10 @@ export function Composer({
             </button>
           </div>
         ) : null}
+
+        {/* Provider + model: two dropdowns, always visible in chat. Pick the engine,
+            then the model it exposes - both sourced from the backend catalog. */}
+        <ProviderModelControls className="mb-1.5" />
 
         <div
           className={cn(
@@ -130,6 +253,39 @@ export function Composer({
           />
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {/* Mic: click to record (turns red + pulses), click again to stop and
+                transcribe the clip into the prompt. */}
+            <span className="relative">
+              <button
+                type="button"
+                onClick={toggleRecording}
+                disabled={disabled || transcribing}
+                aria-pressed={recording}
+                aria-label={recording ? "Stop recording and transcribe" : "Dictate with the microphone"}
+                title={recording ? "Stop and transcribe" : "Dictate"}
+                className={cn(
+                  "grid size-9.5 shrink-0 place-items-center rounded-xl border transition-colors",
+                  recording
+                    ? "border-[color:color-mix(in_oklab,var(--danger)_55%,transparent)] text-[color:var(--danger)]"
+                    : "border-line text-muted hover:bg-surface-2 hover:text-ink",
+                  (disabled || transcribing) && "opacity-50",
+                )}
+              >
+                {transcribing ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                ) : recording ? (
+                  <Square className="size-3.5 fill-current" aria-hidden />
+                ) : (
+                  <Mic className="size-3.5" aria-hidden />
+                )}
+                {recording ? (
+                  <span
+                    className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-[color:var(--danger)] animate-pulse"
+                    aria-hidden
+                  />
+                ) : null}
+              </button>
+            </span>
             {busy ? (
               <Button variant="secondary" size="md" icon={<Square className="size-3.5 fill-current" />} onClick={onStop}>
                 Stop
@@ -172,6 +328,16 @@ export function Composer({
           {busy ? (
             <span className="inline-flex items-center gap-1 text-[color:var(--brand)]">
               <Loader2 className="size-3 animate-spin" aria-hidden /> generating - Esc stops
+            </span>
+          ) : null}
+          {recording ? (
+            <span className="inline-flex items-center gap-1 text-[color:var(--danger)]">
+              <span className="size-2 rounded-full bg-[color:var(--danger)] animate-pulse" aria-hidden />
+              recording - click the mic to stop and transcribe
+            </span>
+          ) : transcribing ? (
+            <span className="inline-flex items-center gap-1 text-[color:var(--brand)]">
+              <Loader2 className="size-3 animate-spin" aria-hidden /> transcribing...
             </span>
           ) : null}
           {value.length > maxChars * 0.8 ? (

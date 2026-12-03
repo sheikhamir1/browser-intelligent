@@ -49,3 +49,11 @@ npm run dev
 
 `chrome://extensions` → Developer mode → **Load unpacked** → pick the `extension/` folder.
 API base `http://127.0.0.1:8001`.
+
+## Back up (do this early)
+
+```powershell
+.\scripts\backup.ps1      # -> backups\browser-intelligence-<stamp>.dump  (restore: scripts\restore.ps1)
+```
+
+The DB volume is the product value — the backups live in `backups/` and are git-ignored.

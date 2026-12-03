@@ -126,7 +126,7 @@ class JsonFormatter(logging.Formatter):
             "ts": datetime.fromtimestamp(record.created, tz=UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": _redact(record.getMessage()),
         }
         # Merge anything passed through ``logger.info(..., extra={...})``.
         extra = getattr(record, "extra_fields", None)
@@ -153,7 +153,7 @@ class TextFormatter(logging.Formatter):
         request_id = request_id_ctx.get() or getattr(record, "request_id", None)
         if request_id:
             parts.append(f"{_DIM}[{str(request_id)[:8]}]{_RESET}")
-        parts.append(f"{_DIM}{record.name.replace('app.', '')}:{_RESET} {record.getMessage()}")
+        parts.append(f"{_DIM}{record.name.replace('app.', '')}:{_RESET} {_redact(record.getMessage())}")
         extra = getattr(record, "extra_fields", None)
         if isinstance(extra, dict) and extra:
             joined = " ".join(f"{k}={v}" for k, v in _redact(extra).items())
@@ -181,7 +181,7 @@ class FileFormatter(logging.Formatter):
         parts = [record.levelname, ts]
         if request_id:
             parts.append(f"rid={request_id}")
-        parts.append(f"{record.name}: {record.getMessage()}")
+        parts.append(f"{record.name}: {_redact(record.getMessage())}")
         extra = getattr(record, "extra_fields", None)
         if isinstance(extra, dict) and extra:
             parts.append(" ".join(f"{k}={v}" for k, v in _redact(extra).items()))

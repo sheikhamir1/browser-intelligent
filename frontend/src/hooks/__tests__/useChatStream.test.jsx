@@ -181,7 +181,8 @@ describe("useChatStream", () => {
 
     const body = streamCall(fetchMock).body;
     // Generation-only keys belong on the conversation, not on ChatRequest.retrieval.
-    expect(body.retrieval).toEqual({ top_k: 11, hybrid: false });
+    // adaptive_routing rides along so the Settings toggle applies per request.
+    expect(body.retrieval).toEqual({ top_k: 11, hybrid: false, adaptive_routing: true });
     expect(body.document_ids).toEqual(["doc-a", "doc-b"]);
   });
 

@@ -25,6 +25,7 @@ the request; steps 1, 4, 6 are required and surface as domain errors.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
@@ -36,9 +37,14 @@ from app.core.logging import get_logger, log_data
 from app.db.database import db_call
 from app.models import MessageRole, MessageStatus
 from app.services import conversations as conversation_repo
-from app.services.providers.llm import active_model_name, supports_extras
-from app.services.rag import chains
-from app.services.rag.prompts import DEFAULT_SYSTEM_PROMPT
+from app.services.providers.llm import (
+    active_model_name,
+    coerce_provider,
+    sanitize_model_for_provider,
+    supports_extras,
+)
+from app.services.rag import chains, corpus_meta, prompts
+from app.services.rag.prompts import DEFAULT_SYSTEM_PROMPT, OVERVIEW_SYSTEM
 from app.services.retrieval.retriever import RetrievalOutcome, build_context, retrieve
 
 logger = get_logger(__name__)
@@ -74,26 +80,67 @@ class _RunContext:
     assistant_message_id: str | None = None
     started: float = field(default_factory=time.perf_counter)
     answer_parts: list[str] = field(default_factory=list)
+    #: Model chosen for this request by the caller (the UI's model picker).
+    #: Wins over the conversation's stored model, which wins over the env default.
+    model: str | None = None
+    #: Chat *provider* chosen for this request (the UI's provider picker). ``None``
+    #: = follow the configured/default arm (backwards-compatible default). Set it
+    #: and this one question is answered by that engine - Gemini or Ollama - even
+    #: when it is not what ``LLM_PROVIDER`` says, so a down provider never blocks
+    #: the user. It is orthogonal to ``model`` (both are sent together) and never
+    #: touches embeddings, so the vector space is unaffected.
+    provider: str | None = None
+    #: How this question is handled: ``retrieve`` (RAG), ``direct`` (no
+    #: retrieval, answer from the model + history), ``clarify`` (ask back) or
+    #: ``meta`` (answered from the document table, not the pages).
+    mode: str = "retrieve"
+    #: Prebuilt answer for ``mode == "meta"`` (deterministic, from the DB).
+    meta_answer: str | None = None
+    #: Whole-corpus overview request ("summarise everything in my knowledge base"):
+    #: retrieve broadly and answer with the overview prompt instead of refusing.
+    summary: bool = False
 
     @property
     def latency_ms(self) -> float:
         return (time.perf_counter() - self.started) * 1000
 
     def model_for_run(self) -> dict[str, Any]:
-        """Per-conversation decoding overrides, filtered to valid keys/values."""
+        """Per-request model/provider/decoding overrides, filtered to valid values."""
         conversation = self.conversation
         kwargs: dict[str, Any] = {}
-        if conversation is None:
-            return kwargs
-        if conversation.model:
-            kwargs["model"] = conversation.model
-        if conversation.temperature is not None:
-            kwargs["temperature"] = float(conversation.temperature)
-        if conversation.max_tokens:
-            kwargs["max_tokens"] = int(conversation.max_tokens)
-        if conversation.top_p:
-            kwargs["top_p"] = float(conversation.top_p)
+        # A request-scoped provider (the picker) wins for THIS question; leaving it
+        # None lets the configured arm answer, which is what every existing client
+        # and every "server default" selection expects.
+        if self.provider:
+            kwargs["provider"] = self.provider
+        # A request-scoped model beats the conversation's stored model. Either way, a
+        # model saved under a different provider arm is dropped so the target arm's
+        # configured model is used instead (a stale `llama3.2:1b` threaded to Gemini
+        # is a hard 404, not a fallback) - sanitised against the request provider.
+        chosen = self.model or (conversation.model if conversation is not None else None)
+        chosen = sanitize_model_for_provider(chosen, self.provider)
+        if chosen:
+            kwargs["model"] = chosen
+        if conversation is not None:
+            if conversation.temperature is not None:
+                kwargs["temperature"] = float(conversation.temperature)
+            if conversation.max_tokens:
+                kwargs["max_tokens"] = int(conversation.max_tokens)
+            if conversation.top_p:
+                kwargs["top_p"] = float(conversation.top_p)
         return kwargs
+
+    def chosen_model_name(self) -> str:
+        """
+        The model name to report on the answer: the explicit one if chosen,
+        otherwise the *target arm's* configured model (not the process default).
+        A metadata answer reports its own label so it is not misattributed to a
+        chat engine that never ran.
+        """
+        if self.mode == "meta":
+            return corpus_meta.CORPUS_META_MODEL
+        run = self.model_for_run()
+        return run.get("model") or active_model_name(run.get("provider"))
 
 
 # --------------------------------------------------------------------------- #
@@ -109,20 +156,36 @@ async def answer_query(
     retrieval_overrides: dict[str, Any] | None = None,
     persist: bool = True,
     want_suggestions: bool = True,
+    model: str | None = None,
+    provider: str | None = None,
 ) -> ChatAnswer:
     """Answer one question, optionally as a turn in a conversation."""
-    ctx = await _prepare(question, conversation_id, document_ids, retrieval_overrides, persist)
-    context_text = build_context(ctx.outcome.hits) if ctx.outcome else ""
-
-    answer, _ = await chains.answer_question(
-        question=ctx.question,
-        context=context_text,
-        system_prompt=(ctx.conversation.system_prompt if ctx.conversation else None) or DEFAULT_SYSTEM_PROMPT,
-        history=ctx.history.messages if ctx.history else None,
-        source_count=len(ctx.outcome.hits) if ctx.outcome else 0,
-        model_settings=ctx.model_for_run(),
+    ctx = await _prepare(
+        question, conversation_id, document_ids, retrieval_overrides, persist, model=model, provider=provider
     )
-    answer = chains.normalise_citations(answer, len(ctx.outcome.hits) if ctx.outcome else 0)
+
+    if ctx.mode == "meta":
+        answer = ctx.meta_answer or ""
+    elif ctx.mode == "clarify":
+        answer = prompts.CLARIFY_ANSWER
+    elif ctx.mode == "direct":
+        answer, _ = await chains.answer_direct(
+            question=ctx.question,
+            history=ctx.history.messages if ctx.history else None,
+            model_settings=ctx.model_for_run(),
+        )
+    else:
+        context_text = build_context(ctx.outcome.hits) if ctx.outcome else ""
+        answer, _ = await chains.answer_question(
+            question=ctx.question,
+            context=context_text,
+            system_prompt=(ctx.conversation.system_prompt if ctx.conversation else None)
+            or (OVERVIEW_SYSTEM if ctx.summary else DEFAULT_SYSTEM_PROMPT),
+            history=ctx.history.messages if ctx.history else None,
+            source_count=len(ctx.outcome.hits) if ctx.outcome else 0,
+            model_settings=ctx.model_for_run(),
+        )
+        answer = chains.normalise_citations(answer, len(ctx.outcome.hits) if ctx.outcome else 0)
 
     if persist:
         ctx.assistant_message_id = await _persist_assistant(ctx, answer, error=None)
@@ -131,18 +194,22 @@ async def answer_query(
     # Suggestions cost one extra generation, so only the keyless extractive model
     # (which cannot follow the instruction shape) opts out - a local Ollama model is
     # a real instruct model and keeps the feature.
-    if want_suggestions and ctx.outcome and ctx.outcome.found and supports_extras():
-        suggestions = await chains.suggest_followups(ctx.question, answer, ctx.outcome.sources())
+    if want_suggestions and ctx.outcome and ctx.outcome.found and supports_extras(ctx.provider):
+        suggestions = await chains.suggest_followups(
+            ctx.question, answer, ctx.outcome.sources(), provider=ctx.provider
+        )
 
+    retrieval = ctx.outcome.debug_payload() if ctx.outcome else {}
+    retrieval["mode"] = ctx.mode
     return ChatAnswer(
         answer=answer,
         sources=ctx.outcome.sources() if ctx.outcome else [],
-        retrieval=ctx.outcome.debug_payload() if ctx.outcome else {},
+        retrieval=retrieval,
         suggestions=suggestions,
         user_message_id=ctx.user_message_id,
         assistant_message_id=ctx.assistant_message_id,
         conversation_id=str(ctx.conversation.id) if ctx.conversation else None,
-        model=ctx.model_for_run().get("model", active_model_name()),
+        model=ctx.chosen_model_name(),
         latency_ms=round(ctx.latency_ms, 1),
         rewritten_query=ctx.outcome.effective_query if (ctx.outcome and ctx.outcome.rewritten) else None,
     )
@@ -155,6 +222,8 @@ async def stream_query(
     document_ids: Sequence[str] | None = None,
     retrieval_overrides: dict[str, Any] | None = None,
     persist: bool = True,
+    model: str | None = None,
+    provider: str | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """
     Yield SSE-ready event dicts: ``status``/``sources``/``token``/``done``/``error``.
@@ -164,55 +233,94 @@ async def stream_query(
     """
     yield {"type": "status", "stage": "preparing", "message": "Loading conversation"}
     try:
-        ctx = await _prepare(question, conversation_id, document_ids, retrieval_overrides, persist)
+        ctx = await _prepare(
+            question, conversation_id, document_ids, retrieval_overrides, persist, model=model, provider=provider
+        )
     except Exception as exc:
         logger.exception("chat preparation failed")
         yield {"type": "error", "code": getattr(exc, "code", "preparation_failed"), "message": str(exc)[:500]}
         return
 
-    assert ctx.outcome is not None
-    yield {
-        "type": "status",
-        "stage": "retrieving",
-        "message": f"Searching {len(ctx.outcome.hits)} matched passages",
-        "effective_query": ctx.outcome.effective_query,
-        "rewritten": ctx.outcome.rewritten,
-        "strategy": ctx.outcome.strategy,
-    }
-    # Sources arrive *before* the answer so the UI can render the citation rail
-    # immediately instead of after the last token.
-    yield {"type": "sources", "sources": ctx.outcome.sources(), "debug": ctx.outcome.debug_payload()}
-
-    if ctx.assistant_message_id:
+    # Adaptive routing may have skipped retrieval (direct/clarify): no sources,
+    # no context - just answer (or ask back).
+    if ctx.outcome is not None:
         yield {
-            "type": "meta",
-            "conversation_id": str(ctx.conversation.id) if ctx.conversation else None,
-            "user_message_id": ctx.user_message_id,
-            "assistant_message_id": ctx.assistant_message_id,
-            "model": ctx.model_for_run().get("model", active_model_name()),
+            "type": "status",
+            "stage": "retrieving",
+            "message": f"Searching {len(ctx.outcome.hits)} matched passages",
+            "effective_query": ctx.outcome.effective_query,
+            "rewritten": ctx.outcome.rewritten,
+            "strategy": ctx.outcome.strategy,
         }
+        # Sources arrive *before* the answer so the UI can render the citation rail
+        # immediately instead of after the last token.
+        yield {"type": "sources", "sources": ctx.outcome.sources(), "debug": ctx.outcome.debug_payload()}
+    else:
+        yield {
+            "type": "status",
+            "stage": "answering",
+            "message": (
+                "Answering directly"
+                if ctx.mode == "direct"
+                else "Answering from your library"
+                if ctx.mode == "meta"
+                else "Asking for clarification"
+            ),
+        }
+        yield {"type": "sources", "sources": [], "debug": {"mode": ctx.mode}}
 
-    context_text = build_context(ctx.outcome.hits)
+    # Sent before any token so the streaming bubble - and the transcript header - know
+    # which engine/model actually answers, instead of falling back to the
+    # conversation's stored default. The assistant id is unknown until the answer is
+    # persisted (it rides the `done` frame), so this is deliberately unconditional.
+    yield {
+        "type": "meta",
+        "conversation_id": str(ctx.conversation.id) if ctx.conversation else None,
+        "user_message_id": ctx.user_message_id,
+        "assistant_message_id": ctx.assistant_message_id,
+        "model": ctx.chosen_model_name(),
+    }
+
     error: str | None = None
-    try:
-        async for piece in chains.stream_answer(
-            question=ctx.question,
-            context=context_text,
-            system_prompt=(ctx.conversation.system_prompt if ctx.conversation else None)
-            or DEFAULT_SYSTEM_PROMPT,
-            history=ctx.history.messages if ctx.history else None,
-            source_count=len(ctx.outcome.hits),
-            model_settings=ctx.model_for_run(),
-        ):
-            ctx.answer_parts.append(piece)
-            yield {"type": "token", "content": piece}
-    except Exception as exc:
-        error = str(exc)[:500]
-        logger.exception("streaming generation failed")
-        yield {"type": "error", "code": getattr(exc, "code", "generation_failed"), "message": error}
+    if ctx.mode == "meta":
+        # Deterministic answer: send it whole (no model streaming), then the normal
+        # persisted/normalised frames below still run.
+        answer_text = ctx.meta_answer or ""
+        ctx.answer_parts.append(answer_text)
+        if answer_text:
+            yield {"type": "token", "content": answer_text}
+    elif ctx.mode == "clarify":
+        ctx.answer_parts.append(prompts.CLARIFY_ANSWER)
+        yield {"type": "token", "content": prompts.CLARIFY_ANSWER}
+    else:
+        try:
+            if ctx.mode == "direct":
+                stream = chains.stream_direct(
+                    question=ctx.question,
+                    history=ctx.history.messages if ctx.history else None,
+                    model_settings=ctx.model_for_run(),
+                )
+            else:
+                stream = chains.stream_answer(
+                    question=ctx.question,
+                    context=build_context(ctx.outcome.hits),
+                    system_prompt=(ctx.conversation.system_prompt if ctx.conversation else None)
+                    or (OVERVIEW_SYSTEM if ctx.summary else DEFAULT_SYSTEM_PROMPT),
+                    history=ctx.history.messages if ctx.history else None,
+                    source_count=len(ctx.outcome.hits),
+                    model_settings=ctx.model_for_run(),
+                )
+            async for piece in stream:
+                ctx.answer_parts.append(piece)
+                yield {"type": "token", "content": piece}
+        except Exception as exc:
+            error = str(exc)[:500]
+            logger.exception("streaming generation failed")
+            yield {"type": "error", "code": getattr(exc, "code", "generation_failed"), "message": error}
 
     answer = "".join(ctx.answer_parts).strip()
-    answer = chains.normalise_citations(answer, len(ctx.outcome.hits))
+    if ctx.outcome is not None:
+        answer = chains.normalise_citations(answer, len(ctx.outcome.hits))
     if answer and "Not enough information" not in answer[:60]:
         yield {"type": "normalized", "content": answer}
 
@@ -222,12 +330,13 @@ async def stream_query(
     yield {
         "type": "done",
         "answer": answer,
-        "conversation_id": str(ctx.conversation.id) if ctx.conversation else None,
-        "assistant_message_id": ctx.assistant_message_id,
-        "latency_ms": round(ctx.latency_ms, 1),
+"conversation_id": str(ctx.conversation.id) if ctx.conversation else None,
+            "assistant_message_id": ctx.assistant_message_id,
+            "model": ctx.chosen_model_name(),
+            "latency_ms": round(ctx.latency_ms, 1),
         "token_estimate": sum(len(part) for part in ctx.answer_parts) // 4,
-        "rewritten_query": ctx.outcome.effective_query if ctx.outcome.rewritten else None,
-        "sources": ctx.outcome.sources(),
+        "rewritten_query": ctx.outcome.effective_query if (ctx.outcome and ctx.outcome.rewritten) else None,
+        "sources": ctx.outcome.sources() if ctx.outcome else [],
         "error": error,
     }
 
@@ -263,12 +372,38 @@ def _normalise_overrides(overrides: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+#: Short, clearly-conversational messages that never need the saved pages:
+#: greetings/pleasantries and questions about the assistant itself (its memory,
+#: knowledge, capabilities, identity). Anchored (^...$) and matched whole, so
+#: "what did I save about the database" is NOT swallowed - it still retrieves.
+_DIRECT_RE = re.compile(
+    r"^(?:"
+    r"hi|hii|hey|hello|yo|hiya|howdy|greetings|good\s?(?:morning|afternoon|evening)|"
+    r"thanks|thank\s?you|thx|ty|ok|okay|cool|nice|great|awesome|bye|goodbye|see\s?ya|help|"
+    r"who\s+are\s+you|what\s+are\s+you|are\s+you\s+(?:an?\s+)?(?:ai|bot|assistant|real)|"
+    r"what\s+can\s+you\s+do|what\s+can\s+you\s+help\s+(?:me\s+)?with|what\s+is\s+your\s+name|"
+    r"what\s+(?:model|llm)\s+are\s+you|tell\s+me\s+about\s+yourself|"
+    r"what\s+(?:is|'s)\s+(?:in\s+)?your\s+(?:memory|knowledge(?:\s+base)?)|"
+    r"what\s+do\s+you\s+(?:remember|know)|"
+    r"(?:what\s+(?:is|'s)|tell\s+me\s+what\s+(?:is|'s))\s+(?:in\s+)?(?:the\s+)?(?:database|db)"
+    r")\b[\s!.?]*$",
+    re.IGNORECASE,
+)
+
+
+def _is_direct(question: str) -> bool:
+    """True for a greeting / chit-chat / about-the-assistant message (no RAG)."""
+    return bool(_DIRECT_RE.match((question or "").strip()))
+
+
 async def _prepare(
     question: str,
     conversation_id: str | None,
     document_ids: Sequence[str] | None,
     overrides: dict[str, Any] | None,
     persist: bool,
+    model: str | None = None,
+    provider: str | None = None,
 ) -> _RunContext:
     """Load settings, persist the user turn, rewrite the query, retrieve."""
     question = (question or "").strip()
@@ -277,7 +412,10 @@ async def _prepare(
 
         raise ValidationError("message must not be empty")
 
-    ctx = _RunContext(question=question)
+    # Coalesce once here: a bad provider string silently becomes "follow the
+    # configured arm", and every downstream arm (model_for_run, condense/route,
+    # the reported model) then works off a clean `gemini|ollama|offline` or None.
+    ctx = _RunContext(question=question, model=model or None, provider=coerce_provider(provider))
 
     if conversation_id:
         conversation, history = await db_call(_load_conversation, conversation_id)
@@ -297,12 +435,32 @@ async def _prepare(
         # here, so translating once here keeps them consistent.
         ctx.overrides.update(_normalise_overrides(overrides))
 
+    # 0. Corpus-metadata question? ("how many documents...", "which came from a
+    #    URL source", "what did I save last"). These are answered from the document
+    #    table, not the page text, so skip retrieval, routing and the model. It is
+    #    deterministic and cheap; if building it ever fails we fall back to the
+    #    normal pipeline rather than failing the question.
+    if corpus_meta.is_corpus_meta(question):
+        try:
+            ctx.meta_answer = await db_call(corpus_meta.build_corpus_meta_answer, question)
+            ctx.mode = "meta"
+            ctx.outcome = None
+            return ctx
+        except Exception:  # noqa: BLE001 - metadata is best-effort, never fatal
+            logger.exception("corpus-metadata answer failed; falling back to retrieval")
+
+    # A whole-corpus overview is still a retrieve job, but it needs breadth and a
+    # synthesising prompt, so flag it before routing/retrieval below.
+    ctx.summary = corpus_meta.is_corpus_summary(question)
+
     # 1. Retrieval query: rewrite follow-ups into standalone form using history.
     effective_query = question
     rewritten = False
     rewrite_enabled = ctx.overrides.get("enable_query_rewrite", settings.enable_query_rewrite)
     if rewrite_enabled and ctx.history and ctx.history.messages:
-        candidate = await chains.condense_query(question, ctx.history.messages, previous_summary=None)
+        candidate = await chains.condense_query(
+            question, ctx.history.messages, previous_summary=None, provider=ctx.provider
+        )
         if candidate and candidate != question:
             effective_query, rewritten = candidate, True
 
@@ -315,13 +473,40 @@ async def _prepare(
             {"effective_query": effective_query, "rewritten": rewritten},
         )
 
+    # 3. Adaptive routing: decide whether this question needs the saved pages at
+    #    all. A greeting/short chit-chat is answered directly (free, no LLM call);
+    #    otherwise a tiny router call picks retrieve / direct / clarify. When the
+    #    answer does not need retrieval we skip it entirely (no empty-context
+    #    "not enough information" wall, no wasted embedding + search).
+    adaptive = ctx.overrides.get("adaptive_routing", settings.enable_adaptive_routing)
+    # A whole-corpus overview must retrieve broadly; routing it to "direct" would
+    # answer from the model's own knowledge with no saved-page context at all.
+    if adaptive and not ctx.summary:
+        if _is_direct(question):
+            ctx.mode = "direct"
+        else:
+            ctx.mode = await chains.route_query(
+                question, ctx.history.messages if ctx.history else None, provider=ctx.provider
+            )
+    if ctx.mode in ("direct", "clarify"):
+        ctx.outcome = None
+        return ctx
+
     outcome = await retrieve(
         question,
         effective_query=effective_query,
-        top_k=ctx.overrides.get("top_k") or settings.top_k_results,
+        top_k=(
+            max(ctx.overrides.get("top_k") or settings.top_k_results, corpus_meta.SUMMARY_TOP_K)
+            if ctx.summary
+            else ctx.overrides.get("top_k") or settings.top_k_results
+        ),
         # candidate_k was previously dropped entirely (the recall pool ignored the
         # per-question control); pass it through so the slider does something.
-        candidate_k=ctx.overrides.get("candidate_k"),
+        candidate_k=(
+            max(ctx.overrides.get("candidate_k") or settings.retrieval_candidate_k, corpus_meta.SUMMARY_CANDIDATE_K)
+            if ctx.summary
+            else ctx.overrides.get("candidate_k")
+        ),
         hybrid=ctx.overrides.get("enable_hybrid_search", settings.enable_hybrid_search),
         use_reranking=ctx.overrides.get("enable_reranking", settings.enable_reranking),
         # None (not the settings value) when the caller did not set a floor: that
@@ -373,13 +558,15 @@ async def _persist_assistant(ctx: _RunContext, answer: str, *, error: str | None
     if ctx.conversation is None:
         return None
     outcome = ctx.outcome
+    debug = outcome.debug_payload() if outcome else {}
+    debug["mode"] = ctx.mode
     return await db_call(
         _persist_assistant_sync,
         str(ctx.conversation.id),
         answer,
         outcome.sources() if outcome else [],
-        outcome.debug_payload() if outcome else {},
-        ctx.model_for_run().get("model", active_model_name()),
+        debug,
+        ctx.chosen_model_name(),
         int(ctx.latency_ms),
         error,
     )

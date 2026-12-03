@@ -35,11 +35,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.logging import get_logger, log_data
+from app.core.sanitize import sanitize_text
 from app.db.database import db_call, session_scope
 from app.models import Document, DocumentChunk, IngestionJob, IngestionStatus, JobStatus
 from app.services import documents as document_repo
@@ -132,7 +133,7 @@ def prepare_document(
         cleaned = cleaner.clean(html)
         extracted = extractor.extract_html(cleaned.html)
         blocks, body = extracted.blocks, extracted.markdown
-        derived_title = (title or cleaned.title or "").strip() or None
+        derived_title = sanitize_text(title) or sanitize_text(cleaned.title) or None
         meta = {
             "description": cleaned.description,
             "site_name": cleaned.site_name,
@@ -145,7 +146,7 @@ def prepare_document(
         # Pasted note / markdown: no HTML to clean, so synthesise paragraph blocks.
         body = (text or "").strip()
         blocks, extracted = _blocks_from_text(body), None
-        derived_title = (title or body.splitlines()[0][:120]).strip() or "Untitled note"
+        derived_title = sanitize_text(title, limit=300) or sanitize_text(body.splitlines()[0][:120]) or "Untitled note"
         meta, stats = {}, {}
         warnings.append("plain-text ingestion: no HTML structure to preserve")
 
@@ -322,7 +323,10 @@ async def run_embedding_job(job_id: str, document_id: str) -> dict[str, Any]:
     embed_inputs = [
         _with_heading(title, headings.get(index), text) for index, text in zip(indices, texts, strict=True)
     ]
-    batch = max(1, settings.embedding_batch_size)
+    # The batch is the *provider's* size for the model in use (Gemini caps near
+    # its API limit, Ollama caps small on purpose), not the raw config number - so
+    # progress, per-batch persistence and the embed calls all agree.
+    batch = max(1, getattr(provider, "batch_size", settings.embedding_batch_size))
     batches = [
         (indices[i : i + batch], embed_inputs[i : i + batch]) for i in range(0, len(embed_inputs), batch)
     ]
@@ -464,6 +468,47 @@ async def await_pending_jobs(timeout: float = 30.0) -> None:
     if not _BACKGROUND_TASKS:
         return
     await asyncio.wait_for(asyncio.gather(*list(_BACKGROUND_TASKS), return_exceptions=True), timeout=timeout)
+
+
+def schedule_reindex_corpus(document_ids: Sequence[str]) -> asyncio.Task:
+    """
+    Re-embed every document of the corpus in the configured model's batches.
+
+    Reusing :func:`run_embedding_job` keeps one embedding implementation: each
+    document gets a fresh ``IngestionJob`` (which records the embedding
+    model/dimension actually used), its chunks are re-embedded in
+    ``provider.batch_size`` batches, and the document status is recomputed from
+    what landed. Run as a fire-and-forget task exactly like a normal ingest, so
+    progress is observable via ``GET /api/ingest/jobs`` and a restart can reconcile.
+    """
+    ids = list(document_ids)
+
+    async def _run() -> None:
+        await get_embedding_provider()  # warm provider + bind it to this loop
+        for doc_id in ids:
+            try:
+                with session_scope() as session:
+                    doc = document_repo.get(session, doc_id)
+                    if doc is None:
+                        continue
+                    total = (
+                        session.scalar(
+                            select(func.count(DocumentChunk.id)).where(
+                                DocumentChunk.document_id == _uuid(doc_id)
+                            )
+                        )
+                        or 0
+                    )
+                    job = document_repo.create_job(session, doc, total_chunks=int(total))
+                    job_id = str(job.id)
+                await run_embedding_job(job_id, doc_id)
+            except Exception:  # noqa: BLE001 - one bad document must not stop the rest
+                logger.exception("reindex failed for document", extra=log_data(document_id=str(doc_id)))
+
+    task = asyncio.get_running_loop().create_task(_run(), name="reindex-corpus")
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
 
 
 async def ingest_url(url: str, *, tags: Sequence[str] | None = None) -> PreparedDocument:

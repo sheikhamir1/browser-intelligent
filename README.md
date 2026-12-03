@@ -43,9 +43,10 @@ React app ──SSE /api/chat/stream──▶ RAG service: rewrite → hybrid re
 9. [Configuration reference](#configuration-reference)
 10. [HTTP API](#http-api)
 11. [How it works](#how-it-works)
-12. [Troubleshooting](#troubleshooting)
-13. [Project layout](#project-layout)
-14. [Deviations from the original spec](#deviations-from-the-original-spec)
+12. [Backups](#backups)
+13. [Troubleshooting](#troubleshooting)
+14. [Project layout](#project-layout)
+15. [Deviations from the original spec](#deviations-from-the-original-spec)
 
 ---
 
@@ -391,9 +392,9 @@ What it starts:
 
 | Service | Where | URL |
 | --- | --- | --- |
-| `postgres` | Docker | `localhost:5432` |
+| `postgres` | Docker | `localhost:5434` (mapped from the container's 5432; never 0.0.0.0) |
 | `api` | Docker | `localhost:8001` |
-| `frontend` | Docker | `localhost:5173` |
+| `frontend` | Docker | `localhost:5174` (the native dev server uses 5173) |
 | `ollama` | **Native Windows** | `localhost:11434` (full GPU access) |
 
 The API container reaches Ollama via `host.docker.internal:11434` — no port publishing needed.
@@ -997,6 +998,54 @@ extension lacks it), GIN on `search_vector`, `(document_id, chunk_index)` unique
 `(ingestion_status, created_at DESC)` for the queue view, and `(conversation_id, created_at)` for
 transcripts. Tag filtering uses JSONB `@>` containment, which is exact-match AND-ed — `?tags=a,b`
 means "has both".
+
+---
+
+## Backups
+
+**The database volume *is* the product value.** Documents, chunks, vectors, conversations and
+messages all live in Postgres; losing it means re-saving and re-embedding every page. Dump it
+regularly — `backups/` is the default destination and it is git-ignored on purpose.
+
+```powershell
+# Windows — dump the running container, keep the newest 7 (adjust with -Keep)
+.\scripts\backup.ps1
+```
+
+```bash
+# macOS / Linux
+./scripts/backup.sh                    # optional args: container database user keep
+```
+
+Output is a timestamped custom-format dump, e.g.
+`backups/browser-intelligence-20261202-015216.dump`, verified non-empty before the script keeps it
+and pruned to the retention count.
+
+**Restoring** takes a fresh *pre-restore* dump first (so a bad restore is itself recoverable), then
+replaces the live tables:
+
+```powershell
+.\scripts\restore.ps1 -File backups\browser-intelligence-20261202-015216.dump
+.\scripts\restore.ps1 -File <dump> -Yes          # skip the interactive confirmation
+```
+
+```bash
+./scripts/restore.sh backups/browser-intelligence-20261202-015216.dump
+RESTORE=yes ./scripts/restore.sh <dump>         # non-interactive
+```
+
+Notes that matter when you actually need it:
+
+- Both scripts run `pg_dump` / `pg_restore` **inside the container**, so the tool versions always
+  match the server and no credentials live in a script. A native `pg_dump -p 5434 -Fc ...` from the
+  host works too if you have the client tools installed.
+- A restore verifies itself by counting rows afterwards and prints the rollback command if the
+  database does not read back cleanly. `pg_restore` exiting non-zero with a healthy count means only
+  harmless "error while dropping" warnings for objects that did not exist.
+- The backend's connection pool recovers on its own after a restore (verified live); restart it only
+  if it starts reporting connection errors.
+- Whole-corpus **export/import** (documents + vectors + conversations as one file) is a separate
+  roadmap item — `U-DATA-04`. These scripts cover take-and-restore of the database itself.
 
 ---
 

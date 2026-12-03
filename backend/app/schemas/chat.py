@@ -28,6 +28,18 @@ class RetrievalOverrides(ApiModel):
     min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
     max_chunks_per_document: int | None = Field(default=None, ge=1, le=10)
     rewrite_query: bool | None = Field(default=None, description="Rewrite follow-ups into standalone queries")
+    adaptive_routing: bool | None = Field(
+        default=None,
+        description="Let the model decide whether to retrieve, answer directly, or ask for clarification",
+    )
+
+
+class TranscribeResponse(ResponseModel):
+    """Transcribed mic audio, ready to drop into the composer."""
+
+    text: str = Field(default="", description="Transcribed speech (may be empty for silence)")
+    language: str | None = Field(default=None, description="Detected language, when the provider reports it")
+    model: str | None = Field(default=None, description="The transcription model that produced the text")
 
 
 class ChatRequest(ApiModel):
@@ -41,6 +53,22 @@ class ChatRequest(ApiModel):
         default=None, max_length=200, description="Restrict retrieval to these documents"
     )
     retrieval: RetrievalOverrides | None = None
+    #: Override the answering LLM for this request (any model the configured
+    #: provider accepts). Omitted = the server's configured model, which is what
+    #: the Settings page shows as current. This is the knob the model picker
+    #: sends, so switching models needs no backend restart and no env edit.
+    model: str | None = Field(default=None, max_length=200, description="Override the answering model for this request")
+    #: Override the *chat provider* for this request: ``gemini`` | ``ollama`` |
+    #: ``offline`` (aliases like ``google``/``local`` accepted). Omitted/``auto``/
+    #: unknown = the server's configured arm. Paired with ``model`` this is the
+    #: one-click "answer this with the other engine" switch: if Gemini is down the
+    #: UI selects Ollama here (and vice-versa) without touching the process default
+    #: shown in Settings. It never changes embeddings, so the vector space is safe.
+    provider: str | None = Field(
+        default=None,
+        max_length=20,
+        description="Override the answering provider for this request (gemini|ollama|offline); omitted = server default",
+    )
     include_sources: bool = True
     include_debug: bool = Field(default=False, description="Add per-stage retrieval scores to the response")
 

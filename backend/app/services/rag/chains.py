@@ -26,6 +26,8 @@ from typing import Any
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import BaseModel, Field
+from typing import Literal
 
 from app.core.logging import get_logger, log_data
 from app.services.providers.llm import get_chat_model
@@ -179,6 +181,42 @@ def build_summary_chain(model: BaseChatModel | None = None) -> Runnable[dict[str
     return prompts.SUMMARY_PROMPT | chat | StrOutputParser() | RunnableLambda(_clean)
 
 
+def build_router_chain(model: BaseChatModel | None = None) -> Runnable[dict[str, Any], Any]:
+    """Question (+ history) -> a chat model, ready for ``with_structured_output``.
+
+    Returning the bare ``prompt | chat`` (no string parser) is deliberate: it lets
+    the caller attach LangChain's structured-output runnable, which is the
+    framework-native way to get a typed routing decision instead of regex-scraping
+    a one-word reply.
+    """
+    chat = model or get_chat_model(temperature=0.0, max_tokens=32, fast=True)
+    return prompts.ROUTER_PROMPT | chat
+
+
+def _build_direct_chain(*, model: BaseChatModel | None, streaming: bool) -> Runnable[dict[str, Any], str]:
+    chat = model or get_chat_model(streaming=streaming)
+    prompt = prompts.DIRECT_PROMPT
+
+    def _prepare(payload: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "system_prompt": (payload.get("system_prompt") or prompts.DIRECT_SYSTEM_PROMPT).strip(),
+            "history": list(payload.get("history") or []),
+            "question": payload.get("question") or "",
+        }
+
+    return _prepare | prompt | chat | StrOutputParser() | RunnableLambda(_clean)
+
+
+def build_direct_chain(model: BaseChatModel | None = None) -> Runnable[dict[str, Any], str]:
+    """Non-grounded chat answer (no retrieval, no citations)."""
+    return _build_direct_chain(model=model, streaming=False)
+
+
+def build_streaming_direct_chain(model: BaseChatModel | None = None) -> Runnable[dict[str, Any], str]:
+    """Direct answer, token-wise."""
+    return _build_direct_chain(model=model, streaming=True)
+
+
 # --------------------------------------------------------------------------- #
 # execution helpers
 # --------------------------------------------------------------------------- #
@@ -262,12 +300,114 @@ async def stream_answer(
             yield piece
 
 
+def _normalise_route(text: str) -> str:
+    """Map a router reply to one of the three modes (default: retrieve)."""
+    lowered = (text or "").lower()
+    for mode in ("retrieve", "direct", "clarify"):
+        if mode in lowered:
+            return mode
+    return "retrieve"
+
+
+class RouteDecision(BaseModel):
+    """Typed routing verdict (LangChain ``with_structured_output`` target)."""
+
+    mode: Literal["retrieve", "direct", "clarify"] = Field(
+        description="retrieve = needs saved pages; direct = answer from model/history; clarify = ask back"
+    )
+
+
+async def route_query(question: str, history: Sequence[Any] | None = None, *, provider: str | None = None) -> str:
+    """
+    Decide how to answer: ``retrieve`` / ``direct`` / ``clarify``.
+
+    Uses LangChain structured output (the framework-native router) and falls back
+    to a one-word parse, then to ``retrieve`` - the safe default is the original
+    always-retrieve behaviour, so a broken router never makes the assistant answer
+    from stale knowledge. ``provider`` routes the (cheap) router call through the
+    same arm as the answer, so a question answered by Ollama is also *routed* by
+    Ollama rather than waiting on a Gemini call the user is trying to avoid.
+    """
+    turns = _render_history(history or [], previous_summary=None, max_turns=4)
+    chain = build_router_chain(model=get_chat_model(provider=provider, temperature=0.0, max_tokens=32, fast=True))
+    try:
+        decision = await chain.with_structured_output(RouteDecision).ainvoke(
+            {"history": turns, "question": question}
+        )
+        route = decision.mode
+    except Exception as exc:  # noqa: BLE001 - structured output is provider-dependent
+        logger.debug("structured routing unavailable; trying text parse", extra=log_data(error=str(exc)[:160]))
+        try:
+            text_chain = chain | StrOutputParser() | RunnableLambda(lambda t: _one_line(t, limit=40).lower())
+            route = _normalise_route(await text_chain.ainvoke({"history": turns, "question": question}))
+        except Exception as exc2:  # noqa: BLE001
+            logger.debug("routing skipped", extra=log_data(error=str(exc2)[:160]))
+            return "retrieve"
+    logger.debug("query routed", extra=log_data(route=route, question=question[:80]))
+    return route
+
+
+async def answer_direct(
+    *,
+    question: str,
+    system_prompt: str | None = None,
+    history: Sequence[Any] | None = None,
+    model: BaseChatModel | None = None,
+    model_settings: dict[str, Any] | None = None,
+) -> tuple[str, float]:
+    """Non-grounded chat answer (direct mode). Returns ``(answer, latency_ms)``."""
+    import time
+
+    chat = model or get_chat_model(**(model_settings or {}))
+    chain = build_direct_chain(model=chat)
+    started = time.perf_counter()
+    raw = await chain.ainvoke(
+        {
+            "question": question,
+            "system_prompt": system_prompt or prompts.DIRECT_SYSTEM_PROMPT,
+            "history": list(history or []),
+        }
+    )
+    latency = (time.perf_counter() - started) * 1000
+    return raw, latency
+
+
+async def stream_direct(
+    *,
+    question: str,
+    system_prompt: str | None = None,
+    history: Sequence[Any] | None = None,
+    model: BaseChatModel | None = None,
+    model_settings: dict[str, Any] | None = None,
+) -> AsyncIterator[str]:
+    """Yield a direct (non-grounded) answer token by token."""
+    chat = model or get_chat_model(streaming=True, **(model_settings or {}))
+    chain = build_streaming_direct_chain(model=chat)
+    first = True
+    async for piece in chain.astream(
+        {
+            "question": question,
+            "system_prompt": system_prompt or prompts.DIRECT_SYSTEM_PROMPT,
+            "history": list(history or []),
+        }
+    ):
+        piece = piece if isinstance(piece, str) else _chunk_text(piece)
+        if not piece:
+            continue
+        if first:
+            piece = _strip_leading_filler(piece)
+            first = False
+        if piece:
+            yield piece
+
+
 async def condense_query(
-    question: str, history: Sequence[Any], *, previous_summary: str | None = None
+    question: str, history: Sequence[Any], *, previous_summary: str | None = None, provider: str | None = None
 ) -> str:
     """
     Rewrite ``question`` into a standalone query. Returns the original on any
-    error - a mildly worse query is far better than a failed request.
+    error - a mildly worse query is far better than a failed request. ``provider``
+    keeps the rewrite on the same arm as the answer.
     """
     if not history:
         return question
@@ -275,7 +415,8 @@ async def condense_query(
     if not turns:
         return question
     try:
-        rewritten = await build_condense_chain().ainvoke({"history": turns, "question": question})
+        chat = get_chat_model(provider=provider, temperature=0.0, max_tokens=256, fast=True)
+        rewritten = await build_condense_chain(model=chat).ainvoke({"history": turns, "question": question})
     except Exception as exc:  # noqa: BLE001 - optional quality step
         logger.debug("query condensation skipped", extra=log_data(error=str(exc)[:160]))
         return question
@@ -287,7 +428,7 @@ async def condense_query(
     return rewritten
 
 
-async def suggest_followups(question: str, answer: str, sources: Sequence[dict[str, Any]]) -> list[str]:
+async def suggest_followups(question: str, answer: str, sources: Sequence[dict[str, Any]], *, provider: str | None = None) -> list[str]:
     """Best-effort follow-up chips (empty list when not available)."""
     if not answer or answer.startswith("I could not find anything"):
         return []
@@ -295,7 +436,8 @@ async def suggest_followups(question: str, answer: str, sources: Sequence[dict[s
         f"- {src.get('title', '')} ({src.get('heading_path') or 'no section'})" for src in list(sources)[:6]
     )
     try:
-        return await build_suggestions_chain().ainvoke(
+        chat = get_chat_model(provider=provider, temperature=0.3, max_tokens=512, fast=True)
+        return await build_suggestions_chain(model=chat).ainvoke(
             {"question": question, "answer": answer[:2500], "sources": lines or "-"}
         )
     except Exception as exc:  # noqa: BLE001

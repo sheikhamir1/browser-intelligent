@@ -1,4 +1,4 @@
-"""
+﻿"""
 Shared pytest fixtures.
 
 Two fixtures matter most:
@@ -26,6 +26,61 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+REPO_ROOT = BACKEND_ROOT.parent
+
+# --------------------------------------------------------------------------- #
+# Database port discovery (the AGENTS.md rule: never kill, always increment)
+# --------------------------------------------------------------------------- #
+def _find_postgres_port(preferred: int, *, host: str, user: str, password: str, limit: int = 8) -> int:
+    """
+    Find the PostgreSQL port, applying the AGENTS.md port rule from the client side.
+
+    The preferred port (from the caller or ``.env``) is tried first; when nothing
+    answers there the port is incremented by one and retried, so a developer whose
+    ``.env`` uses 5434 gets a real run instead of 35 silently skipped tests, and
+    nothing is ever killed to free a port.
+    """
+    import psycopg
+
+    port = int(preferred)
+    for _ in range(limit):
+        try:
+            with psycopg.connect(
+                host=host, port=port, user=user, password=password, dbname="postgres", connect_timeout=2
+            ) as conn:
+                conn.execute("SELECT 1")
+            return port
+        except Exception:
+            port += 1
+    return int(preferred)
+
+
+
+def _env_value(name: str, env_key: str, default: str = "") -> str:
+    """
+    Read a ``POSTGRES_*`` value from the developer's ``.env`` before falling back.
+
+    The suite points at the *test* database, but everything else about the
+    connection (host, port, user, password) should match the server the developer
+    is actually running - otherwise a custom ``POSTGRES_PORT`` in ``.env`` (5434
+    here) is ignored by ``setdefault``'s hardcoded 5432 and every integration test
+    silently skips, which is the same class of "green but untested" failure as
+    BUG-16.
+    """
+    explicit = os.environ.get(env_key)
+    if explicit:
+        return explicit
+    for env_file in (REPO_ROOT / ".env", BACKEND_ROOT / ".env"):
+        if not env_file.is_file():
+            continue
+        for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip().upper() == env_key.upper():
+                value = value.strip().strip("'\"")
+                if value:
+                    return value
+    return default
+
 # --------------------------------------------------------------------------- #
 # Environment MUST be set before any ``app.*`` import (settings are read once).
 # --------------------------------------------------------------------------- #
@@ -35,6 +90,13 @@ os.environ.update(
         "LOG_LEVEL": "WARNING",
         "LOG_JSON": "false",
         "ENABLE_API_DOCS": "false",
+        # FastAPI's TestClient sends ``Host: testserver``. The API's DNS-rebinding
+        # guard (HostOriginGuard) only answers for configured hosts, so without this
+        # every HTTP-level integration test fails at setup with 403 "host not
+        # allowed" - i.e. the tests that prove "clone it, run it, it works" could
+        # never actually run. Adding the test host here is scoped to ENVIRONMENT=test
+        # and leaves the production allowlist untouched.
+        "ALLOWED_HOSTS": "localhost,127.0.0.1,api,testserver",
         # Offline providers by default: deterministic, free, no network. The API
         # keys are deliberately NOT blanked out - the provider pin above is what
         # keeps the suite offline - so `EMBEDDING_PROVIDER=gemini pytest -m live`
@@ -53,13 +115,30 @@ os.environ.update(
 )
 
 # Point at a test database if the caller did not choose one.
+#
+# The *connection* (host, user, password) is taken from the developer's own .env
+# when present, so the suite runs against the server they actually started instead
+# of a hardcoded 5432 that never matches. The database name is NOT inherited:
+# ``browser_intelligence_test`` is always its own database, so a destructive test
+# can never reach the development corpus.
 os.environ.setdefault("EMBEDDING_PROVIDER", "local")
 os.environ.setdefault("LLM_PROVIDER", "offline")
 os.environ.setdefault("POSTGRES_DB", "browser_intelligence_test")
-os.environ.setdefault("POSTGRES_HOST", "localhost")
-os.environ.setdefault("POSTGRES_PORT", "5432")
-os.environ.setdefault("POSTGRES_USER", "postgres")
-os.environ.setdefault("POSTGRES_PASSWORD", "postgres")
+os.environ.setdefault("POSTGRES_HOST", _env_value("host", "POSTGRES_HOST", "localhost"))
+os.environ.setdefault("POSTGRES_USER", _env_value("user", "POSTGRES_USER", "postgres"))
+os.environ.setdefault("POSTGRES_PASSWORD", _env_value("password", "POSTGRES_PASSWORD", "postgres"))
+
+# The port follows the AGENTS.md rule: prefer the configured port, and if nothing
+# answers there, increment by one until it does. Never kill anything to get it.
+if not os.environ.get("POSTGRES_PORT"):
+    os.environ["POSTGRES_PORT"] = str(
+        _find_postgres_port(
+            int(_env_value("port", "POSTGRES_PORT", "5432")),
+            host=os.environ["POSTGRES_HOST"],
+            user=os.environ["POSTGRES_USER"],
+            password=os.environ["POSTGRES_PASSWORD"],
+        )
+    )
 
 
 @pytest.fixture(scope="session")

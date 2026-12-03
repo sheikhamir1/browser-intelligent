@@ -14,6 +14,7 @@ import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import {
   Boxes,
   ChevronRight,
+  FileText,
   LayoutDashboard,
   MessageSquare,
   PanelLeftClose,
@@ -36,6 +37,7 @@ const NAV = [
   { to: "/search", label: "Retrieval lab", icon: Search, hint: "Compare search strategies" },
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, hint: "Corpus and pipeline health" },
   { to: "/settings", label: "Settings", icon: SettingsIcon, hint: "Interface and retrieval defaults" },
+  { to: "/docs", label: "Docs", icon: FileText, hint: "The repo's own spec" },
 ];
 
 /**

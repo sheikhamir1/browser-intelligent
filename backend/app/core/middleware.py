@@ -109,6 +109,81 @@ def cors_middleware_kwargs() -> dict[str, object]:
     return kwargs
 
 
+#: Hardening headers applied to every API response (U-SEC-04). CSP is added
+#: separately because it must be relaxed for the dev Swagger docs.
+_SECURITY_HEADERS = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), interest-cohort=()"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+    (b"cross-origin-resource-policy", b"same-origin"),
+)
+#: API responses carry only JSON, so a lock-down CSP is safe; the dev docs paths
+#: (/docs, /redoc, /openapi.json) are exempted because Swagger needs its own asset
+#: sources to render.
+_API_CSP = (
+    b"content-security-policy",
+    b"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+)
+_DOC_PATHS = ("/docs", "/redoc")
+
+
+class SecurityHeadersAndSizeMiddleware:
+    """Central body-size cap (U-SEC-07) + hardening response headers (U-SEC-04).
+
+    * Rejects any request whose ``Content-Length`` exceeds ``MAX_UPLOAD_MB`` with
+      413 before it reaches a handler - one central guard instead of per-endpoint
+      checks (it wraps ``/api/chat/transcribe`` and the ingest endpoints too).
+    * Adds ``X-Content-Type-Options``, ``X-Frame-Options``, ``Referrer-Policy``,
+      ``Permissions-Policy`` and a lock-down CSP to API responses.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+        max_bytes = settings.max_upload_bytes
+        content_length = headers.get("content-length")
+        if max_bytes and content_length:
+            try:
+                if int(content_length) > max_bytes:
+                    await self._reject(send, 413, "payload too large")
+                    return
+            except ValueError:
+                pass  # a malformed length is harmless; the handler/stream bounds it
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start" and settings.security_headers_enabled:
+                extra = list(_SECURITY_HEADERS)
+                path = scope.get("path", "")
+                if not any(path.startswith(prefix) for prefix in _DOC_PATHS) and "/openapi.json" not in path:
+                    extra.append(_API_CSP)
+                message = {**message, "headers": list(message.get("headers", [])) + extra}
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+    @staticmethod
+    async def _reject(send: Send, status: int, reason: str) -> None:
+        body = f'{{"detail":"{reason}"}}'.encode()
+        response_headers = [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode()),
+        ]
+        if settings.security_headers_enabled:
+            response_headers.extend(_SECURITY_HEADERS)
+        await send(
+            {"type": "http.response.start", "status": status, "headers": response_headers}
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
 class HostOriginGuardMiddleware:
     """Reject requests whose Host (or http(s) Origin) is not local.
 

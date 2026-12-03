@@ -19,7 +19,8 @@ from app.api.serializers import chunk_payload, document_payload
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.logging import get_logger, log_data
 from app.db.database import session_scope
-from app.models import DocumentChunk, IngestionStatus
+from app.models import Document, DocumentChunk, IngestionStatus
+from app.services.ingestion import pipeline
 from app.schemas.document import (
     DocumentDeleteResponse,
     DocumentListResponse,
@@ -237,3 +238,26 @@ def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteR
             failed.append({"id": str(value), "error": "not a UUID"})
     deleted = document_repo.delete_many(session, ids)
     return DocumentDeleteResponse(deleted=ids[:deleted], count=deleted, failed=failed)  # type: ignore[arg-type]
+
+
+@router.post("/reindex", summary="Re-embed the whole corpus in the embedding model's batches")
+async def reindex_corpus(session: SessionDep) -> dict[str, Any]:
+    """
+    Re-embed every document now, in the background, batched per the active model.
+
+    Run after changing the embedding provider/model or re-index settings: vectors
+    written under one model are not comparable with another's, so this rewrites
+    them all under the current one. Each document gets its own job - watch progress
+    with ``GET /api/ingest/jobs`` (or the Library → activity list).
+    """
+    doc_ids = [str(row[0]) for row in session.execute(select(Document.id)).all()]
+    if not doc_ids:
+        return {"scheduled": 0, "documents": []}
+    pipeline.schedule_reindex_corpus(doc_ids)
+    logger.info("reindex scheduled", extra=log_data(documents=len(doc_ids)))
+    return {
+        "scheduled": len(doc_ids),
+        "documents": doc_ids,
+        "poll": "/api/ingest/jobs",
+        "note": "Re-embedding started in the background using the configured embedding model's batch size.",
+    }

@@ -56,6 +56,12 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
   const streaming = useSettings((state) => state.streaming);
   const overrides = useSettings((state) => state.overrides);
   const retrieval = useSettings((state) => state.retrievalPayload)();
+  // The chat-model slot of the same overrides map; empty = server default.
+  const model = overrides.model || null;
+  // Which engine answers this question (gemini|ollama|offline). Sent with the
+  // request so the picker can route to the OTHER provider than the server default
+  // (e.g. Ollama while Gemini's key is expired) without touching the process default.
+  const provider = overrides.provider || null;
 
   // Server transcript for this thread (undefined while loading, [] when empty).
   const cached = useConversationMessages(conversationId).data?.items;
@@ -69,14 +75,19 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
   const unmountedRef = useRef(false);
   const localIdRef = useRef(0);
 
-  useEffect(
-    () => () => {
-      // Unmount (route change) must not leave a stream writing into state.
+  // Refs survive StrictMode's simulated unmount/remount in development, so a flag
+  // that is only ever set to `true` would stay true forever after the double
+  // mount and silently swallow every streaming update: the bubble would stay
+  // empty until the whole answer landed at once, which is exactly the
+  // "streaming does not work" report. Every mount therefore re-arms the flag;
+  // the cleanup still covers real unmounts (route changes, tab close).
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
       unmountedRef.current = true;
       abortRef.current?.abort();
-    },
-    [],
-  );
+    };
+  }, []);
 
   const messages = useMemo(() => {
     const history = (cached ?? []).map(normaliseMessage);
@@ -194,6 +205,9 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
             draft.content = event.answer || draft.content;
             draft.error = event.error ?? draft.error;
             draft.threadId = event.conversation_id ?? draft.threadId;
+            // The engine/model that answered, confirmed on completion (the bubble
+            // header and the persisted row both read it, so it matches the body).
+            draft.model = event.model ?? draft.model;
             draft.sources = event.sources?.length ? event.sources : draft.sources;
             draft.retrieval = {
               ...(draft.retrieval ?? {}),
@@ -231,6 +245,10 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
         ...(threadId ? { conversation_id: threadId } : {}),
         ...(documentIds.length ? { document_ids: documentIds } : {}),
         ...(retrieval ? { retrieval } : {}),
+        // The engine + model picked in Settings, sent per request so switching is a
+        // client-side choice: no backend restart, no .env edit. Omitted = server default.
+        ...(provider ? { provider } : {}),
+        ...(model ? { model } : {}),
         include_sources: true,
         include_debug: true,
       };
@@ -319,7 +337,7 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
         );
       }
     },
-    [commit, conversationId, documentIds, onConversationCreated, retrieval, streaming],
+    [commit, conversationId, documentIds, model, provider, onConversationCreated, retrieval, streaming],
   );
 
   /** Stop streaming; keep what arrived. */
@@ -367,4 +385,6 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
     overrides,
   };
 }
+
+
 

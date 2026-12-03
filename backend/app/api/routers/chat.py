@@ -58,6 +58,8 @@ async def chat(payload: ChatRequest) -> ChatResponse:
         conversation_id=str(payload.conversation_id) if payload.conversation_id else None,
         document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
         retrieval_overrides=payload.retrieval.model_dump(exclude_none=True) if payload.retrieval else None,
+        model=payload.model,
+        provider=payload.provider,
     )
     sources = result.sources if payload.include_sources else []
     retrieval = result.retrieval if payload.include_debug else {"strategy": result.retrieval.get("strategy")}
@@ -88,14 +90,16 @@ async def chat_stream(payload: ChatRequest, request: Request) -> StreamingRespon
     return StreamingResponse(
         sse_stream_events(
             request,
-            rag_service.stream_query(
-                payload.message,
-                conversation_id=str(payload.conversation_id) if payload.conversation_id else None,
-                document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
-                retrieval_overrides=payload.retrieval.model_dump(exclude_none=True)
-                if payload.retrieval
-                else None,
-            ),
+rag_service.stream_query(
+            payload.message,
+            conversation_id=str(payload.conversation_id) if payload.conversation_id else None,
+            model=payload.model,
+            provider=payload.provider,
+            document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
+            retrieval_overrides=payload.retrieval.model_dump(exclude_none=True)
+            if payload.retrieval
+            else None,
+        ),
         ),
         media_type="text/event-stream",
         headers=SSE_HEADERS,

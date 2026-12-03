@@ -27,6 +27,7 @@ from app.core.config import settings
 from app.core.exceptions import ValidationError
 from app.core.logging import get_logger, log_data
 from app.core.retry import await_with_retry, raise_for_status
+from app.core.sanitize import sanitize_text
 from app.utils.url import is_private_host, normalize_url
 
 logger = get_logger(__name__)
@@ -128,7 +129,10 @@ def _extract_title(html: str) -> str | None:
     for pattern in (_OG_TITLE_RE, _TITLE_RE):
         match = pattern.search(html or "")
         if match:
-            title = re.sub(r"\s+", " ", match.group(1)).strip()
+            # The <title>/og:title group is raw HTML fragment text: strip any nested
+            # tags/entities so a scraped title can never smuggle markup into storage
+            # (U-SEC-06). Sanitising here covers both og:title and <title>.
+            title = sanitize_text(match.group(1))
             if title:
                 return title[:512]
     return None

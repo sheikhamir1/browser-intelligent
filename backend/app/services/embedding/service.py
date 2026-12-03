@@ -57,6 +57,11 @@ class EmbeddingProvider(Protocol):
 
     dimension: int
     name: str
+    #: How many texts this provider sends per underlying embed call for the model
+    #: in use (Gemini caps near its API limit, Ollama caps small on purpose). The
+    #: batch is therefore "per the embedding model we are using", and is exposed so
+    #: it is observable rather than a hidden constant.
+    batch_size: int
 
     async def embed_documents(
         self, texts: Sequence[str], *, titles: Sequence[str] | None = None
@@ -107,6 +112,11 @@ class GeminiEmbeddings(EmbeddingProvider):
         self._query_cache: TTLCache = TTLCache(maxsize=2048, ttl=900)
 
     # ---------------------------------------------------------------- public
+    @property
+    def batch_size(self) -> int:
+        """Texts per underlying embed call for the model in use (see Protocol)."""
+        return self._batch_size
+
     async def embed_documents(
         self, texts: Sequence[str], *, titles: Sequence[str] | None = None
     ) -> list[list[float]]:
@@ -273,6 +283,11 @@ class LocalHashEmbeddings(EmbeddingProvider):
         #: Must match ``Settings.vector_space`` for the stale-corpus check to agree.
         self.name = f"local:hashed-{self.dimension}d"
 
+    @property
+    def batch_size(self) -> int:
+        # In-process hashing has no per-call cost, so use the configured batch.
+        return max(1, settings.embedding_batch_size)
+
     async def embed_documents(
         self, texts: Sequence[str], *, titles: Sequence[str] | None = None
     ) -> list[list[float]]:
@@ -385,6 +400,11 @@ class OllamaEmbeddingsProvider(EmbeddingProvider):
         )
 
     # ---------------------------------------------------------------- public
+    @property
+    def batch_size(self) -> int:
+        """Texts per underlying embed call for the model in use (see Protocol)."""
+        return self._batch_size
+
     async def embed_documents(
         self, texts: Sequence[str], *, titles: Sequence[str] | None = None
     ) -> list[list[float]]:

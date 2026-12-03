@@ -28,7 +28,6 @@ import { Badge } from "@/components/ui/Button.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Markdown } from "@/components/common/Markdown.jsx";
 import { LoadingIndicator, AnswerSkeleton } from "@/components/chat/LoadingIndicator.jsx";
-import { SourceList } from "@/components/chat/SourceList.jsx";
 
 function ActionButton({ icon: Icon, label, onClick, active }) {
   return (
@@ -111,9 +110,10 @@ function RetrievalMeta({ retrieval, model }) {
 
 /**
  * @param {{message: object, isLast?: boolean, phase?: string, stageMessage?: string,
- *          showDebug?: boolean, sourcesCollapsed?: boolean, onRetry?: ()=>void,
- *          onToggleDebug?: ()=>void, onSelectCitation?: (n:number)=>void,
- *          onOpenChunk?: (documentId, chunkIndex, chunkId)=>void, onPreviewRetrieval?: ()=>void}} props
+ *          showDebug?: boolean, onRetry?: ()=>void,
+ *          onToggleDebug?: ()=>void, onSelectCitation?: (message:object, n:number)=>void,
+ *          onShowSources?: (message:object)=>void,
+ *          onPreviewRetrieval?: ()=>void}} props
  */
 export function ChatMessage({
   message,
@@ -121,18 +121,20 @@ export function ChatMessage({
   phase = "idle",
   stageMessage = "",
   showDebug = false,
-  sourcesCollapsed = true,
   onRetry,
   onToggleDebug,
   onSelectCitation,
-  onOpenChunk,
+  onShowSources,
   onPreviewRetrieval,
 }) {
   const isUser = message.role === "user";
   const streaming = message.status === "streaming" && !message.content;
   const hasError = Boolean(message.error_message);
-  const [sourcesOpen, setSourcesOpen] = useState(!sourcesCollapsed);
   const sources = message.sources ?? [];
+  // Adaptive routing: "direct" = answered without retrieval, "clarify" = asked
+  // back. Both legitimately have no sources, so the "not grounded" warning must
+  // not fire for them.
+  const mode = (message.retrieval ?? message.retrieval_meta)?.mode;
 
   if (isUser) {
     return (
@@ -175,6 +177,7 @@ export function ChatMessage({
             <Quote className="size-3" aria-hidden /> answer
           </span>
           {message.pending ? <Badge tone="warn">streaming</Badge> : null}
+          {mode === "direct" ? <Badge tone="neutral">chat</Badge> : null}
           {message.model ? <Badge mono>{message.model}</Badge> : null}
           {Number.isFinite(message.latency_ms) ? <Badge tone="neutral">{duration(message.latency_ms)}</Badge> : null}
           {(message.retrieval ?? message.retrieval_meta)?.stopped ? <Badge tone="neutral">stopped early</Badge> : null}
@@ -186,9 +189,13 @@ export function ChatMessage({
           {sources.length ? (
             <button
               type="button"
-              onClick={() => setSourcesOpen((value) => !value)}
+              // Sources live in the right-hand rail, for every message: an inline
+              // list stretched a two-word answer into a page, and the rail could
+              // only ever show the newest one. Clicking pins THIS message's
+              // sources there instead (opening the rail if it was hidden).
+              onClick={() => onShowSources?.(message)}
               className="ms-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted hover:bg-surface-2 hover:text-ink"
-              aria-expanded={sourcesOpen}
+              title={`Show the ${sources.length} source${sources.length === 1 ? "" : "s"} for this answer in the sources panel`}
             >
               {sources.length} source{sources.length === 1 ? "" : "s"} <Eye className="size-3" aria-hidden />
             </button>
@@ -199,7 +206,7 @@ export function ChatMessage({
           <AnswerSkeleton />
         ) : message.content ? (
           <>
-            <Markdown content={message.content} onCitation={onSelectCitation} />
+            <Markdown content={message.content} onCitation={(number) => onSelectCitation?.(message, number)} />
             {/* Blinking caret only while the tail is still arriving. */}
             {message.status === "streaming" ? (
               <span className="ms-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-[color:var(--brand)]" aria-hidden />
@@ -226,7 +233,7 @@ export function ChatMessage({
         ) : null}
 
         {/* Grounding warning - the spec's "No relevant info found" case. */}
-        {!hasError && !sources.length && message.content && message.status !== "streaming" ? (
+        {!hasError && !sources.length && message.content && message.status !== "streaming" && mode !== "direct" && mode !== "clarify" ? (
           <p className="mt-3 rounded-lg border border-dashed border-line px-2.5 py-2 text-[12px] leading-relaxed text-muted">
             Nothing in the corpus matched this question, so the reply is not grounded in a saved page. Save the
             relevant page, lower the similarity floor, or raise <span className="font-mono">top_k</span> in Retrieval
@@ -235,17 +242,6 @@ export function ChatMessage({
         ) : null}
 
         {showDebug && isLast ? <RetrievalMeta retrieval={message.retrieval ?? message.retrieval_meta} model={message.model} /> : null}
-
-        {sources.length && sourcesOpen ? (
-          <SourceList
-            sources={sources}
-            variant="inline"
-            onSelect={onSelectCitation}
-            onOpenChunk={onOpenChunk}
-            emptyHint=""
-            title="Cited passages"
-          />
-        ) : null}
 
         <footer className="mt-2 flex flex-wrap items-center gap-0.5 border-t border-line/70 pt-2 opacity-70 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
           <CopyAction text={message.content ?? ""} label="Copy answer" />

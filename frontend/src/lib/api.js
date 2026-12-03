@@ -219,8 +219,12 @@ export function buildQuery(params) {
 // --------------------------------------------------------------------------- //
 
 export const healthApi = {
-  /** Liveness plus per-subsystem checks (database / embeddings / llm). */
-  check: () => apiFetch("/api/health"),
+  /**
+   * Liveness plus per-subsystem checks (database / embeddings / llm).
+   * `fresh: true` asks the backend to bypass its 20s probe cache - used by the
+   * badge's manual refresh so a just-started Ollama is picked up immediately.
+   */
+  check: (params) => apiFetch("/api/health", { params }),
   /** Runtime configuration as the server sees it (never exposes secrets). */
   config: () => apiFetch("/api/config"),
 };
@@ -236,6 +240,12 @@ export const providersApi = {
    * `probe: true` adds a live generation + embed (one call each) - a button, not a poll.
    */
   get: (params) => apiFetch("/api/providers", { params }),
+  /**
+   * The model catalog: which chat/embedding/reranker options the backend offers
+   * (from its environment, never hardcoded here), which is current, and - for
+   * embeddings - each option's native width so the UI can warn about re-indexing.
+   */
+  models: (params) => apiFetch("/api/providers/models", { params }),
   /**
    * Switch arms on the running process. `require_ready` makes an unreachable Ollama a
    * 409 instead of a working-looking-but-broken setup; nothing is ever written to .env.
@@ -277,6 +287,11 @@ export const chatApi = {
   preview: (payload) => apiFetch("/api/chat/preview", { method: "POST", body: payload }),
   /** POST stream; the frame reader lives in lib/sse.js. */
   streamUrl: () => apiUrl("/api/chat/stream"),
+  /**
+   * Transcribe a recorded clip (chat mic). Send `multipart/form-data` with the
+   * audio under `file`; returns the transcript text for the composer.
+   */
+  transcribe: (formData) => apiFetch("/api/chat/transcribe", { method: "POST", body: formData, timeout: 120_000 }),
 };
 
 export const conversationsApi = {
@@ -289,6 +304,13 @@ export const conversationsApi = {
   clear: (id) => apiFetch(`/api/conversations/${id}/messages`, { method: "DELETE" }),
   rename: (id, title) => apiFetch(`/api/conversations/${id}/title`, { method: "POST", body: { title } }),
   ask: (id, payload) => apiFetch(`/api/conversations/${id}/chat`, { method: "POST", body: payload, timeout: 180_000 }),
+};
+
+export const docsApi = {
+  /** The repository's root Markdown files (name + title + blurb) for the Docs dock. */
+  list: () => apiFetch("/api/docs"),
+  /** One document's raw Markdown text. */
+  get: (name) => apiFetch(`/api/docs/${name}`),
 };
 
 /** Triggers a browser download of the conversation transcript. */

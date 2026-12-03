@@ -265,30 +265,123 @@ def test_supports_extras_only_off_for_the_keyless_model():
     assert resolve_provider() == "gemini"
 
 
+@ollama_only
+def test_per_request_provider_overrides_the_configured_arm():
+    """
+    The chat engine is selectable PER REQUEST, independent of the configured default.
+
+    This is the backbone of the "Gemini is down, answer this one with my local
+    model" switch the chat picker exposes: ``get_chat_model(provider=...)`` builds
+    the named engine's client regardless of ``LLM_PROVIDER``, the reported model
+    name follows that engine, and a cross-engine model name is dropped against the
+    *target* arm (not the active one).
+    """
+    from app.services.providers.llm import active_model_name
+
+    settings.google_api_key = "test-key-not-used"
+    settings.llm_provider = "gemini"  # active = gemini ...
+    built = get_chat_model(provider="ollama", model="llama3.2:1b")  # ... but ask ollama
+    assert type(getattr(built, "bound", built)).__name__ == "ChatOllama"
+    assert active_model_name("ollama") == settings.ollama_llm_model
+
+    settings.llm_provider = "ollama"  # active = ollama ...
+    settings.ollama_llm_model = "qwen3:4b"
+    assert type(get_chat_model(provider="gemini")).__name__ == "ChatGoogleGenerativeAI"  # ... but ask gemini
+    assert active_model_name("gemini") == settings.gemini_llm_model
+    assert active_model_name(None) == "qwen3:4b"  # no override -> active arm
+
+    # Sanitisation tests against the TARGET arm, not the configured one.
+    assert llm_module.sanitize_model_for_provider("llama3.2:1b", "ollama") == "llama3.2:1b"
+    assert llm_module.sanitize_model_for_provider("llama3.2:1b", "gemini") is None
+    assert llm_module.sanitize_model_for_provider("gemini-2.5-flash", "gemini") == "gemini-2.5-flash"
+    assert llm_module.sanitize_model_for_provider("gemini-2.5-flash", "ollama") is None
+    assert llm_module.sanitize_model_for_provider("anything", "offline") is None
+
+    # Unknown / auto degrade to the configured arm instead of raising on a request.
+    assert llm_module.coerce_provider("auto") is None
+    assert llm_module.coerce_provider("google") == "gemini"
+    assert llm_module.effective_provider("banana") == "ollama"  # active arm (set above)
+
+
+async def test_catalog_lists_every_chat_engine(monkeypatch):
+    """
+    The chat picker must be able to offer BOTH engines, so the catalog always
+    returns gemini + ollama + offline with a real availability flag each, not just
+    whichever arm is currently configured. A missing key makes the Gemini arm show
+    as unavailable so the UI can steer the user to the other engine.
+    """
+    async def fake_probe(url=None, **_kw):
+        return {"reachable": True, "base_url": url or "", "version": "0.0", "models": ["llama3.2:1b"], "detail": "ok"}
+
+    monkeypatch.setattr(ollama_support, "probe", fake_probe)
+    settings.google_api_key = "test-key-not-used"
+    settings.llm_provider = "ollama"  # pin the active arm so `active` is deterministic
+
+    from app.api.routers.providers import get_model_catalog
+
+    catalog = await get_model_catalog()
+    arms = {arm["provider"] for arm in catalog["chat"]["arms"]}
+    assert arms == {"gemini", "ollama", "offline"}
+    gemini = next(a for a in catalog["chat"]["arms"] if a["provider"] == "gemini")
+    ollama = next(a for a in catalog["chat"]["arms"] if a["provider"] == "ollama")
+    assert gemini["available"] is True
+    assert settings.gemini_llm_model in [o["id"] for o in gemini["options"]]
+    assert ollama["available"] is True and ollama["active"] is True
+    assert {"id": "llama3.2:1b", "installed": True} in ollama["options"]
+
+    settings.google_api_key = ""  # no key -> the Gemini arm reads as unavailable
+    no_key = await get_model_catalog()
+    gemini_down = next(a for a in no_key["chat"]["arms"] if a["provider"] == "gemini")
+    assert gemini_down["available"] is False and gemini_down["unavailable_reason"]
+
+
 def test_embedding_labels_and_settings_agree():
     """
     The stale-corpus check compares two independently built strings, so pin the
     agreement for all three arms (including a matryoshka truncation request, where
     the label must carry the *requested* size, not the column's).
-    """
-    for provider, expected in (
-        ("gemini", "gemini:gemini-embedding-001@768d"),
-        ("local", "local:hashed-768d"),
-    ):
-        settings.embedding_provider = provider
-        settings.google_api_key = "k" if provider == "gemini" else ""
-        assert embedding_service.active_vector_space() == expected
 
-    settings.embedding_provider = "ollama"
-    settings.ollama_embedding_model = "nomic-embed-text"
-    settings.embedding_dimension = 768
-    settings.ollama_embedding_dimensions = None
-    assert embedding_service.active_vector_space() == "ollama:nomic-embed-text@768d#pfx"
-    settings.ollama_embedding_model = "mxbai-embed-large"
-    assert embedding_service.active_vector_space() == "ollama:mxbai-embed-large@768d"
-    settings.ollama_embedding_dimensions = 512
-    assert embedding_service.active_vector_space() == "ollama:mxbai-embed-large@512d"
-    assert embedding_service.create_embedding_provider("ollama").dimension == 512
+    The dimension is pinned here instead of inherited from ``settings``: that
+    object is loaded from the developer's own ``.env``, which legitimately sets
+    ``EMBEDDING_DIMENSION`` for its chosen arm (bge-m3 is 1024-d, for example).
+    Without the pin this test fails on any machine whose .env is not byte-identical
+    to the default, so a fresh contributor sees a red suite for a reason that has
+    nothing to do with their change.
+    """
+    mutated = {
+        name: getattr(settings, name)
+        for name in (
+            "embedding_provider",
+            "embedding_dimension",
+            "google_api_key",
+            "ollama_embedding_model",
+            "ollama_embedding_dimensions",
+        )
+    }
+    settings.embedding_dimension = 768  # the expectations below are written for 768
+    try:
+        for provider, expected in (
+            ("gemini", "gemini:gemini-embedding-001@768d"),
+            ("local", "local:hashed-768d"),
+        ):
+            settings.embedding_provider = provider
+            settings.google_api_key = "k" if provider == "gemini" else ""
+            assert embedding_service.active_vector_space() == expected
+
+        settings.embedding_provider = "ollama"
+        settings.ollama_embedding_model = "nomic-embed-text"
+        settings.ollama_embedding_dimensions = None
+        assert embedding_service.active_vector_space() == "ollama:nomic-embed-text@768d#pfx"
+        settings.ollama_embedding_model = "mxbai-embed-large"
+        assert embedding_service.active_vector_space() == "ollama:mxbai-embed-large@768d"
+        settings.ollama_embedding_dimensions = 512
+        assert embedding_service.active_vector_space() == "ollama:mxbai-embed-large@512d"
+        assert embedding_service.create_embedding_provider("ollama").dimension == 512
+    finally:
+        # Leave the process-wide settings as we found them: this file mutates the
+        # singleton, and a leaked 768 would silently change later tests.
+        for name, value in mutated.items():
+            setattr(settings, name, value)
 
 
 def test_active_vector_space_survives_a_broken_provider():

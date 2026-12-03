@@ -89,26 +89,76 @@ def resolve_provider() -> str:
     return settings.resolved_llm_provider()
 
 
-def active_model_name() -> str:
+#: Spelling variants the UI/env accept for each provider. Anything else (including
+#: ``""`` and ``"auto"``) means "no explicit override" so the request follows the
+#: configured arm - which is what a fresh clone and every older client expect.
+_PROVIDER_ALIASES = {
+    "gemini": "gemini",
+    "google": "gemini",
+    "ollama": "ollama",
+    "offline": "offline",
+    "local": "offline",
+    "mock": "offline",
+    "echo": "offline",
+    "off": "offline",
+    "none": "offline",
+}
+
+
+def coerce_provider(value: object) -> str | None:
     """
-    The model name the ACTIVE chat arm will really use.
+    Normalise an *explicit* provider choice to ``gemini`` | ``ollama`` | ``offline``.
+
+    Returns ``None`` for ``""``, ``"auto"``, ``None`` or any unknown value: there is
+    no per-request provider in that case, so the request keeps following the
+    configured arm. Returning ``None`` (rather than raising) is deliberate - a bad
+    ``provider`` field from an old client or a hand-edited body must degrade to the
+    documented default, not turn every chat request into a 500.
+    """
+    if value is None:
+        return None
+    return _PROVIDER_ALIASES.get(str(value).strip().lower())
+
+
+def effective_provider(provider: str | None = None) -> str:
+    """
+    The provider a call should really use: the explicit request choice if there is
+    a valid one, otherwise the configured (active) arm.
+
+    This is the single seam that lets the chat model be answered by a *different*
+    arm than the deployment default - "Gemini quota is out, use my local model for
+    this question" - without mutating global settings or restarting anything.
+    """
+    explicit = coerce_provider(provider)
+    if explicit:
+        return explicit
+    return resolve_provider()
+
+
+def active_model_name(provider: str | None = None) -> str:
+    """
+    The model name the resolved chat arm will really use.
 
     Response payloads and logs report this instead of ``settings.gemini_llm_model``:
     a local (or offline) deployment that answers "gemini-2.5-flash" makes the user
     debug the wrong thing. Keep this as the single fallback so /api/chat, the SSE
     frames and the startup log cannot drift apart.
+
+    When ``provider`` is passed the reported name is the model *that arm* is
+    configured with, so a per-request Gemini override says "gemini-2.5-flash" and an
+    Ollama one says "llama3.1:8b" - not whichever arm happens to be the default.
     """
-    provider = resolve_provider()
-    if provider == "ollama":
+    resolved = effective_provider(provider)
+    if resolved == "ollama":
         from app.services.providers import ollama as ollama_support
 
         return ollama_support.chat_model()
-    if provider == "offline":
+    if resolved == "offline":
         return "extractive-offline"
     return settings.gemini_llm_model
 
 
-def supports_extras() -> bool:
+def supports_extras(provider: str | None = None) -> bool:
     """
     Can the current chat arm be trusted with the optional quality steps?
 
@@ -117,12 +167,44 @@ def supports_extras() -> bool:
     model, which cannot follow the instruction shapes. A local Ollama model is a
     real instruct model, so everything stays on - that distinction is why this is a
     named predicate instead of ``resolve_provider() == "offline"`` sprinkled around.
+
+    ``provider`` lets a per-request override turn the extras off for an offline
+    answer even when the deployment default would keep them on.
     """
-    return resolve_provider() != "offline"
+    return effective_provider(provider) != "offline"
+
+
+def sanitize_model_for_provider(model: str | None, provider: str | None = None) -> str | None:
+    """
+    Drop an explicit model name that does not belong to the target provider.
+
+    A conversation (or the Settings picker) can carry a model saved under a
+    different chat arm - e.g. a thread created while ``LLM_PROVIDER=ollama``
+    storing ``llama3.2:1b``, then the answer is routed to Gemini. Sending that to
+    the Gemini API is a hard 404 (``models/llama3.2:1b is not found``), so the
+    stale value is discarded and the provider's own configured model is used.
+
+    The discriminator is the Ollama ``name:tag`` form (contains ``:``); Gemini
+    model names never do, and are dropped for the Ollama arm because a Gemini
+    name is not a locally-installed model. ``provider`` selects which arm to test
+    against (default = the active one); passing it is what makes a per-request
+    "use Ollama / llama3.2:1b" keep its name instead of being silently dropped.
+    """
+    resolved = effective_provider(provider)
+    if not model:
+        return None
+    if resolved == "offline":
+        return None
+    if resolved == "gemini" and ":" in model:
+        return None
+    if resolved == "ollama" and ("/" in model or "gemini" in model.lower()):
+        return None
+    return model
 
 
 def get_chat_model(
     *,
+    provider: str | None = None,
     model: str | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
@@ -133,11 +215,19 @@ def get_chat_model(
     """
     Build a chat model for one request.
 
-    ``fast=True`` selects ``GEMINI_FAST_MODEL`` for cheap background work (query
-    condensation, follow-up suggestions) so the user-visible answer keeps the
-    better model.
+    ``fast=True`` selects ``GEMINI_FAST_MODEL`` / ``OLLAMA_FAST_MODEL`` for cheap
+    background work (query condensation, routing, follow-up suggestions) so the
+    user-visible answer keeps the better model.
+
+    ``provider`` overrides the *configured* arm for this single call - it is how a
+    question is answered by Ollama when the deployment default is Gemini (or the
+    reverse). Omitted/blank/unknown = the configured arm, so every existing caller
+    is unaffected. ``model`` is sanitised against that same provider (never a
+    cross-provider name reaches the client).
     """
-    provider = resolve_provider()
+    provider = effective_provider(provider)
+    # Never hand a cross-provider model name to the client (see above).
+    model = sanitize_model_for_provider(model, provider)
 
     if provider == "offline":
         logger.debug("using offline extractive chat model")

@@ -19,7 +19,7 @@ import asyncio
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Query, Response, status
 from sqlalchemy import text
 
 from app.api.deps import SessionDep
@@ -108,10 +108,30 @@ async def _embedding_check() -> dict:
 
 
 @router.get("/health", summary="Liveness + component status")
-async def health(session: SessionDep) -> dict:
+async def health(
+    session: SessionDep,
+    fresh: bool = Query(
+        False,
+        description="Bypass the probe caches and re-check live (used by the badge's manual refresh)",
+    ),
+) -> dict:
     db = _database_check(session)
-    embedding = await cached_probe("embedding", _embedding_check)
-    llm = await cached_probe("llm", llm_healthcheck)
+    if fresh:
+        # Manual refresh: drop both the 20s health-probe cache and the 10s Ollama
+        # daemon-probe cache, then probe live and re-seed the cache. Without this a
+        # just-started Ollama keeps showing the stale error until the TTL expires,
+        # which is why the refresh button used to appear to do nothing.
+        from app.services.providers import ollama as ollama_support
+
+        ollama_support.clear_probe_cache()
+        embedding = await _embedding_check()
+        llm = await llm_healthcheck()
+        now = time.monotonic()
+        _probe_cache["embedding"] = (now, embedding)
+        _probe_cache["llm"] = (now, llm)
+    else:
+        embedding = await cached_probe("embedding", _embedding_check)
+        llm = await cached_probe("llm", llm_healthcheck)
     return {
         "status": "ok" if db["ok"] else "degraded",
         "version": settings.app_version,

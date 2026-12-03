@@ -26,7 +26,6 @@ from app.utils.text import truncate
 
 logger = get_logger(__name__)
 
-_MAX_CANDIDATES = 16
 _EXCERPT_CHARS = 420
 
 #: Lazy-loaded cross-encoder model (None until first use).
@@ -107,7 +106,10 @@ def rerank_with_cross_encoder(
     if model is None:
         return list(hits)
 
-    candidates = list(hits)[:_MAX_CANDIDATES]
+    # Batch size comes from the cross-encoder model's own setting, so scoring is
+    # paced for that model rather than scoring every pair in one opaque call.
+    batch = max(1, settings.rerank_cross_encoder_batch)
+    candidates = list(hits)[:batch]
     pairs = [
         (
             question,
@@ -118,7 +120,7 @@ def rerank_with_cross_encoder(
         for hit in candidates
     ]
     try:
-        scores = model.predict(pairs, show_progress_bar=False)
+        scores = model.predict(pairs, batch_size=batch, show_progress_bar=False)
     except Exception as exc:  # noqa: BLE001 - advisory step
         logger.warning("cross-encoder rerank failed", extra=log_data(error=str(exc)[:200]))
         return list(hits)
@@ -151,7 +153,7 @@ async def rerank_with_llm(
     if len(hits) < 2 or not supports_extras():
         return list(hits)
 
-    candidates = list(hits)[:_MAX_CANDIDATES]
+    candidates = list(hits)[: max(1, settings.rerank_llm_candidates)]
     lines = [
         f"{index}: {truncate(hit.retrieval_text if hasattr(hit, 'retrieval_text') else hit.content, _EXCERPT_CHARS)}"
         for index, hit in enumerate(candidates, start=1)
@@ -247,3 +249,17 @@ def _message_content(message: object) -> str:
             if isinstance(part, (str, dict))
         )
     return str(content or "")
+
+
+def rerank_batch_size() -> int:
+    """
+    The batch the active reranker uses, chosen per its model.
+
+    A local cross-encoder scores ``RERANK_CROSS_ENCODER_BATCH`` (query, passage)
+    pairs per predict call; LLM listwise reranking packs
+    ``RERANK_LLM_CANDIDATES`` candidates into one prompt. Surfaced by the providers
+    API so the batch in force for the configured reranker is observable.
+    """
+    if settings.reranker_model_path:
+        return max(1, settings.rerank_cross_encoder_batch)
+    return max(1, settings.rerank_llm_candidates)

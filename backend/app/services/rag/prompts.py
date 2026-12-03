@@ -36,6 +36,21 @@ Style:
 - No preamble ("Great question", "Based on the context provided") and no closing summary of what you just said.
 - Answer in the same language as the question."""
 
+#: Used when the user asks for a whole-corpus overview ("summarise everything in
+#: my knowledge base"). The default prompt would refuse ("save more documents"),
+#: because a sample of passages can never be literally *everything*; this prompt
+#: tells the model to summarise the breadth the passages represent instead.
+OVERVIEW_SYSTEM = """You are writing a short overview of what a user's personal knowledge base covers.
+
+You are given numbered passages [n] sampled broadly across their saved pages.
+
+Rules:
+- Write ONE concise paragraph summarising the range of topics and content the passages represent.
+- Base every point only on the passages, citing [n] for each topic.
+- These passages ARE a sample of the library; summarise what they show. Do NOT call the knowledge base incomplete and do NOT ask the user to save more - this is its breadth.
+- Lead with the paragraph. No preamble, no closing recap.
+- Answer in the same language as the question."""
+
 ANSWER_TEMPLATE = """## Retrieved context
 
 Each block starts with [n] SourceTitle › Section. Use these only.
@@ -57,6 +72,51 @@ ANSWER_PROMPT = ChatPromptTemplate.from_messages(
         MessagesPlaceholder(variable_name="history", optional=True),
         ("human", ANSWER_TEMPLATE),
     ]
+)
+
+# --------------------------------------------------------------------------- #
+# Adaptive routing (decide whether to retrieve at all)
+# --------------------------------------------------------------------------- #
+
+#: The router is a tiny classification call: it never answers the question, it
+#: only picks how the question should be handled. Keeping it to one word makes it
+#: cheap and robust even on a small local model.
+ROUTER_SYSTEM = """You are a routing classifier for a personal knowledge base of saved web pages.
+Decide how to handle the user's latest message and reply with exactly ONE word:
+- retrieve  -> the answer needs facts, quotes or details from the user's SAVED PAGES / notes / documents (e.g. "what did I save about X", "according to my notes...", "summarise my saved pages on Y", "what does the article say about Z").
+- direct    -> general chat, greetings, questions about YOU the assistant (who are you, what can you do, what is in your memory / your knowledge / the database), opinions, coding help, or anything answerable WITHOUT the saved pages.
+- clarify   -> too vague to answer safely (e.g. "status?", "fix it", "tell me about it").
+Rules: one word only, lowercase, no punctuation. Prefer 'direct' for greetings, chit-chat, and any question about the assistant, its memory or its capabilities. Prefer 'retrieve' ONLY when the user clearly wants content from their saved pages."""
+
+ROUTER_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        ("system", ROUTER_SYSTEM),
+        MessagesPlaceholder(variable_name="history", optional=True),
+        ("human", "{question}"),
+    ]
+)
+
+#: A normal, non-grounded assistant prompt for "direct" mode: the model answers
+#: from its own knowledge and the conversation, with no saved-page context.
+DIRECT_SYSTEM_PROMPT = """You are a helpful, concise assistant. Answer the user directly and naturally.
+Use the conversation history for context. Do not invent citations or claim to have read the user's saved pages.
+Lead with the answer in 1-2 sentences, then add detail only if useful. Markdown is fine. Answer in the same language as the question."""
+
+DIRECT_TEMPLATE = """{question}"""
+
+DIRECT_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        ("system", "{system_prompt}"),
+        MessagesPlaceholder(variable_name="history", optional=True),
+        ("human", DIRECT_TEMPLATE),
+    ]
+)
+
+#: Canned reply for "clarify" mode - returned without a model call (free,
+#: instant, and it cannot hallucinate a wrong assumption).
+CLARIFY_ANSWER = (
+    "Could you tell me a little more about what you'd like?\n\n"
+    "For example: are you asking about something in your saved pages, or a general question?"
 )
 
 #: History-aware query condensation: follow-ups ("and its memory cost?") are

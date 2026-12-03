@@ -26,6 +26,7 @@ import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.j
 import { Kbd } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { OverrideControls } from "@/components/settings/OverrideControls.jsx";
+import { ModelPicker } from "@/components/settings/ModelPicker.jsx";
 import { ProviderMatrix } from "@/components/settings/ProviderMatrix.jsx";
 import { useConfig, errorMessage } from "@/hooks/queries.js";
 import { useTheme } from "@/hooks/useTheme.js";
@@ -192,7 +193,13 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="grid gap-4 rounded-xl border border-line bg-surface-2/40 p-3 sm:grid-cols-3">
+              <div className="grid gap-4 rounded-xl border border-line bg-surface-2/40 p-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Switch
+                  label="Adaptive routing"
+                  description="Let the AI decide: answer directly, search your saved pages, or ask back."
+                  checked={settings.adaptiveRouting}
+                  onCheckedChange={settings.setAdaptiveRouting}
+                />
                 <Switch
                   label="Stream answers"
                   description="Token-by-token via SSE. Off = one request, simpler errors."
@@ -278,6 +285,10 @@ export function SettingsPage() {
               belong to Gemini or to a local model, and it is the only server setting
               the UI can change without editing files. */}
           <ProviderMatrix />
+
+          {/* The model picker: per-request chat model, plus the honest picture of
+              the embedding and reranker options the backend offers. */}
+          <ModelPicker />
 
           <Card>
             <CardHeader

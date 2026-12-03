@@ -83,6 +83,46 @@ export function rehypeCitations() {
   return (tree) => walk(tree);
 }
 
+/**
+ * GitHub-style slug for a heading's text: lowercase, drop punctuation, spaces to
+ * hyphens. Used to give headings an `id` so a Markdown table-of-contents link
+ * (`[Prerequisites](#prerequisites)`) scrolls to the section on the same page.
+ */
+export function slugify(text) {
+  return String(text ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "") // keep letters, numbers, spaces, hyphens
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/**
+ * rehype plugin: give every ``h1``–``h6`` a stable ``id`` (GitHub-style slug,
+ * de-duplicated). Runs *after* ``rehypeSanitize`` so the ids are not stripped.
+ */
+export function rehypeHeadings() {
+  return (tree) => {
+    const seen = new Map();
+    const visit = (node) => {
+      if (node.type === "element" && /^h[1-6]$/.test(node.tagName)) {
+        node.properties = node.properties || {};
+        if (!node.properties.id) {
+          const base = slugify(textOf(node)) || "section";
+          let id = base;
+          let n = 1;
+          while (seen.has(id)) id = `${base}-${n++}`;
+          seen.set(id, true);
+          node.properties.id = id;
+        }
+      }
+      for (const child of node.children ?? []) visit(child);
+    };
+    visit(tree);
+  };
+}
+
 /** Copy affordance with its own transient state (no global store needed for 1.2 s). */
 export function CopyButton({ text, getText, label = "Copy", className }) {
   const [copied, setCopied] = useState(false);
@@ -163,22 +203,58 @@ function MarkdownImpl({ content, className, onCitation, size = "sm" }) {
         // instead of becoming markup.
         skipHtml
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize, [rehypeHighlight, { detect: true, ignoreMissing: true }], [rehypeCitations]]}
+        rehypePlugins={[
+          rehypeSanitize,
+          [rehypeHighlight, { detect: true, ignoreMissing: true }],
+          [rehypeCitations],
+          // Headings get ids last, after sanitize, so a same-page table-of-contents
+          // link (`#section`) has a target to scroll to.
+          [rehypeHeadings],
+        ]}
         components={{
-          a: ({ href, children, ...rest }) => (
-            <a href={href} target="_blank" rel="noreferrer noopener" {...rest}>
-              {children}
-              <ExternalLink className="ms-1 inline-block size-3 align-baseline opacity-60" aria-hidden />
-            </a>
-          ),
+          // NOTE: react-markdown v10 passes a `node` prop (the hast node) to every
+          // custom renderer. It must NOT be spread onto a DOM element - doing so
+          // renders a literal `node="[object Object]"` attribute (invalid HTML, and
+          // visible in the docs tables). Each override therefore destructures only
+          // the props it needs and drops the rest.
+          a: ({ href, title, children }) => {
+            // In-page anchor (table of contents): scroll to the section, do NOT open
+            // a new tab and do NOT add the external-link icon.
+            if (typeof href === "string" && href.startsWith("#")) {
+              return (
+                <a href={href} title={title}>
+                  {children}
+                </a>
+              );
+            }
+            return (
+              <a href={href} title={title} target="_blank" rel="noreferrer noopener">
+                {children}
+                <ExternalLink className="ms-1 inline-block size-3 align-baseline opacity-60" aria-hidden />
+              </a>
+            );
+          },
           pre: CodeBlock,
           // Inline vs block code styling is done in CSS (`code:not(pre code)`),
           // which is exactly the distinction react-markdown v10 no longer passes as
           // a prop - so we do not override `code` at all.
-          table: ({ children, ...rest }) => (
+          table: ({ children }) => (
             <div className="my-3 overflow-x-auto rounded-lg border border-line">
-              <table {...rest}>{children}</table>
+              <table>{children}</table>
             </div>
+          ),
+          // Cell padding via utilities (not the `.answer` component-layer rule):
+          // Tailwind's `prose` utilities would otherwise win the cascade and leave
+          // the text flush against the cell border. `style` carries GFM alignment.
+          th: ({ style, children }) => (
+            <th style={style} className="px-3.5 py-2 text-left font-semibold">
+              {children}
+            </th>
+          ),
+          td: ({ style, children }) => (
+            <td style={style} className="px-3.5 py-2 align-top">
+              {children}
+            </td>
           ),
         }}
       >
