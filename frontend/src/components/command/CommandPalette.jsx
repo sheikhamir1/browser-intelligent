@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
-import { applyTheme, readStoredTheme } from "@/lib/theme.js";
+import { applyTheme, nextTheme, readStoredTheme } from "@/lib/theme.js";
 import { useConversations } from "@/hooks/queries.js";
 import { useIngestStore } from "@/store/uiStore.js";
 
@@ -102,11 +102,11 @@ export function CommandPalette({ onToggleSidebar }) {
       {
         id: "action-toggle-theme",
         group: "Actions",
-        label: "Toggle theme",
-        hint: "Switch between light and dark",
+        label: "Cycle theme",
+        hint: "Daylight → Midnight → Contrast → Neon → Ember",
         icon: SunMoon,
         run: () => {
-          applyTheme(readStoredTheme() === "dark" ? "light" : "dark");
+          applyTheme(nextTheme(readStoredTheme()));
           setOpen(false);
         },
       },

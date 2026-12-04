@@ -100,9 +100,9 @@ export function DashboardPage() {
           <>
             <Tooltip content="Re-fetch every panel">
               <Button
-                size="md"
+                size="sm"
                 variant="ghost"
-                icon={<RefreshCcw className={cn("size-4", (stats.isFetching || jobs.isFetching || recent.isFetching) && "animate-spin")} />}
+                icon={<RefreshCcw className={cn("size-3.5", (stats.isFetching || jobs.isFetching || recent.isFetching) && "animate-spin")} />}
                 onClick={() => {
                   void Promise.all([stats.refetch(), jobs.refetch(), recent.refetch(), config.refetch(), health.refetch()]);
                 }}
@@ -110,11 +110,8 @@ export function DashboardPage() {
                 Refresh
               </Button>
             </Tooltip>
-            <Button size="md" variant="secondary" icon={<Search className="size-4" />} onClick={() => navigate("/search")}>
+            <Button size="sm" variant="secondary" icon={<Search className="size-3.5" />} onClick={() => navigate("/search")}>
               Test retrieval
-            </Button>
-            <Button size="md" variant="primary" icon={<Sparkles className="size-4" />} onClick={() => openIngest()}>
-              Add page
             </Button>
           </>
         }

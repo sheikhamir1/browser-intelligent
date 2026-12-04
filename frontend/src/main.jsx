@@ -16,13 +16,14 @@ import { TooltipProvider } from "@/components/ui/Overlays.jsx";
 
 import App from "@/App.jsx";
 import { queryClient } from "@/lib/queryClient.js";
-import { applyTheme, readStoredTheme } from "@/lib/theme.js";
-import "highlight.js/styles/github-dark.css";
+import { applyTheme, readStoredTheme, themeMeta } from "@/lib/theme.js";
 import "@/index.css";
 
-// Apply the theme before the first paint so a dark-preference user never sees a
-// white flash between HTML load and React mount.
-applyTheme(readStoredTheme());
+// Apply the theme before the first paint so a user never sees a flash between
+// HTML load and React mount. index.html runs an equivalent inline script even
+// earlier (before the CSS request resolves); this keeps the two in sync when a
+// value was stored between the two.
+const initialTheme = applyTheme(readStoredTheme(), { persist: false });
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
@@ -33,10 +34,11 @@ ReactDOM.createRoot(document.getElementById("root")).render(
         </BrowserRouter>
       </TooltipProvider>
     </QueryClientProvider>
-    {/* Top-right toasts, stacked, dismissible; matches the app's dark surface. */}
+    {/* Top-right toasts, stacked, dismissible. `theme` follows the active scheme
+        so toasts are not white-on-dark in Daylight or black-on-black in Contrast. */}
     <Toaster
       position="top-right"
-      theme="dark"
+      theme={themeMeta(initialTheme).scheme === "light" ? "light" : "dark"}
       richColors
       closeButton
       toastOptions={{ duration: 4500, className: "!font-sans" }}

@@ -31,8 +31,9 @@ import { toast } from "sonner";
 
 import { cn, relativeTime } from "@/lib/format.js";
 import { conversationsApi, downloadConversation } from "@/lib/api.js";
-import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
+import { Button, IconButton } from "@/components/ui/Button.jsx";
 import { EmptyState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
+import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/Overlays.jsx";
 import { Input, SearchInput } from "@/components/ui/Forms.jsx";
 import { errorMessage, useConversations, useDeleteConversation } from "@/hooks/queries.js";
@@ -74,15 +75,17 @@ function ConversationRow({ conversation, active, onOpen, onRename, onPin, onRege
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -8 }}
-      className={cn(
-        "relative group/item",
-        active ? "ring-1 ring-[color:var(--brand)_40%] bg-[color:color-mix(in_oklab,var(--brand)_8%,transparent)]" : "",
-      )}
+      // The <li> is only a positioning/hover wrapper. The active state lives on
+      // the rounded child below, so the fill and the ring follow the same
+      // radius - painting them here produced a square box behind a rounded row.
+      className="group/item relative"
     >
       <div
         className={cn(
           "flex items-center gap-1 rounded-xl pe-1 ps-1.5 transition-colors duration-200",
-          active ? "bg-[color:color-mix(in_oklab,var(--brand)_12%,transparent)] text-ink" : "text-ink-soft hover:bg-surface-2 hover:text-ink",
+          active
+            ? "bg-[color:color-mix(in_oklab,var(--brand)_12%,transparent)] text-ink ring-1 ring-inset ring-[color:color-mix(in_oklab,var(--brand)_38%,transparent)]"
+            : "text-ink-soft hover:bg-surface-2 hover:text-ink",
         )}
       >
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 py-2 text-left" title={conversation.title || "Untitled"}>
@@ -173,13 +176,23 @@ export function ConversationsRail({ onNavigate, overlay = false }) {
 
   const list = (
     <>
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-        <h2 className="text-[11px] font-bold tracking-wide text-muted uppercase">History</h2>
-        <Badge tone="neutral">{conversations.data?.total ?? 0}</Badge>
-        <IconButton label="Refresh conversations" size="icon-sm" variant="ghost" className="ms-auto" onClick={refresh}>
-          <Loader2 className={cn("size-3.5", conversations.isFetching && "animate-spin")} aria-hidden />
-        </IconButton>
-      </div>
+      <PanelHeader
+        title="History"
+        count={conversations.data?.total ?? 0}
+        actions={
+          <>
+            <IconButton label="Refresh conversations" size="icon-sm" variant="ghost" onClick={refresh}>
+              <Loader2 className={cn("size-3.5", conversations.isFetching && "animate-spin")} aria-hidden />
+            </IconButton>
+            {/* The overlay has no page header above it, so it carries its own close. */}
+            {overlay ? (
+              <IconButton label="Close history" size="icon-sm" variant="ghost" onClick={() => onNavigate?.()}>
+                <X className="size-4" />
+              </IconButton>
+            ) : null}
+          </>
+        }
+      />
 
       {(conversations.data?.items?.length ?? 0) > 4 ? (
         <div className="px-2 py-1.5">
@@ -280,12 +293,6 @@ export function ConversationsRail({ onNavigate, overlay = false }) {
           aria-label="Conversation history"
         >
           <div className="flex h-full min-h-0 flex-col">
-            <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-              <span className="text-[12.5px] font-semibold text-ink">Conversations</span>
-              <IconButton label="Close history" size="icon-sm" variant="ghost" className="ms-auto" onClick={() => onNavigate?.()}>
-                <X className="size-4" />
-              </IconButton>
-            </div>
             {list}
           </div>
         </motion.div>
@@ -294,7 +301,7 @@ export function ConversationsRail({ onNavigate, overlay = false }) {
   }
 
   return (
-    <aside className="flex h-full min-h-0 w-full flex-col bg-surface" aria-label="Conversation history">
+    <aside className="rail-surface flex h-full min-h-0 w-full flex-col" aria-label="Conversation history">
       {list}
     </aside>
   );

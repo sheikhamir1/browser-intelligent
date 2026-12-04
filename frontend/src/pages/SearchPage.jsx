@@ -22,6 +22,7 @@ import { Card, CardHeader, CardBody, EmptyState, ErrorState, SkeletonRows } from
 import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Header } from "@/components/layout/Header.jsx";
+import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { useConfig, useDocumentList, errorMessage } from "@/hooks/queries.js";
 import { useDebouncedCallback } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
@@ -163,17 +164,20 @@ export function SearchPage() {
   );
 
   const scopeRail = (
-    <aside className="flex h-full min-h-0 w-full flex-col border-l border-line bg-surface" aria-label="Search scope">
-      <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <h2 className="text-[12px] font-semibold tracking-wide text-muted uppercase">Scope</h2>
-        {scope.ids.length ? (
-          <button type="button" onClick={scope.clear} className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-ink">
-            <X className="size-3" aria-hidden /> clear
-          </button>
-        ) : (
-          <span className="font-mono text-[11px] text-muted">all</span>
-        )}
-      </header>
+    <aside className="rail-surface flex h-full min-h-0 w-full flex-col border-l border-line" aria-label="Search scope">
+      <PanelHeader
+        title="Scope"
+        count={scope.ids.length ? scope.ids.length : undefined}
+        actions={
+          scope.ids.length ? (
+            <button type="button" onClick={scope.clear} className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-ink">
+              <X className="size-3" aria-hidden /> clear
+            </button>
+          ) : (
+            <span className="font-mono text-[11px] text-muted">all</span>
+          )
+        }
+      />
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         <p className="mb-2 px-0.5 text-[11px] leading-relaxed text-muted">
           Restrict the search to the documents you pick. An empty scope searches the whole corpus.
@@ -224,9 +228,15 @@ export function SearchPage() {
         <div className="mx-auto w-full max-w-[1100px] space-y-4">
           <Card>
             <CardBody className="space-y-3">
+              {/* The button must align with the *input*, not with the whole Field.
+                  Field renders label + input + hint, so `items-end` was aligning
+                  the button to the hint's baseline - 25px below the input, which
+                  read as a misaligned control. The hint now sits under the row
+                  instead, so both the input and the button (both 38px) share one
+                  bottom edge at any width. */}
               <div className="flex flex-wrap items-end gap-2">
                 <div className="min-w-[14rem] flex-1">
-                  <Field label="Query" htmlFor="lab-query" hint="Empty query returns the newest chunks, so you can eyeball the index.">
+                  <Field label="Query" htmlFor="lab-query">
                     <Input
                       id="lab-query"
                       autoFocus
@@ -246,10 +256,17 @@ export function SearchPage() {
                   Search
                 </Button>
               </div>
+              <p className="text-[12px] leading-relaxed text-muted">
+                Empty query returns the newest chunks, so you can eyeball the index.
+              </p>
 
+              {/* Four peer controls, so they must share one label style and one
+                  vertical rhythm. The sliders already render their own label at
+                  12.5px/ink-soft, so the Strategy and LLM re-rank columns match
+                  that exactly instead of each inventing its own heading size. */}
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <p className="mb-1.5 text-[12px] font-medium text-ink-soft">Strategy</p>
+                <div className="space-y-1.5">
+                  <p className="text-[12.5px] font-medium text-ink-soft">Strategy</p>
                   <Segmented value={strategy} onValueChange={setStrategy} items={STRATEGIES} aria-label="Search strategy" />
                 </div>
                 <Slider label="top_k" value={topK} min={1} max={25} step={1} onValueChange={setTopK} hint="Results requested from the API" />
@@ -263,15 +280,22 @@ export function SearchPage() {
                   onValueChange={setMinSimilarity}
                   hint="Filter weak vector matches (0 = off)"
                 />
-                <div className="grid content-center gap-2">
-                  <Switch label="LLM re-rank" checked={rerank} onCheckedChange={setRerank} description="Adds a rerank pass" />
-                  <button
-                    type="button"
-                    onClick={() => setShowPayload((value) => !value)}
-                    className="inline-flex items-center gap-1 self-start text-[12px] text-muted hover:text-ink"
-                  >
-                    <Braces className="size-3" aria-hidden /> {showPayload ? "hide" : "show"} request payload
-                  </button>
+                {/* Same anatomy as the two sliders beside it: a plain label row,
+                    then the control. Putting the switch *in* the label row made
+                    that row 22px tall while its neighbours were 19px, so the
+                    fourth heading sat 2px low and the row never lined up. */}
+                <div className="space-y-1.5">
+                  <p className="text-[12.5px] font-medium text-ink-soft">LLM re-rank</p>
+                  <div className="flex h-5 items-center justify-between gap-2">
+                    <Switch bare label="LLM re-rank" checked={rerank} onCheckedChange={setRerank} />
+                    <button
+                      type="button"
+                      onClick={() => setShowPayload((value) => !value)}
+                      className="inline-flex items-center gap-1 text-[12px] text-muted hover:text-ink"
+                    >
+                      <Braces className="size-3" aria-hidden /> {showPayload ? "hide" : "show"} payload
+                    </button>
+                  </div>
                 </div>
               </div>
 

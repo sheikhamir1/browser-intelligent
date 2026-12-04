@@ -311,10 +311,50 @@ Everything else is normal product improvement.
       **P1 · S · Phase 1.**
 - [ ] **U-UX-03 — State audit.** Every screen has skeleton/empty/error/retry (Library, Chat,
       Search, Dashboard, Settings). **P1 · M · Phase 1.**
-- [ ] **U-UX-04 — Accessibility pass.** Keyboard nav, focus rings, ARIA labels, contrast,
-      reduced-motion. **P1 · M · Phase 1.**
-- [ ] **U-UX-05 — Responsive layout.** Make Library and Chat usable on a small laptop/tablet.
+- [x] **U-UX-04 — Accessibility pass.** *Partially done 2026-12-04 (THEME-01..04, VIS-02).*
+      Reduced-motion is now honoured by every decorative animation (aurora, hero glows, entrance
+      rises, sheen, nav indicator) through one consolidated rule; the theme picker is a real
+      `aria-pressed` button group; the sidebar exposes `aria-current="page"`; Contrast theme is
+      AAA-verified numerically (14.45–21:1). Still open: a full keyboard-trap and focus-order audit
+      across the dialogs and the resizable panels. **P1 · M · Phase 1.**
+- [x] **U-UX-14 — Five themes + a real type system.** *Done 2026-12-04 (THEME-01..04, TYPE-01).*
+      Daylight / Midnight / Contrast / Neon / Ember, all 31 tokens each, contrast-audited, with a
+      picker in the header and Settings. Display face (Space Grotesk) + tokenised type scale; the
+      broken `@font-face` that had been silently falling back to system-ui is fixed.
+      **P1 · M · Phase 1.**
+- [ ] **U-UX-15 — Per-theme asset tuning.** The logo SVG and favicons are single-colour and read
+      fine in all five themes, but the brand mark could pick up `--brand` per theme (Neon violet,
+      Ember orange) for a stronger identity. **P3 · S · Phase 3.**
+- [ ] **U-UX-16 — Theme-aware chart palette.** No charts exist yet; when dashboard trend charts are
+      added (U-VIS-*), build the series palette per theme rather than inverting a light palette
+      (dark-first data-viz). **P2 · S · Phase 3.**
+- [ ] **U-UX-17 — Pick a direction from `/design-lab` and promote it.** Three directions are
+      rendered live (UI-LAB-01): A Linear precision, B Geist console, C Editorial bold. Once chosen,
+      promote the winner's `.dir-*` variables into the real theme blocks and apply it to the shell.
+      Current recommendation: **B for app chrome + C for landing/empty states** (quiet tool,
+      expressive marketing - what modern SaaS actually ships). Then delete the dev route or gate it
+      behind a build flag so it is not shipped. **P1 · M · Phase 1.**
+- [ ] **U-UX-18 — Reference capture for design review.** Dribbble and similar galleries block
+      automated fetching (AWS WAF). If visual references are needed again, capture them manually
+      into `docs/reference/` rather than relying on a fetch tool. **P3 · S · Phase 3.**
+- [x] **U-UX-05 — Responsive layout.** *Partially done 2026-12-04 (UI-RAIL-01/02, UI-HDR-01/02/03,
+      UI-VIS-01) — see `tracker.md`.* The citation rail's metric rows no longer overlap at
+      `RAIL_MIN` (14rem) because they stack instead of wrapping fixed-width meters; every top bar
+      (sidebar identity, page `Header`, and the History/Sources/Tags/Scope/Files rails) now shares
+      one `h-14` token via `PanelHeader`, so the rules line up at any panel width; the duplicate
+      "Add page" buttons are gone (one global "New page" in `Header`). The home route now carries its
+      own `h-14` landing bar (`HomeTopBar`, UI-HDR-04/05) so it too has a theme switch, a health chip
+      and a mobile nav toggle, and its top edge lines up with the rail beside it. Still open for the
+      rest of the item: a dedicated small-laptop/tablet pass over Library and the transcript.
       **P2 · M · Phase 2.**
+- [ ] **U-UX-12 — Panel resize behaviour below the rail minimums.** The rails can be dragged to
+      14rem, where source cards are cramped even with stacked metrics. Consider raising
+      `RAIL_MIN`/`HISTORY_MIN`, or collapsing a rail to an icon stub below ~16rem.
+      **P2 · S · Phase 2.**
+- [ ] **U-UX-13 — Score semantics in the UI.** Keyword (BM25-ish) and rerank (logit) are now shown
+      as a normalised bar + ordinal rank rather than a percentage (UI-RAIL-02). A follow-up could
+      label them explicitly ("relative to best match", "position after rerank") on hover only, so
+      the cards stay quiet. **P3 · S · Phase 2.**
 - [ ] **U-UX-06 — Global 404 / offline / server-unreachable pages.** **P2 · S · Phase 1.**
 - [ ] **U-UX-07 — Destructive-action confirmation + undo.** Align with `U-DATA-03`.
       **P1 · S · Phase 1.**

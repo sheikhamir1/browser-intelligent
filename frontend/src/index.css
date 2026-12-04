@@ -1,72 +1,210 @@
 /**
  * Design tokens and global styles (Tailwind v4 configured in CSS, not JS).
  *
- * Everything the app colours with is a CSS variable, so light/dark is a single
- * class swap on <html> instead of `dark:` prefixes on hundreds of elements.
- * Utilities like `bg-surface` / `text-muted` / `border-line` are generated from
- * the @theme block below.
+ * Theming contract: <html data-theme="..."> selects a token block. Every colour
+ * in the app resolves through a token, so a theme is a data attribute swap - no
+ * `dark:` prefixes in components, no JS style objects.
+ *
+ * `dark` / `contrast` / `neon` / `ember` are all dark-scheme themes, so they also
+ * carry the `.dark` class (see lib/theme.js). That class is kept only for
+ * Tailwind's `dark:` variant and `prose-invert`; tokens come from data-theme.
+ *
+ * Ordering matters: `:root` and `[data-theme="light"]` share one block, and every
+ * other theme block comes after it, so an equal-specificity override wins.
  */
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
-  --canvas: #f8fafc;
+/* ========================================================================== *
+ * 1. Themes
+ * ========================================================================== */
+
+/* --- Daylight: warm-neutral, editorial, one teal accent ------------------- */
+:root,
+[data-theme="light"] {
+  --canvas: #f6f8fb;
   --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --surface-3: #e2e8f0;
-  --line: #cbd5e1;
-  --line-strong: #94a3b8;
-  --ink: #0f172a;
-  --ink-soft: #334155;
-  --muted: #64748b;
-  --accent: #0f766e;
-  --accent-soft: #ccfbf1;
+  --surface-2: #eef2f7;
+  --surface-3: #dfe6ef;
+  --line: #d9e1ea;
+  --line-strong: #b3c0d1;
+  --ink: #0a1018;
+  --ink-soft: #2c3a4d;
+  --muted: #5f7086;
+  --accent: #0c7c74;
+  --accent-soft: #d3f5f0;
   --accent-ink: #ffffff;
-  --brand: #0ea5a4;
-  --brand-soft: #e0f2fe;
-  --danger: #b91c1c;
-  --danger-soft: #fecaca;
-  --warn: #d97706;
-  --warn-soft: #fef3c7;
-  --ok: #15803d;
-  --ok-soft: #dcfce7;
-  --info: #2563eb;
-  --info-soft: #dbeafe;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 24px -12px rgb(0 0 0 / 0.10);
-  --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
-  --radius-card: 16px;
+  --brand: #0d9488;
+  --brand-soft: #ccfbf1;
+  --danger: #b42318;
+  --danger-soft: #fee4e2;
+  --warn: #b54708;
+  --warn-soft: #fef0c7;
+  --ok: #067647;
+  --ok-soft: #dcfae6;
+  --info: #175cd3;
+  --info-soft: #d1e9ff;
+  /* Layered rather than single: a hairline contact shadow plus a wide, very
+     low-alpha ambient one is what reads as "raised" instead of "outlined". */
+  --shadow: 0 1px 1px rgb(15 23 42 / 0.04), 0 2px 4px -2px rgb(15 23 42 / 0.06),
+    0 12px 32px -16px rgb(15 23 42 / 0.14);
+  --shadow-xl: 0 1px 2px rgb(15 23 42 / 0.05), 0 24px 48px -24px rgb(15 23 42 / 0.22);
+  --ring: 0 0 0 1px rgb(15 23 42 / 0.045);
+  /* Aurora wash behind the shell (body::before). Alpha, not colour, so the same
+     three radial stops work in every theme. */
+  --glow-1: rgb(13 148 136 / 0.10);
+  --glow-2: rgb(37 99 235 / 0.07);
+  --aurora: 1;
+  --sheen: rgb(255 255 255 / 0.32);
+  --radius-card: 14px;
+  --radius-xl: 22px;
+}
+
+/* --- Midnight: Linear-style layered elevation, teal accent ---------------- */
+[data-theme="dark"] {
+  --canvas: #070b14;
+  --surface: #0e1420;
+  --surface-2: #161f2e;
+  --surface-3: #212d40;
+  --line: #232f42;
+  --line-strong: #38495f;
+  --ink: #eef2f8;
+  --ink-soft: #c3cedd;
+  --muted: #8d9bb0;
+  --accent: #14b8a6;
+  --accent-soft: #08312e;
+  --accent-ink: #04211f;
+  --brand: #2dd4bf;
+  --brand-soft: #063a35;
+  --danger: #f97066;
+  --danger-soft: #3d1210;
+  --warn: #fdb022;
+  --warn-soft: #3b2506;
+  --ok: #47cd89;
+  --ok-soft: #052e1c;
+  --info: #6ba6ff;
+  --info-soft: #10254a;
+  --shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 2px 8px -2px rgb(0 0 0 / 0.55),
+    0 20px 40px -24px rgb(0 0 0 / 0.75);
+  --shadow-xl: 0 1px 2px rgb(0 0 0 / 0.6), 0 32px 64px -32px rgb(0 0 0 / 0.85);
+  --ring: 0 0 0 1px rgb(148 163 184 / 0.10);
+  --glow-1: rgb(45 212 191 / 0.11);
+  --glow-2: rgb(99 102 241 / 0.11);
+  --aurora: 1;
+  --sheen: rgb(255 255 255 / 0.14);
+  --radius-card: 14px;
   --radius-xl: 24px;
 }
 
-.dark {
-  --canvas: #020617;
-  --surface: #0f172a;
-  --surface-2: #1e293b;
-  --surface-3: #334155;
-  --line: #334155;
-  --line-strong: #475569;
-  --ink: #f8fafc;
-  --ink-soft: #cbd5e1;
-  --muted: #94a3b8;
-  --accent: #14b8a6;
-  --accent-soft: #064e3b;
-  --accent-ink: #064e3b;
-  --brand: #22d3ee;
-  --brand-soft: #064e3b;
-  --danger: #ef4444;
-  --danger-soft: #7f1d1d;
-  --warn: #f59e0b;
-  --warn-soft: #451a03;
-  --ok: #22c55e;
-  --ok-soft: #14532d;
-  --info: #3b82f6;
-  --info-soft: #1e3a8a;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 20px 25px -5px rgb(0 0 0 / 0.3), 0 8px 10px -6px rgb(0 0 0 / 0.2);
-  --shadow-xl: 0 25px 50px -12px rgb(0 0 0 / 0.5);
-  --radius-card: 16px;
-  --radius-xl: 28px;
+/* --- High contrast: WCAG AAA, pure black, hairline-free borders ------------ */
+[data-theme="contrast"] {
+  --canvas: #000000;
+  --surface: #000000;
+  --surface-2: #0d0d0d;
+  --surface-3: #1a1a1a;
+  --line: #ffffff;
+  --line-strong: #ffffff;
+  --ink: #ffffff;
+  --ink-soft: #ffffff;
+  --muted: #d6d6d6;
+  --accent: #ffe500;
+  --accent-soft: #1c1a00;
+  --accent-ink: #000000;
+  --brand: #00e5ff;
+  --brand-soft: #002229;
+  --danger: #ff5555;
+  --danger-soft: #2b0000;
+  --warn: #ffcc00;
+  --warn-soft: #211a00;
+  --ok: #00ff8c;
+  --ok-soft: #002015;
+  --info: #7ab8ff;
+  --info-soft: #00182e;
+  /* Contrast mode is deliberately flat: elevation would read as blur. */
+  --shadow: none;
+  --shadow-xl: none;
+  --ring: 0 0 0 1px #ffffff;
+  --glow-1: transparent;
+  --glow-2: transparent;
+  --aurora: 0;
+  --sheen: transparent;
+  /* Crisp corners: rounded shapes read as decoration at this contrast level. */
+  --radius-card: 6px;
+  --radius-xl: 8px;
+}
+
+/* --- Neon: cyberpunk gaming. Void base, electric violet + cyan ------------- */
+[data-theme="neon"] {
+  --canvas: #04010c;
+  --surface: #0b0420;
+  --surface-2: #140733;
+  --surface-3: #1f0b4a;
+  --line: #2b1163;
+  --line-strong: #4a1fa8;
+  --ink: #f5ecff;
+  --ink-soft: #cbb6f5;
+  --muted: #9a83c9;
+  --accent: #00f0ff;
+  --accent-soft: #062a33;
+  --accent-ink: #00181c;
+  --brand: #b026ff;
+  --brand-soft: #2a0745;
+  --danger: #ff3d8b;
+  --danger-soft: #3a0520;
+  --warn: #ffd166;
+  --warn-soft: #332600;
+  --ok: #39ff9e;
+  --ok-soft: #00301c;
+  --info: #4dd2ff;
+  --info-soft: #00293a;
+  --shadow: 0 1px 1px rgb(0 0 0 / 0.6), 0 2px 10px -2px rgb(176 38 255 / 0.18),
+    0 24px 48px -24px rgb(0 0 0 / 0.9);
+  --shadow-xl: 0 1px 2px rgb(0 0 0 / 0.7), 0 36px 72px -36px rgb(176 38 255 / 0.35);
+  --ring: 0 0 0 1px rgb(176 38 255 / 0.35);
+  --glow-1: rgb(176 38 255 / 0.30);
+  --glow-2: rgb(0 240 255 / 0.20);
+  --aurora: 1.25;
+  --sheen: rgb(255 255 255 / 0.18);
+  --radius-card: 14px;
+  --radius-xl: 26px;
+}
+
+/* --- Ember: bold gaming. Charcoal base, molten orange + amber -------------- */
+[data-theme="ember"] {
+  --canvas: #0a0603;
+  --surface: #150c06;
+  --surface-2: #21120a;
+  --surface-3: #301a0e;
+  --line: #3a1f10;
+  --line-strong: #6b3413;
+  --ink: #fff4ea;
+  --ink-soft: #e8c9b0;
+  --muted: #b08f77;
+  --accent: #ff4d1a;
+  --accent-soft: #3d1206;
+  --accent-ink: #160700;
+  --brand: #ffa62b;
+  --brand-soft: #3a2203;
+  --danger: #ff2d2d;
+  --danger-soft: #3d0505;
+  --warn: #ffc02e;
+  --warn-soft: #33240a;
+  --ok: #7ee081;
+  --ok-soft: #0d2a10;
+  --info: #ffb86b;
+  --info-soft: #33200a;
+  --shadow: 0 1px 1px rgb(0 0 0 / 0.6), 0 2px 10px -2px rgb(255 77 26 / 0.16),
+    0 24px 48px -24px rgb(0 0 0 / 0.9);
+  --shadow-xl: 0 1px 2px rgb(0 0 0 / 0.7), 0 36px 72px -36px rgb(255 77 26 / 0.3);
+  --ring: 0 0 0 1px rgb(255 77 26 / 0.30);
+  --glow-1: rgb(255 77 26 / 0.26);
+  --glow-2: rgb(255 166 43 / 0.16);
+  --aurora: 1.2;
+  --sheen: rgb(255 255 255 / 0.16);
+  --radius-card: 14px;
+  --radius-xl: 26px;
 }
 
 @theme inline {
@@ -95,7 +233,27 @@
 
   --font-sans:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Display face: tight, geometric, for the wordmark, page titles and big
+     numbers. Deliberately distinct from Inter so headings carry a voice. */
+  --font-display:
+    "Space Grotesk", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Type scale. Only these sizes exist; components pick a token, not a number.
+     Ratios ~1.2 at the top, ~1.12 in the dense range, so chrome stays compact
+     while headings get real separation. */
+  --text-micro: 0.6875rem;   /* 11px  labels, uppercase eyebrows */
+  --text-caption: 0.75rem;   /* 12px  meta, hints */
+  --text-body: 0.8125rem;    /* 13px  dense UI body */
+  --text-body-lg: 0.875rem;  /* 14px  reading body */
+  --text-title: 1rem;        /* 16px  card + panel titles */
+  --text-headline: 1.25rem;  /* 20px  page titles */
+  --text-display: 1.75rem;   /* 28px  hero + stat numbers */
+
+  --tracking-tight: -0.011em;
+  --tracking-tighter: -0.022em;
+  --tracking-wide: 0.06em;
+  --tracking-widest: 0.11em;
 
   --radius-card: var(--radius-card);
   --radius-xl: var(--radius-xl);
@@ -107,16 +265,34 @@
   --animate-slide-up: slide-up 300ms cubic-bezier(0.16, 1, 0.3, 1);
   --animate-slide-down: slide-down 200ms ease-out;
   --animate-scale: scale 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  --animate-rise: rise 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-aurora: aurora 18s ease-in-out infinite alternate;
+  --animate-glow: glow 3.2s ease-in-out infinite;
+  --animate-sheen: sheen 2.6s ease-in-out infinite;
+  --animate-underline: underline-grow 260ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-  font-variant-numeric: tabular-nums;
-  src: url("https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap") format("text/css");
+/* Dark-scheme optical correction: light-on-dark text appears heavier, so drop
+   a notch of weight and loosen tracking a hair. One place, every dark theme. */
+[data-theme="dark"],
+[data-theme="neon"],
+[data-theme="ember"],
+[data-theme="contrast"] {
+  --type-weight-body: 380;
+  --type-weight-strong: 590;
+  --tracking-tight: -0.006em;
+  --tracking-tighter: -0.016em;
 }
+[data-theme="light"],
+:root {
+  --type-weight-body: 400;
+  --type-weight-strong: 600;
+}
+
+/* Fonts are loaded from index.html via <link> (preconnect + display=swap).
+   They used to be declared here as @font-face with a Google Fonts *stylesheet*
+   URL in `src:`, which is invalid and silently fell back to system-ui - that is
+   why the type read as generic. See index.html. */
 
 @keyframes pop {
   from { opacity: 0; transform: translateY(4px) scale(0.985); }
@@ -152,6 +328,34 @@
   0% { transform: scale(0.8); opacity: 0.5; }
   100% { transform: scale(1.5); opacity: 0; }
 }
+/* Entrance used for page-level blocks. `both` so the element is hidden before
+   the delay elapses - without it, content flashes at full opacity first. */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px) scale(0.994); }
+  to   { opacity: 1; transform: none; }
+}
+/* The aurora wash drifts very slowly; 18s and alternate so it never loops
+   visibly. Transform only (compositor-friendly), never background-position. */
+@keyframes aurora {
+  0%   { transform: translate3d(-3%, -2%, 0) scale(1.02); }
+  50%  { transform: translate3d(3%, 2%, 0) scale(1.08); }
+  100% { transform: translate3d(-1%, 3%, 0) scale(1.04); }
+}
+@keyframes glow {
+  0%, 100% { opacity: 0.55; }
+  50%      { opacity: 1; }
+}
+/* A highlight that sweeps across a surface - used on primary buttons and the
+   active nav row so "where am I / what is clickable" reads instantly. */
+@keyframes sheen {
+  0%   { transform: translateX(-120%); }
+  60%  { transform: translateX(120%); }
+  100% { transform: translateX(120%); }
+}
+@keyframes underline-grow {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
 
 @layer base {
   * { border-color: var(--line); }
@@ -166,10 +370,39 @@
     background: var(--canvas);
     color: var(--ink);
     font-family: var(--font-sans);
+    font-weight: var(--type-weight-body, 400);
     font-synthesis-weight: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    letter-spacing: 0.002em;
+  }
+
+  /* Aurora: two large, very soft radial washes that drift. Opacity is driven by
+     `--aurora`, so Contrast switches it off and Neon/Ember turn it up - one
+     mechanism, per-theme intensity. Fixed + pointer-events:none means it never
+     affects layout or hit-testing. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -20%;
+    z-index: 0;
+    pointer-events: none;
+    opacity: var(--aurora, 1);
+    background:
+      radial-gradient(38rem 26rem at 12% 8%, var(--glow-1), transparent 68%),
+      radial-gradient(34rem 24rem at 88% 4%, var(--glow-2), transparent 70%),
+      radial-gradient(30rem 22rem at 60% 96%, var(--glow-1), transparent 72%);
+    animation: var(--animate-aurora);
+    will-change: transform;
+  }
+
+  /* Headings use the display face by default: this is the single biggest
+     "premium vs generic" lever, and it costs nothing in components. */
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    letter-spacing: var(--tracking-tight);
+    font-weight: var(--type-weight-strong, 600);
   }
 
   :focus-visible {
@@ -200,6 +433,16 @@
     box-shadow: var(--shadow);
   }
 
+  /* Rails and the sidebar sit *on* the canvas rather than floating above it:
+     a flat fill plus a hairline ring reads calmer next to the raised cards.
+     The fill is translucent so the aurora shows through very faintly. */
+  .rail-surface {
+    background: color-mix(in oklab, var(--surface) 90%, transparent);
+    box-shadow: var(--ring);
+    backdrop-filter: blur(10px) saturate(1.06);
+    -webkit-backdrop-filter: blur(10px) saturate(1.06);
+  }
+
   .panel-xl {
     background: var(--surface);
     border: 1px solid var(--line);
@@ -214,6 +457,76 @@
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     box-shadow: var(--shadow);
+  }
+
+  /* Display typography: the wordmark, page titles and big numbers. Using a
+     class instead of a tag keeps prose/code untouched. */
+  .display {
+    font-family: var(--font-display);
+    letter-spacing: var(--tracking-tighter);
+    font-weight: var(--type-weight-strong, 600);
+    line-height: 1.1;
+  }
+
+  /* Uppercase eyebrow: the small label above a section or a stat. */
+  .eyebrow {
+    font-size: var(--text-micro);
+    font-weight: 600;
+    letter-spacing: var(--tracking-widest);
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* Accent gradient used by the primary button, the active nav row and the
+     brand mark. Two stops from the theme's own accent+brand tokens, so every
+     theme gets a coherent gradient for free. */
+  .accent-gradient {
+    background-image: linear-gradient(
+      135deg,
+      color-mix(in oklab, var(--accent) 92%, var(--brand)) 0%,
+      color-mix(in oklab, var(--brand) 78%, var(--accent)) 100%
+    );
+  }
+
+  /* Animated highlight sweeping across a surface. Deliberately hover-triggered
+     and finite: a perpetual shimmer on a data-dense screen is noise, but one
+     sweep when the cursor lands makes the control feel alive. */
+  .sheen {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .sheen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(100deg, transparent 20%, var(--sheen) 50%, transparent 80%);
+    transform: translateX(-120%);
+    pointer-events: none;
+  }
+  .sheen:hover::after {
+    animation: sheen 900ms ease-out;
+  }
+
+  /* A 1px accent hairline along the top of a card - cheap, high-impact depth
+     cue that separates a "hero" card from a list row. */
+  .edge-glow {
+    position: relative;
+  }
+  .edge-glow::before {
+    content: "";
+    position: absolute;
+    inset-inline: 12%;
+    top: 0;
+    height: 1px;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in oklab, var(--brand) 70%, transparent),
+      transparent
+    );
   }
 
   .grid-noise {
@@ -233,6 +546,29 @@
   .answer {
     line-height: 1.65;
     word-break: break-word;
+    /* Map Tailwind Typography's variables onto our tokens. Without this, prose
+       would render in its own fixed slate palette and ignore every theme. */
+    --tw-prose-body: var(--ink-soft);
+    --tw-prose-headings: var(--ink);
+    --tw-prose-lead: var(--ink-soft);
+    --tw-prose-links: var(--brand);
+    --tw-prose-bold: var(--ink);
+    --tw-prose-counters: var(--muted);
+    --tw-prose-bullets: var(--line-strong);
+    --tw-prose-hr: var(--line);
+    --tw-prose-quotes: var(--ink-soft);
+    --tw-prose-quote-borders: var(--brand);
+    --tw-prose-captions: var(--muted);
+    --tw-prose-code: var(--ink);
+    --tw-prose-pre-code: var(--ink-soft);
+    --tw-prose-pre-bg: var(--surface-2);
+    --tw-prose-th-borders: var(--line-strong);
+    --tw-prose-td-borders: var(--line);
+    color: var(--ink-soft);
+  }
+  .answer :where(h1, h2, h3, h4) {
+    font-family: var(--font-display);
+    letter-spacing: var(--tracking-tight);
   }
   .answer > :first-child { margin-top: 0; }
   .answer > :last-child { margin-bottom: 0; }
@@ -267,6 +603,37 @@
     color: var(--brand);
     text-decoration-color: color-mix(in oklab, var(--brand) 45%, transparent);
   }
+
+  /* Syntax highlighting, themed from tokens instead of importing a fixed
+     highlight.js stylesheet (github-dark.css forced dark code blocks even in
+     the Daylight theme). These class names are what rehype-highlight emits. */
+  .hljs { color: var(--ink-soft); background: transparent; }
+  .hljs-comment,
+  .hljs-quote { color: var(--muted); font-style: italic; }
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-literal,
+  .hljs-type { color: var(--brand); }
+  .hljs-string,
+  .hljs-regexp,
+  .hljs-addition { color: var(--ok); }
+  .hljs-number,
+  .hljs-symbol,
+  .hljs-bullet { color: var(--warn); }
+  .hljs-title,
+  .hljs-section,
+  .hljs-name { color: var(--info); font-weight: var(--type-weight-strong, 600); }
+  .hljs-attr,
+  .hljs-attribute,
+  .hljs-variable,
+  .hljs-template-variable { color: var(--accent); }
+  .hljs-built_in,
+  .hljs-class .hljs-title { color: var(--info); }
+  .hljs-meta,
+  .hljs-doctag { color: var(--muted); }
+  .hljs-deletion { color: var(--danger); }
+  .hljs-emphasis { font-style: italic; }
+  .hljs-strong { font-weight: var(--type-weight-strong, 600); }
 
   .cite {
     display: inline-flex;
@@ -330,17 +697,94 @@
   .separator { width: 1.5rem; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .separator { transition: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .resize-handle { transition: none; }
-  }
-
+/* One reduced-motion rule for the whole app. Everything decorative here is
+   animation-based (aurora drift, hero glows, entrance rises, sheen), so
+   collapsing durations to ~0 removes all of it without leaving elements stuck
+   mid-transform - the animations are `both`-filled, so they jump to their end
+   state, which is the static layout. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
+  /* The aurora is a continuous transform; freeze it at its resting position
+     rather than letting a 0.001ms iteration loop. */
+  body::before { animation: none !important; }
+}
+
+/* ========================================================================== *
+ * Design-direction scopes (route /design-lab)
+ *
+ * Three candidate visual languages, each a pure token set. They exist so a
+ * direction can be judged on real components at real density instead of on a
+ * mood board. Whichever is chosen becomes the app's token layer directly - the
+ * markup in DesignLabPage.jsx is written once and only these variables change.
+ *
+ *   A. Linear  - monochrome, tonal elevation, no shadows, hairline borders
+ *   B. Geist   - two-background architecture, mono data, status dots
+ *   C. Bold    - display type, gradient mesh, bento, saturated accent
+ * ========================================================================== */
+
+/* --- A. Linear: depth from fill steps, never from shadow ------------------- */
+.dir-linear {
+  --d-canvas: #08090a;
+  --d-surface: #0f1011;
+  --d-surface-2: #16181a;
+  --d-line: #23252a;
+  --d-ink: #f7f8f8;
+  --d-ink-soft: #c9c9ce;
+  --d-muted: #8a8a92;
+  --d-accent: #5e6ad2;
+  --d-accent-soft: #1c1f3a;
+  --d-accent-ink: #ffffff;
+  --d-ok: #4cb782;
+  --d-grad: none;
+  --d-mesh: none;
+  --d-chip: transparent;
+  /* The tell: no shadow tokens at all. Hierarchy is tonal. */
+  box-shadow: none;
+}
+
+/* --- B. Geist: near-pure neutral, one accent, mono for all data ------------ */
+.dir-geist {
+  --d-canvas: #000000;
+  --d-surface: #0a0a0a;
+  --d-surface-2: #111111;
+  --d-line: #1f1f1f;
+  --d-ink: #ededed;
+  --d-ink-soft: #a1a1a1;
+  --d-muted: #7d7d7d;
+  --d-accent: #ededed;
+  --d-accent-soft: #1a1a1a;
+  --d-accent-ink: #000000;
+  --d-ok: #00c853;
+  --d-grad: none;
+  --d-mesh: none;
+  --d-chip: #111111;
+  box-shadow: none;
+}
+
+/* --- C. Editorial bold: gradient mesh + display type + saturation ---------- */
+.dir-bold {
+  --d-canvas: #0a0714;
+  --d-surface: #120c22;
+  --d-surface-2: #1a1130;
+  --d-line: #2a1f47;
+  --d-ink: #f6f2ff;
+  --d-ink-soft: #cbbcf0;
+  --d-muted: #9b8cc4;
+  --d-accent: #7c3aed;
+  --d-accent-soft: #2a1259;
+  --d-accent-ink: #ffffff;
+  --d-ok: #34d399;
+  --d-grad: linear-gradient(100deg, #a78bfa 0%, #22d3ee 48%, #f472b6 100%);
+  --d-chip: rgb(255 255 255 / 0.06);
+  /* Two large, soft radials: a mesh without a bitmap or an extra request. */
+  --d-mesh:
+    radial-gradient(22rem 14rem at 12% 0%, rgb(167 139 250 / 0.28), transparent 68%),
+    radial-gradient(18rem 12rem at 92% 10%, rgb(34 211 238 / 0.22), transparent 70%),
+    radial-gradient(16rem 12rem at 70% 100%, rgb(244 114 182 / 0.18), transparent 72%);
+  box-shadow: none;
 }

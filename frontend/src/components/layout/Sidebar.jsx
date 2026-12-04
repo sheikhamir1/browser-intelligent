@@ -57,17 +57,19 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }) {
   return (
     <aside
       className={cn(
-        "flex h-full min-h-0 w-full flex-col border-r border-line bg-surface shadow-sm",
+        "rail-surface flex h-full min-h-0 w-full flex-col border-r border-line",
         "min-w-0",
       )}
       aria-label="Primary navigation"
     >
       <div
         className={cn(
-          "flex items-center gap-2 border-b border-line px-3 py-3.5",
+          // h-14 is the shared top-bar token: the sidebar identity block, the page
+          // Header and every PanelHeader must line up so the shell reads as one grid.
+          "flex h-14 shrink-0 items-center gap-2 border-b border-line px-3",
           // Rail mode stacks the logo above the toggle: side by side they do not
           // fit in the 3.5rem collapsed width.
-          collapsed && "flex-col gap-1.5 px-2 py-2.5",
+          collapsed && "h-auto flex-col gap-1.5 px-2 py-2",
         )}
       >
         <NavLink
@@ -84,8 +86,8 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }) {
           </span>
           {!collapsed ? (
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] leading-tight font-bold tracking-tight text-ink">Browser Intelligence</p>
-              <p className="truncate font-mono text-[10px] text-muted">Local RAG knowledge base</p>
+              <p className="display truncate text-[13.5px] leading-tight text-ink">Browser Intelligence</p>
+              <p className="truncate text-[10px] tracking-[0.02em] text-muted">Local RAG knowledge base</p>
             </div>
           ) : null}
         </NavLink>
@@ -105,7 +107,7 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }) {
         <Button
           variant="primary"
           size="md"
-          className={cn(collapsed ? "h-10 w-10 p-0" : "w-full")}
+          className={cn("sheen", collapsed ? "h-10 w-10 p-0" : "w-full")}
           icon={<Plus className="size-4" />}
           title="New chat"
           onClick={() => {
@@ -124,21 +126,42 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }) {
                 <NavLink
                   to={to}
                   onClick={onNavigate}
+                  aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "flex items-center gap-2 rounded-xl px-2 py-1.5 text-[12.5px] font-medium transition-colors duration-200",
+                    // `group` is required by the icon's group-hover below - without
+                    // it the icon never reacted, which is why the rail felt static.
+                    "group relative flex items-center gap-2 rounded-xl px-2 py-1.5 text-[12.5px] font-medium",
+                    "transition-[background-color,color,box-shadow] duration-200",
                     collapsed && "justify-center px-0 py-2",
                     isActive
-                      ? "bg-[color:color-mix(in_oklab,var(--brand)_12%,transparent)] text-[color:var(--brand)] shadow-sm"
+                      ? "bg-[color:color-mix(in_oklab,var(--brand)_14%,transparent)] text-ink shadow-sm"
                       : "text-ink-soft hover:bg-surface-2 hover:text-ink",
                   )}
                 >
-                  <div className="grid size-7 shrink-0 place-items-center rounded-lg bg-surface-2 text-ink-soft group-hover:bg-brand group-hover:text-accent-ink transition-colors">
+                  {/* Active indicator: a 2px accent bar that grows in. Cheaper and
+                      more legible than a filled pill at this row height. */}
+                  {isActive && !collapsed ? (
+                    <span
+                      aria-hidden
+                      className="absolute inset-y-1.5 start-0 w-[2px] origin-top rounded-full bg-[color:var(--brand)] motion-safe:animate-[underline-grow_260ms_cubic-bezier(0.16,1,0.3,1)]"
+                    />
+                  ) : null}
+                  <div
+                    className={cn(
+                      "grid size-7 shrink-0 place-items-center rounded-lg transition-colors duration-200",
+                      isActive
+                        ? "accent-gradient text-accent-ink shadow-sm"
+                        : "bg-surface-2 text-ink-soft group-hover:bg-surface-3 group-hover:text-ink",
+                    )}
+                  >
                     <Icon className="size-4" aria-hidden />
                   </div>
                   {collapsed ? null : (
                     <>
                       <span className="min-w-0 flex-1 truncate">{label}</span>
-                      {isActive ? <ChevronRight className="size-3.5 text-muted" aria-hidden /> : null}
+                      {isActive ? (
+                        <ChevronRight className="size-3.5 text-[color:var(--brand)]" aria-hidden />
+                      ) : null}
                     </>
                   )}
                 </NavLink>

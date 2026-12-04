@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -9,6 +9,36 @@
       content="Browser Intelligence - retrieval-augmented chat over the pages you save."
     />
     <title>Browser Intelligence</title>
+    <!-- Fonts: Inter for UI, Space Grotesk for display/headings. Preconnect first
+         so the CSS request is not serialised behind DNS+TLS. `display=swap` keeps
+         text visible during load. The theme script below runs before paint. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300..800&family=Space+Grotesk:wght@400..700&display=swap"
+    />
+    <script>
+      // Theme bootstrap. Inlined and synchronous on purpose: a deferred module
+      // would let the first frame paint with the wrong tokens, which is the
+      // classic dark-mode white flash. Mirrors lib/theme.js - keep them in sync.
+      (function () {
+        try {
+          var raw = localStorage.getItem("browser-intelligence:theme");
+          var known = ["light", "dark", "contrast", "neon", "ember"];
+          var theme = known.indexOf(raw) >= 0 ? raw : null;
+          if (!theme) {
+            theme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          }
+          var root = document.documentElement;
+          root.setAttribute("data-theme", theme);
+          root.classList.toggle("dark", theme !== "light");
+          root.style.colorScheme = theme === "light" ? "light" : "dark";
+        } catch (error) {
+          /* private mode: the markup default (dark) stands */
+        }
+      })();
+    </script>
     <!-- The product mark, shared with the sidebar and the extension icons:
          public/logo.svg is the source of truth, the PNGs cover old browsers + iOS. -->
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />

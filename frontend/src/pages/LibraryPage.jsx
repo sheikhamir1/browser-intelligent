@@ -32,6 +32,7 @@ import { Card, CardHeader, EmptyState, ErrorState, SkeletonRows, StatTile } from
 import { ConfirmDialog, Tooltip } from "@/components/ui/Overlays.jsx";
 import { Select } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
+import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
@@ -176,9 +177,6 @@ export function LibraryPage() {
               <RefreshCcw className={cn("size-4", list.isFetching && "animate-spin")} aria-hidden />
             </IconButton>
           </Tooltip>
-          <Button variant="primary" size="md" icon={<Sparkles className="size-4" />} onClick={() => openIngest()}>
-            Add page
-          </Button>
         </>
       }
     />
@@ -206,11 +204,8 @@ export function LibraryPage() {
     ) : null;
 
   const facetsRail = (
-    <aside className="flex h-full min-h-0 w-full flex-col border-l border-line bg-surface" aria-label="Tag facets">
-      <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <h2 className="text-[12px] font-semibold tracking-wide text-muted uppercase">Tags</h2>
-        <span className="font-mono text-[11px] text-ink">{tagPool.length}</span>
-      </header>
+    <aside className="rail-surface flex h-full min-h-0 w-full flex-col border-l border-line" aria-label="Tag facets">
+      <PanelHeader title="Tags" count={tagPool.length} />
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
         <p className="mb-2 px-0.5 text-[11px] leading-relaxed text-muted">
           Click a tag to filter. Selecting several requires a document to carry all of them.

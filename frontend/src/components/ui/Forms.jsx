@@ -84,9 +84,37 @@ export function Select({ className, children, ...rest }) {
   );
 }
 
-export function Switch({ label, description, checked, onCheckedChange, disabled, id: idProp }) {
+/**
+ * @param {{bare?: boolean}} props `bare` drops the label/description block and
+ *   renders only the switch, for rows that already own their label (the search
+ *   lab's control grid lines the switch up with the sliders that way).
+ */
+export function Switch({ label, description, checked, onCheckedChange, disabled, id: idProp, bare = false, className, ...rest }) {
   const fallbackId = useId();
   const id = idProp ?? fallbackId;
+
+  if (bare) {
+    return (
+      <SwitchPrimitive.Root
+        id={id}
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        disabled={disabled}
+        aria-label={label}
+        className={cn(
+          "relative h-5.5 w-10 shrink-0 cursor-pointer rounded-full border transition-colors",
+          "data-[state=checked]:border-transparent data-[state=checked]:bg-accent",
+          "data-[state=unchecked]:border-line-strong data-[state=unchecked]:bg-surface-3",
+          "disabled:cursor-not-allowed disabled:opacity-60",
+          className,
+        )}
+        {...rest}
+      >
+        <SwitchPrimitive.Thumb className="block size-4 translate-x-0.5 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-5" />
+      </SwitchPrimitive.Root>
+    );
+  }
+
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
@@ -105,7 +133,9 @@ export function Switch({ label, description, checked, onCheckedChange, disabled,
           "data-[state=checked]:border-transparent data-[state=checked]:bg-accent",
           "data-[state=unchecked]:border-line-strong data-[state=unchecked]:bg-surface-3",
           "disabled:cursor-not-allowed disabled:opacity-60",
+          className,
         )}
+        {...rest}
       >
         <SwitchPrimitive.Thumb className="block size-4 translate-x-0.5 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-5" />
       </SwitchPrimitive.Root>

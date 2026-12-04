@@ -22,7 +22,7 @@ import { API_BASE, chatApi, healthApi, searchApi, statsApi } from "@/lib/api.js"
 import { cn, duration } from "@/lib/format.js";
 import { Badge, Button } from "@/components/ui/Button.jsx";
 import { Card, CardBody, CardHeader } from "@/components/ui/Surfaces.jsx";
-import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.jsx";
+import { Field, Input, Slider, Switch } from "@/components/ui/Forms.jsx";
 import { Kbd } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { OverrideControls } from "@/components/settings/OverrideControls.jsx";
@@ -30,6 +30,7 @@ import { ModelPicker } from "@/components/settings/ModelPicker.jsx";
 import { ProviderMatrix } from "@/components/settings/ProviderMatrix.jsx";
 import { useConfig, errorMessage } from "@/hooks/queries.js";
 import { useTheme } from "@/hooks/useTheme.js";
+import { ThemeGrid } from "@/components/ui/ThemeMenu.jsx";
 import { useSettings } from "@/store/settingsStore.js";
 
 const SHORTCUTS = [
@@ -59,7 +60,7 @@ function Step({ step }) {
 export function SettingsPage() {
   const config = useConfig();
   const navigate = useNavigate();
-  const { theme, setTheme } = useTheme();
+  const { meta } = useTheme();
 
   const settings = useSettings();
   const setOverride = useSettings((state) => state.setOverride);
@@ -167,20 +168,17 @@ export function SettingsPage() {
               subtitle="Stored in this browser only (localStorage). Nothing here touches the server."
             />
             <CardBody className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Theme" hint="Also applied before first paint, so there is no flash on load.">
-                  <Segmented
-                    value={theme}
-                    aria-label="Theme"
-                    size="md"
-                    onValueChange={(value) => setTheme(value)}
-                    items={[
-                      { value: "dark", label: "Dark" },
-                      { value: "light", label: "Light" },
-                    ]}
-                  />
-                </Field>
+              <div>
+                <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1">
+                  <p className="text-[13px] font-semibold">Theme</p>
+                  <p className="text-[11.5px] text-muted">
+                    Stored in this browser and applied before first paint, so there is no flash on load.
+                  </p>
+                </div>
+                <ThemeGrid />
+              </div>
 
+              <div className="grid gap-4 sm:grid-cols-2">
                 <Slider
                   label="Job polling interval"
                   hint={`How often running ingest jobs are re-checked (currently ${settings.jobPollMs / 1000}s)`}
@@ -221,8 +219,11 @@ export function SettingsPage() {
               </div>
 
               <div className="flex items-center gap-2 text-[12px] text-muted">
-                {theme === "dark" ? <Moon className="size-3.5" aria-hidden /> : <Sun className="size-3.5" aria-hidden />}
-                Theme is also toggled from the header on every page.
+                {meta.icon === "sun" ? <Sun className="size-3.5" aria-hidden /> : <Moon className="size-3.5" aria-hidden />}
+                <span>
+                  Active theme: <span className="font-medium text-ink-soft">{meta.label}</span>. Also switchable from the
+                  header on every page.
+                </span>
               </div>
             </CardBody>
           </Card>

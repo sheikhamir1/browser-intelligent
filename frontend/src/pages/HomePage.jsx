@@ -12,8 +12,13 @@
  * separate marketing site (the Open WebUI / Consensus pattern). A top bar here
  * would only duplicate the sidebar's five tabs.
  *
- * Layout: hero (claim + CTA + live stack) → how it works → features →
- * what's inside (the product map) → quick start.
+ * The one exception is a slim landing bar (`HomeTopBar`). It is not navigation:
+ * it carries the global controls that have no other home on this route - the
+ * theme switch and the health chip - plus the mobile nav toggle, which is the
+ * *only* way into the drawer below `lg` because this page renders no Header.
+ *
+ * Layout: landing bar → hero (claim + CTA + live stack) → how it works →
+ * features → what's inside (the product map) → quick start.
  */
 import { useNavigate } from "react-router-dom";
 import {
@@ -25,6 +30,7 @@ import {
   LayoutDashboard,
   Layers,
   MessageSquare,
+  PanelLeft,
   ScanText,
   Search,
   Sparkles,
@@ -33,10 +39,54 @@ import {
 import { motion } from "framer-motion";
 
 import { cn, number as fmtNumber } from "@/lib/format.js";
-import { Badge, Button } from "@/components/ui/Button.jsx";
+import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
+import { HealthBadge } from "@/components/common/HealthBadge.jsx";
 import { Logo } from "@/components/ui/Logo.jsx";
 import { Card, SkeletonRows } from "@/components/ui/Surfaces.jsx";
+import { ThemeMenu } from "@/components/ui/ThemeMenu.jsx";
 import { useDocumentSummary, useHealth } from "@/hooks/queries.js";
+import { useSidebarStore } from "@/store/uiStore.js";
+
+/**
+ * Landing bar.
+ *
+ * Same `h-14` as the app Header, the sidebar identity block and every
+ * `PanelHeader`, so the home page's top edge lines up with the rail beside it -
+ * the shell reads as one grid instead of a page that starts lower than its
+ * neighbours.
+ *
+ * It is `sticky` because the theme switch must survive a scroll through five
+ * screens of marketing; a floating pill would also work, but a bar keeps the
+ * control in exactly the place the user already learned from every other route.
+ */
+function HomeTopBar() {
+  const navigate = useNavigate();
+  const setMobileOpen = useSidebarStore((state) => state.setMobileOpen);
+
+  return (
+    <div className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-canvas/70 px-3 backdrop-blur-xl sm:px-4">
+      {/* Below `lg` there is no sidebar panel, so this is the only nav affordance
+          on the route. It matches the Header's hamburger, not a second design. */}
+      <IconButton label="Open navigation" variant="ghost" className="lg:hidden" onClick={() => setMobileOpen(true)}>
+        <PanelLeft className="size-4.5" />
+      </IconButton>
+      <span className="flex items-center gap-2 lg:hidden">
+        <Logo size={22} />
+        <span className="display truncate text-[13px] text-ink">Browser Intelligence</span>
+      </span>
+
+      {/* Constant controls, in the same order as the app Header (page action →
+          health → theme), so muscle memory transfers between routes. */}
+      <div className="ms-auto flex shrink-0 items-center gap-1.5">
+        <IconButton label="Dashboard" variant="ghost" onClick={() => navigate("/dashboard")}>
+          <LayoutDashboard className="size-4" />
+        </IconButton>
+        <HealthBadge />
+        <ThemeMenu />
+      </div>
+    </div>
+  );
+}
 
 /** The pipeline, in the order a page travels through the system. */
 const PIPELINE = [
@@ -173,37 +223,58 @@ export function HomePage() {
   // Backend trouble shows as an "offline" badge, not a toast: a landing page
   // should never shout at you on load.
 
+  // `overflow-y-auto` makes this page its own scroll container, matching
+  // Dashboard/Library/Settings (which scroll an inner div). Without it the outer
+  // resizable Panel scrolls instead, and the sticky landing bar has a containing
+  // block exactly one viewport tall - so it scrolls away instead of sticking.
+  // Owning the scrollport is also what lets the bar stay put over the hero.
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-canvas text-ink selection:bg-accent-soft selection:text-accent-ink">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-canvas text-ink selection:bg-accent-soft selection:text-accent-ink">
+      <HomeTopBar />
+
       {/* ================= HERO ================= */}
-      <section className="relative overflow-hidden border-b border-line bg-gradient-to-b from-canvas via-surface to-canvas/50">
-        <div className="absolute top-[-10%] left-[-10%] size-[600px] rounded-full bg-brand/20 blur-[120px] animate-blob" aria-hidden />
-        <div className="absolute right-[-10%] bottom-[-10%] size-[500px] rounded-full bg-accent/20 blur-[120px] animate-blob" style={{ animationDelay: "-2s" }} aria-hidden />
-        <div className="absolute top-[20%] right-[15%] size-[400px] rounded-full bg-info/10 blur-[100px]" aria-hidden />
+      <section className="relative overflow-hidden border-b border-line">
+        {/* Glows are driven by the theme's own --glow-* tokens, so Neon reads
+            violet/cyan and Ember reads orange without a single conditional. */}
+        <div
+          className="pointer-events-none absolute -top-40 -left-40 size-[38rem] rounded-full blur-[120px] motion-safe:animate-[blob_22s_ease-in-out_infinite]"
+          style={{ background: "var(--glow-1)" }}
+          aria-hidden
+        />
+        <div
+          className="pointer-events-none absolute -right-40 -bottom-48 size-[32rem] rounded-full blur-[120px] motion-safe:animate-[blob_26s_ease-in-out_infinite]"
+          style={{ background: "var(--glow-2)", animationDelay: "-4s" }}
+          aria-hidden
+        />
 
         <div className="relative z-10 mx-auto max-w-5xl px-4 py-16 sm:py-24 lg:px-6">
           <div className="text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-1 text-[11px] font-medium tracking-wider text-muted uppercase">
+            <div className="inline-flex items-center gap-2 rounded-full border border-line bg-surface-2/70 px-3 py-1 text-[11px] font-semibold tracking-[0.12em] text-muted uppercase backdrop-blur motion-safe:animate-[rise_500ms_cubic-bezier(0.16,1,0.3,1)_both]">
               <Logo size={16} title="Browser Intelligence" />
               Browser Intelligence RAG
             </div>
-            <h1 className="mt-6 text-4xl font-bold tracking-tight text-ink leading-[1.1] sm:text-6xl">
+            <h1
+              className="display mt-6 text-4xl text-ink sm:text-6xl motion-safe:animate-[rise_620ms_cubic-bezier(0.16,1,0.3,1)_80ms_both]"
+              style={{ lineHeight: 1.05 }}
+            >
               <span className="block">Save the web. Ask it</span>
-              <span className="block text-transparent bg-clip-text bg-gradient-to-r from-brand via-accent to-info">questions.</span>
+              <span className="block bg-gradient-to-r from-[color:var(--brand)] via-[color:var(--accent)] to-[color:var(--info)] bg-clip-text text-transparent">
+                questions.
+              </span>
             </h1>
-            <p className="mx-auto mt-4 max-w-2xl text-lg leading-relaxed text-muted sm:text-xl">
+            <p className="mx-auto mt-5 max-w-2xl text-[15px] leading-relaxed text-muted sm:text-[17px] motion-safe:animate-[rise_620ms_cubic-bezier(0.16,1,0.3,1)_150ms_both]">
               A personal, local-first knowledge base. Save pages from your browser, embed them with
-              <span className="font-medium text-ink"> bge-m3</span>, and get grounded answers with
-              <span className="font-medium text-ink"> citations back to the exact passage.</span>
+              <span className="font-medium text-ink-soft"> bge-m3</span>, and get grounded answers with
+              <span className="font-medium text-ink-soft"> citations back to the exact passage.</span>
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-3 motion-safe:animate-[rise_620ms_cubic-bezier(0.16,1,0.3,1)_220ms_both]">
               <Button
                 variant="primary"
                 size="lg"
                 icon={<Sparkles className="size-5" />}
                 onClick={() => navigate("/chat")}
-                className="shadow-lg shadow-brand/25 hover:shadow-brand/40"
+                className="shadow-lg"
               >
                 Start a new chat
               </Button>
@@ -266,8 +337,8 @@ export function HomePage() {
       <section className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6">
         <div className="mb-4 flex items-end justify-between gap-4">
           <div>
-            <h2 className="text-[11px] font-bold tracking-wider text-muted uppercase">Your corpus right now</h2>
-            <p className="mt-1 text-[13px] text-muted">Counted live from the local database.</p>
+            <h2 className="eyebrow">Your corpus right now</h2>
+            <p className="mt-1.5 text-[13px] text-muted">Counted live from the local database.</p>
           </div>
           <Button size="sm" variant="ghost" icon={<LayoutDashboard className="size-3.5" />} onClick={() => navigate("/dashboard")}>
             Dashboard
@@ -275,10 +346,10 @@ export function HomePage() {
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {corpus.map((stat) => (
-            <Card key={stat.label} className="p-5 transition-colors hover:border-brand/40">
-              <p className="text-[11px] font-semibold tracking-wide text-muted uppercase">{stat.label}</p>
-              <p className="mt-1 text-2xl font-bold text-ink">{summary.isLoading ? "—" : stat.value}</p>
-              <p className="mt-0.5 text-[11px] text-muted">{stat.hint}</p>
+            <Card key={stat.label} className="edge-glow group p-5 transition-all duration-200 hover:-translate-y-px hover:shadow-md">
+              <p className="eyebrow">{stat.label}</p>
+              <p className="display mt-1.5 text-[28px] leading-none text-ink">{summary.isLoading ? "—" : stat.value}</p>
+              <p className="mt-1 text-[11px] text-muted">{stat.hint}</p>
             </Card>
           ))}
         </div>
@@ -287,8 +358,8 @@ export function HomePage() {
       {/* ================= HOW IT WORKS ================= */}
       <section className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6">
         <div className="max-w-3xl">
-          <h2 className="text-3xl font-bold tracking-tight text-ink sm:text-4xl">From a saved page to a cited answer</h2>
-          <p className="mt-3 text-lg leading-relaxed text-muted">
+          <h2 className="display text-3xl text-ink sm:text-4xl">From a saved page to a cited answer</h2>
+          <p className="mt-3 text-[15px] leading-relaxed text-muted sm:text-[17px]">
             Five stages, all on your machine. This is the whole pipeline — nothing is hidden behind a service you cannot inspect.
           </p>
         </div>

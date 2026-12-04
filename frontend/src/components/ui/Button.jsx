@@ -13,17 +13,23 @@ import { cn } from "@/lib/format.js";
 
 export const buttonStyles = cva(
   // Shared base: layout, focus ring, disabled behaviour, press feedback.
-  "inline-flex items-center justify-center gap-2 rounded-lg border font-medium select-none " +
-    "transition-[background,border-color,color,transform,box-shadow] duration-150 " +
+  "group/btn relative inline-flex items-center justify-center gap-2 rounded-lg border font-medium select-none " +
+    "transition-[background,border-color,color,transform,box-shadow,filter] duration-150 " +
     "active:translate-y-px disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
-        primary: "border-transparent bg-accent text-accent-ink hover:brightness-110 shadow-sm",
-        secondary: "border-line bg-surface-2 text-ink hover:bg-surface-3",
+        // `accent-gradient` gives every theme its own two-stop CTA; the inset
+        // highlight is what makes it read as a lit surface rather than a flat
+        // rectangle. Hover lifts the brightness instead of changing colour, so
+        // the gradient survives.
+        primary:
+          "accent-gradient border-transparent text-accent-ink shadow-sm " +
+          "shadow-[inset_0_1px_0_rgb(255_255_255/0.22)] hover:brightness-110 hover:shadow-md",
+        secondary: "border-line bg-surface-2 text-ink hover:bg-surface-3 hover:border-line-strong",
         ghost: "border-transparent bg-transparent text-ink-soft hover:bg-surface-2 hover:text-ink",
-        outline: "border-line-strong bg-transparent text-ink hover:bg-surface-2",
-        danger: "border-transparent bg-danger text-white hover:brightness-110",
+        outline: "border-line-strong bg-transparent text-ink hover:bg-surface-2 hover:border-[color:var(--accent)]",
+        danger: "border-transparent bg-danger text-white shadow-sm hover:brightness-110",
         success: "border-transparent bg-ok text-[color:var(--accent-ink)] hover:brightness-110",
       },
       size: {

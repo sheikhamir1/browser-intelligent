@@ -191,7 +191,11 @@ function MarkdownImpl({ content, className, onCitation, size = "sm" }) {
   return (
     <div
       className={cn(
-        "answer prose max-w-none prose-slate dark:prose-invert",
+        // No `prose-slate` / `dark:prose-invert` here on purpose: those are fixed
+        // Tailwind palettes, so they would ignore the five themes. The `.answer`
+        // block in index.css maps prose's own variables (--tw-prose-body, ...) to
+        // our tokens instead, which makes every theme apply automatically.
+        "answer prose max-w-none",
         size === "sm" ? "prose-sm" : "prose-base",
         className,
       )}

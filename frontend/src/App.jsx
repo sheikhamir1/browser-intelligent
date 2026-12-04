@@ -42,6 +42,7 @@ import DashboardPage from "@/pages/DashboardPage.jsx";
 import SearchPage from "@/pages/SearchPage.jsx";
 import SettingsPage from "@/pages/SettingsPage.jsx";
 import DocsPage from "@/pages/DocsPage.jsx";
+import DesignLabPage from "@/pages/DesignLabPage.jsx";
 
 import { useJobWatcher } from "@/hooks/queries.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
@@ -248,6 +249,10 @@ export default function App() {
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/docs" element={<DocsPage />} />
+            {/* Design-direction comparison. A dev tool, not a product surface;
+                it costs one lazy-free import and is harmless in prod, but see
+                future.md U-UX-17 if it should be tree-shaken out of the build. */}
+            <Route path="/design-lab" element={<DesignLabPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </ErrorBoundary>
@@ -256,7 +261,10 @@ export default function App() {
   );
 
   return (
-    <div className="relative flex h-full min-h-0 overflow-hidden bg-canvas text-ink">
+    // No opaque `bg-canvas` here on purpose: <body> already paints the canvas,
+    // and a background on this node would cover the soft corner wash in
+    // `index.css` (body::before) that gives the shell depth behind the panels.
+    <div className="relative flex h-full min-h-0 overflow-hidden text-ink">
       {isDesktop ? (
         <Group
           id={LAYOUT_STORAGE_ID}

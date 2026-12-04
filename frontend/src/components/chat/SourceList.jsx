@@ -16,24 +16,56 @@ import { ExternalLink, FileText, Layers, PanelRightOpen } from "lucide-react";
 import { cn, hostOf, percent } from "@/lib/format.js";
 import { Badge, IconButton } from "@/components/ui/Button.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
+import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 
-/** Thin horizontal meter - cheaper to read than a float like 0.62. */
-function ScoreBar({ label, value, tone = "bg-accent" }) {
-  const shown = Number.isFinite(value);
+/**
+ * One metric line: label, a bar that takes the remaining width, and the value.
+ *
+ * The previous version put three fixed-width meters (`w-9` label + `w-10` bar)
+ * inside `flex-wrap`. In a resizable rail that can be dragged to ~14rem, each
+ * meter was wider than the space left, so every metric wrapped onto its own
+ * line and the `ms-auto` "source" link got stranded on a fourth one. A stacked
+ * row with `flex-1` on the bar has no fixed width to overflow: it just gets
+ * narrower with the panel.
+ *
+ * `fill` is separate from `display` on purpose. Several backend scores are not
+ * 0..1 (keyword is BM25-like, the cross-encoder rerank score is a logit), so the
+ * bar is drawn from a normalised `fill` while the text shows the honest value.
+ */
+function ScoreMeter({ label, fill, display, tone = "bg-accent", hint }) {
+  const known = Number.isFinite(fill);
   return (
-    <Tooltip content={`${label}: ${shown ? value.toFixed(3) : "not available"}`}>
-      <span className="flex items-center gap-1.5 text-[10.5px] text-muted">
-        <span className="w-9 shrink-0 tracking-wide uppercase">{label}</span>
-        <span className="relative h-1 w-10 overflow-hidden rounded-full bg-surface-3">
-          <span className={cn("absolute inset-y-0 left-0 rounded-full", tone)} style={{ width: shown ? `${Math.max(6, Math.min(100, value * 100))}%` : "0%" }} />
-        </span>
-        <span className="font-mono tabular-nums">{shown ? percent(value) : "-"}</span>
+    <div className="flex items-center gap-2 text-[10.5px] text-muted" title={hint}>
+      <span className="w-12 shrink-0 tracking-wide uppercase">{label}</span>
+      <span className="relative h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-3">
+        <span
+          className={cn("absolute inset-y-0 left-0 rounded-full", tone)}
+          style={{ width: known ? `${Math.max(4, Math.min(100, fill * 100))}%` : "0%" }}
+        />
       </span>
-    </Tooltip>
+      <span className="w-12 shrink-0 text-right font-mono tabular-nums text-ink-soft">{display}</span>
+    </div>
   );
 }
 
-function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayout, scrollOnActive = false }) {
+/**
+ * `keyword_score` is BM25-ish: unbounded, so it can only be compared within one
+ * result set. Normalising against the strongest hit in this list is what makes
+ * the bar mean "relative to the best keyword match here".
+ */
+function normaliseKeyword(value, max) {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  if (!Number.isFinite(max) || max <= 0) return null;
+  return value / max;
+}
+
+/** The reranker emits a logit; the ordinal position is what a reader can use. */
+function rankLabel(source, index) {
+  const rank = Number(source.rank);
+  return Number.isFinite(rank) && rank > 0 ? `#${rank}` : `#${index + 1}`;
+}
+
+function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayout, scrollOnActive = false, maxKeyword = 0, total = 0 }) {
   const [expanded, setExpanded] = useState(false);
   const cardRef = useRef(null);
 
@@ -48,12 +80,19 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
   const text = snippet.length > clip ? `${snippet.slice(0, clip)}...` : snippet;
   const number = source.citation ?? index + 1;
 
+  const similarity = Number(source.similarity);
+  const keyword = Number(source.keyword_score);
+  const keywordFill = normaliseKeyword(keyword, maxKeyword);
+  // Rank is 1-based and the list is already ordered by it, so the bar reads as
+  // "how close to the top of the list" without inventing a percentage.
+  const rankFill = total > 1 ? 1 - index / (total - 1) : 1;
+
   return (
     <li
       ref={cardRef}
       data-citation={number}
       className={cn(
-        "group rounded-xl border p-2.5 transition-colors",
+        "group rounded-xl border p-3 transition-colors",
         active
           ? "border-[color:color-mix(in_oklab,var(--brand)_55%,transparent)] bg-[color:color-mix(in_oklab,var(--brand)_9%,var(--surface))]"
           : "border-line bg-surface hover:border-line-strong",
@@ -81,9 +120,9 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
             {source.title || hostOf(source.url)}
           </a>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
-            <span className="inline-flex items-center gap-1 font-mono">
-              <FileText className="size-3" aria-hidden />
-              {hostOf(source.url)}
+            <span className="inline-flex min-w-0 items-center gap-1 font-mono">
+              <FileText className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">{hostOf(source.url)}</span>
             </span>
             {source.heading_path ? (
               <span className="inline-flex min-w-0 items-center gap-1" title={source.heading_path}>
@@ -91,7 +130,7 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
                 <span className="max-w-[15ch] truncate">{String(source.heading_path).split(" > ").slice(-1)[0]}</span>
               </span>
             ) : null}
-            <span className="font-mono">chunk {Number(source.chunk_index ?? 0) + 1}</span>
+            <span className="shrink-0 font-mono">chunk {Number(source.chunk_index ?? 0) + 1}</span>
           </div>
         </div>
 
@@ -101,6 +140,7 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
               label="Open chunk preview"
               size="icon-sm"
               variant="ghost"
+              className="shrink-0"
               onClick={() => onOpenChunk(source.document_id, source.chunk_index, source.chunk_id)}
             >
               <PanelRightOpen className="size-3.5" />
@@ -120,19 +160,47 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
         </p>
       ) : null}
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <ScoreBar label="Vector" value={Number(source.similarity)} />
-        {Number(source.keyword_score) > 0 ? <ScoreBar label="Keyword" value={Number(source.keyword_score)} tone="bg-[color:var(--info)]" /> : null}
-        {source.rerank_score !== null && source.rerank_score !== undefined ? (
-          <ScoreBar label="Rank" value={Number(source.rerank_score)} tone="bg-[color:var(--warn)]" />
+      {/* Metrics stack vertically: each row is label / flexible bar / value, so a
+          narrow rail just shortens the bars instead of wrapping them apart. */}
+      <div className="mt-2.5 space-y-1.5 border-t border-line pt-2">
+        {Number.isFinite(similarity) ? (
+          <ScoreMeter
+            label="Vector"
+            fill={similarity}
+            display={percent(similarity)}
+            hint={`Cosine similarity between the question and this chunk: ${similarity.toFixed(4)}`}
+          />
         ) : null}
-        {(source.matched_by ?? []).length > 1 ? <Badge tone="info">both arms</Badge> : null}
+        {keywordFill !== null ? (
+          <ScoreMeter
+            label="Keyword"
+            fill={keywordFill}
+            tone="bg-[color:var(--info)]"
+            display={keyword.toFixed(2)}
+            hint={`Keyword (BM25) score ${keyword.toFixed(4)}, shown relative to the strongest keyword hit in this answer`}
+          />
+        ) : null}
+        {source.rerank_score !== null && source.rerank_score !== undefined && Number.isFinite(Number(source.rerank_score)) ? (
+          <ScoreMeter
+            label="Rerank"
+            fill={rankFill}
+            tone="bg-[color:var(--warn)]"
+            display={rankLabel(source, index)}
+            hint={`Reranked to position ${rankLabel(source, index)} by the cross-encoder (raw logit ${Number(source.rerank_score).toFixed(2)})`}
+          />
+        ) : null}
+      </div>
+
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <span className="min-w-0">
+          {(source.matched_by ?? []).length > 1 ? <Badge tone="info">both arms</Badge> : null}
+        </span>
         {source.url ? (
           <a
             href={source.url}
             target="_blank"
             rel="noreferrer noopener"
-            className="ms-auto inline-flex items-center gap-1 text-[11px] text-muted hover:text-[color:var(--brand)]"
+            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted hover:text-[color:var(--brand)]"
           >
             source <ExternalLink className="size-3" />
           </a>
@@ -164,6 +232,9 @@ export function SourceList({
     );
   }
 
+  // One pass, so every keyword bar is drawn against the same reference point.
+  const maxKeyword = sources.reduce((max, source) => Math.max(max, Number(source.keyword_score) || 0), 0);
+
   const list = (
     <ol className={cn("space-y-2", variant === "rail" ? "pe-1" : "")}>
       {sources.map((source, index) => (
@@ -176,6 +247,8 @@ export function SourceList({
           onOpenChunk={onOpenChunk}
           compactLayout
           scrollOnActive={variant === "rail"}
+          maxKeyword={maxKeyword}
+          total={sources.length}
         />
       ))}
     </ol>
@@ -191,12 +264,8 @@ export function SourceList({
   }
 
   return (
-    <section aria-label="Cited sources" className="flex h-full flex-col">
-      <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <h2 className="text-[12px] font-semibold tracking-wide text-muted uppercase">
-          {title} <span className="ms-1 font-mono text-ink">{sources.length}</span>
-        </h2>
-      </header>
+    <section aria-label="Cited sources" className="rail-surface flex h-full min-h-0 flex-col">
+      <PanelHeader title={title} count={sources.length} />
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">{list}</div>
     </section>
   );

@@ -19,6 +19,7 @@ import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.j
 import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Select } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
+import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { Markdown } from "@/components/common/Markdown.jsx";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import { useDoc, useDocsList } from "@/hooks/queries.js";
@@ -97,11 +98,8 @@ export function DocsPage() {
   );
 
   const rail = (
-    <aside className="flex h-full min-h-0 w-full flex-col border-l border-line bg-surface" aria-label="Documentation files">
-      <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <h2 className="text-[12px] font-semibold tracking-wide text-muted uppercase">Files</h2>
-        <span className="font-mono text-[11px] text-ink">{items.length}</span>
-      </header>
+    <aside className="rail-surface flex h-full min-h-0 w-full flex-col border-l border-line" aria-label="Documentation files">
+      <PanelHeader title="Files" count={items.length} />
       <nav className="min-h-0 flex-1 overflow-y-auto p-2">
         {items.map((item) => {
           const isActive = item.name === selected;

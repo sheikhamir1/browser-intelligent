@@ -26,8 +26,8 @@ export function CardHeader({ title, subtitle, actions, icon, className, dense = 
       <div className="flex min-w-0 items-start gap-2.5">
         {icon ? <span className="mt-0.5 text-muted">{icon}</span> : null}
         <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold tracking-tight">{title}</h2>
-          {subtitle ? <p className="mt-0.5 text-xs leading-relaxed text-muted">{subtitle}</p> : null}
+          <h2 className="display truncate text-[15px] leading-tight">{title}</h2>
+          {subtitle ? <p className="mt-1 text-[11.5px] leading-relaxed text-muted">{subtitle}</p> : null}
         </div>
       </div>
       {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
@@ -54,12 +54,16 @@ export function StatTile({ label, value, hint, icon, tone = "neutral", className
           ? "text-[color:var(--ok)]"
           : "text-ink";
   return (
-    <div className={cn("panel p-3.5", className)} title={hint}>
+    // `edge-glow` puts a hairline accent along the top: at four-to-six tiles per
+    // row, that one detail is what stops the grid reading as a spreadsheet.
+    <div className={cn("panel edge-glow group p-3.5 transition-shadow duration-200 hover:shadow-md", className)} title={hint}>
       <div className="flex items-center justify-between gap-2 text-muted">
-        <span className="text-[11px] font-medium tracking-wide uppercase">{label}</span>
-        {icon}
+        <span className="eyebrow">{label}</span>
+        {icon ? (
+          <span className="text-muted transition-colors duration-200 group-hover:text-[color:var(--brand)]">{icon}</span>
+        ) : null}
       </div>
-      <div className={cn("mt-1.5 font-mono text-2xl leading-none font-semibold tabular-nums", accent)}>{value}</div>
+      <div className={cn("display mt-1.5 text-[26px] leading-none tabular-nums", accent)}>{value}</div>
     </div>
   );
 }
