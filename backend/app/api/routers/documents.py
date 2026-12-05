@@ -22,6 +22,7 @@ from app.db.database import session_scope
 from app.models import Document, DocumentChunk, IngestionStatus
 from app.services.ingestion import pipeline
 from app.schemas.document import (
+    BulkReindexRequest,
     DocumentDeleteResponse,
     DocumentListResponse,
     DocumentPreviewResponse,
@@ -240,24 +241,68 @@ def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteR
     return DocumentDeleteResponse(deleted=ids[:deleted], count=deleted, failed=failed)  # type: ignore[arg-type]
 
 
-@router.post("/reindex", summary="Re-embed the whole corpus in the embedding model's batches")
-async def reindex_corpus(session: SessionDep) -> dict[str, Any]:
+@router.post("/reindex", summary="Re-index selected documents, or the whole corpus with no ids")
+async def reindex_corpus(session: SessionDep, payload: BulkReindexRequest | None = None) -> dict[str, Any]:
     """
-    Re-embed every document now, in the background, batched per the active model.
+    Re-index documents now, in the background; each document gets its own job
+    (watch progress with ``GET /api/ingest/jobs`` or the Library activity list).
 
-    Run after changing the embedding provider/model or re-index settings: vectors
-    written under one model are not comparable with another's, so this rewrites
-    them all under the current one. Each document gets its own job - watch progress
-    with ``GET /api/ingest/jobs`` (or the Library → activity list).
+    Two scopes, one route:
+
+    - **No body / ``ids=None`` — whole corpus, re-embed only.** The fast path
+      used after an embedding-model switch: stored chunks are re-embedded in
+      the active model's batches (:func:`pipeline.schedule_reindex_corpus`).
+    - **``ids=[...]`` — exactly those documents, re-chunk + re-embed.** The
+      selection path (Library bulk bar): each document goes through the same
+      prepare/schedule steps as ``POST /{id}/reindex``, so a chunk-size or
+      cleaner change is honoured too. Unknown ids and documents with no stored
+      text are reported in ``failed`` instead of failing the whole request.
     """
+    if payload is not None and payload.ids is not None:
+        from starlette.concurrency import run_in_threadpool
+
+        scheduled: list[str] = []
+        failed: list[dict[str, Any]] = []
+        for document_id in payload.ids:
+            try:
+                prepared = await run_in_threadpool(_reindex_prepare, document_id)
+            except NotFoundError:
+                failed.append({"document_id": str(document_id), "error": "not found"})
+                continue
+            except Exception as exc:  # noqa: BLE001 - one bad id must not sink the batch
+                logger.exception(
+                    "bulk reindex prepare failed",
+                    extra=log_data(document_id=str(document_id), error=str(exc)[:200]),
+                )
+                failed.append({"document_id": str(document_id), "error": str(exc)[:200]})
+                continue
+            if prepared is None:
+                failed.append({"document_id": str(document_id), "error": "no stored text to re-index"})
+                continue
+            if prepared.job_id:
+                pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
+            scheduled.append(str(document_id))
+        logger.info(
+            "bulk reindex scheduled",
+            extra=log_data(documents=len(scheduled), failed=len(failed)),
+        )
+        return {
+            "scheduled": len(scheduled),
+            "documents": scheduled,
+            "failed": failed,
+            "poll": "/api/ingest/jobs",
+            "note": "Re-indexing started in the background; follow progress in the jobs list.",
+        }
+
     doc_ids = [str(row[0]) for row in session.execute(select(Document.id)).all()]
     if not doc_ids:
-        return {"scheduled": 0, "documents": []}
+        return {"scheduled": 0, "documents": [], "failed": []}
     pipeline.schedule_reindex_corpus(doc_ids)
     logger.info("reindex scheduled", extra=log_data(documents=len(doc_ids)))
     return {
         "scheduled": len(doc_ids),
         "documents": doc_ids,
+        "failed": [],
         "poll": "/api/ingest/jobs",
         "note": "Re-embedding started in the background using the configured embedding model's batch size.",
     }

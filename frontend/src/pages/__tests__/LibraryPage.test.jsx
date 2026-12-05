@@ -18,7 +18,7 @@ import * as api from "@/lib/api.js";
 
 vi.mock("@/lib/api.js", async () => {
   const actual = await vi.importActual("@/lib/api.js");
-  return { ...actual, documentsApi: { list: vi.fn(), summary: vi.fn(), remove: vi.fn(), removeMany: vi.fn(), reindex: vi.fn(), update: vi.fn(), get: vi.fn(), preview: vi.fn() } };
+  return { ...actual, documentsApi: { list: vi.fn(), summary: vi.fn(), remove: vi.fn(), removeMany: vi.fn(), reindex: vi.fn(), reindexCorpus: vi.fn(), update: vi.fn(), get: vi.fn(), preview: vi.fn() } };
 });
 
 const seedList = (items, extra = {}) => {
@@ -87,6 +87,39 @@ describe("LibraryPage", () => {
 
     await waitFor(() => expect(api.documentsApi.removeMany).toHaveBeenCalledWith(["11111111-1111-4111-8111-111111111111", "doc-2"]));
     expect(useLibraryStore.getState().selected).toEqual([]);
+  });
+
+  it("bulk re-index asks first, then makes ONE bulk call for the selection (U-ING-05)", async () => {
+    seedList([makeDocument()]);
+    useLibraryStore.setState({ query: "", status: "", tags: [], limit: 25, offset: 0, selected: [] });
+    vi.mocked(api.documentsApi.reindexCorpus).mockResolvedValue({
+      scheduled: 1,
+      documents: ["11111111-1111-4111-8111-111111111111"],
+      failed: [],
+    });
+
+    render();
+    const checkbox = await screen.findByRole("checkbox", { name: "Select Example post" });
+    // Scope is never ambiguous: Re-index (selection) is disabled with no
+    // selection, while Re-index all is always available.
+    expect(screen.getByRole("button", { name: /^Re-index$/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Re-index all" })).toBeEnabled();
+    await userEvent.click(checkbox);
+    await userEvent.click(screen.getByRole("button", { name: /Re-index \(1\)/ }));
+
+    // Confirm first - nothing is queued by the toolbar button alone.
+    expect(api.documentsApi.reindexCorpus).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Re-index 1 document\?/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Only these documents will be re-indexed: Example post/).length).toBeGreaterThan(0);
+
+    const buttons = screen.getAllByRole("button", { name: "Re-index" });
+    await userEvent.click(buttons[buttons.length - 1]);
+
+    await waitFor(() =>
+      expect(api.documentsApi.reindexCorpus).toHaveBeenCalledWith(["11111111-1111-4111-8111-111111111111"]),
+    );
+    expect(api.documentsApi.reindexCorpus).toHaveBeenCalledTimes(1);
+    expect(api.documentsApi.reindex).not.toHaveBeenCalled();
   });
 
   it("debounces the search box into the store, then into the query", async () => {

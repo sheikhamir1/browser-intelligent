@@ -242,6 +242,28 @@ export function useReindexDocument() {
   });
 }
 
+/**
+ * Bulk re-index (U-DATA-05/U-ING-05): one call for the Library selection
+ * (`ids`) or the whole corpus (`null`). Jobs land in the background - the App
+ * jobs pill and the Library rows (via useJobWatcher) are the progress surface.
+ */
+export function useReindexMany() {
+  const invalidate = useCorpusInvalidator();
+  return useMutation({
+    mutationFn: (ids) => documentsApi.reindexCorpus(ids),
+    onSuccess: (result) => {
+      // No success toast here: callers announce the exact scope ("Re-indexing:
+      // <names>" / "Re-indexing all N") so the user can see what was queued.
+      const scheduled = result?.scheduled ?? 0;
+      const failed = result?.failed?.length ?? 0;
+      invalidate();
+      if (!scheduled) toast.warning("Nothing was re-indexed");
+      else if (failed) toast.warning(`Re-indexing ${scheduled} document(s) - ${failed} could not be queued`);
+    },
+    onError: (error) => toast.error(`Re-index failed: ${errorMessage(error)}`),
+  });
+}
+
 // --------------------------------------------------------------------------- //
 // ingestion
 // --------------------------------------------------------------------------- //

@@ -175,3 +175,17 @@ export const useCommandPaletteStore = create((set) => ({
   setOpen: (open) => set({ open }),
   toggle: () => set((state) => ({ open: !state.open })),
 }));
+
+/** localStorage flag: the first-run guide has been completed or skipped. */
+export const ONBOARDING_DISMISSED_KEY = "browser-intelligence:onboarding-dismissed";
+
+/**
+ * First-run onboarding visibility (U-UX-01). The wizard auto-opens once for an
+ * empty library; the Home hero can reopen it any time. Dismissal is persisted
+ * separately (ONBOARDING_DISMISSED_KEY) so a manual reopen still works after.
+ */
+export const useOnboardingStore = create((set) => ({
+  open: false,
+  setOpen: (open) => set({ open }),
+  openWizard: () => set({ open: true }),
+}));

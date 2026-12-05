@@ -25,6 +25,7 @@ import {
   ArrowRight,
   Boxes,
   BrainCircuit,
+  Compass,
   Database,
   FileStack,
   LayoutDashboard,
@@ -46,7 +47,7 @@ import { Logo } from "@/components/ui/Logo.jsx";
 import { Card, SkeletonRows } from "@/components/ui/Surfaces.jsx";
 import { ThemeMenu } from "@/components/ui/ThemeMenu.jsx";
 import { useDocumentSummary, useHealth } from "@/hooks/queries.js";
-import { useSidebarStore } from "@/store/uiStore.js";
+import { ONBOARDING_DISMISSED_KEY, useOnboardingStore, useSidebarStore } from "@/store/uiStore.js";
 
 /**
  * Landing bar.
@@ -280,8 +281,28 @@ export function HomePage() {
               >
                 Start a new chat
               </Button>
-              <Button variant="outline" size="lg" icon={<Boxes className="size-5" />} onClick={() => navigate("/library")}>
+              <Button
+                variant="outline"
+                size="lg"
+                icon={<Boxes className="size-5" />}
+                onClick={() => navigate("/library")}
+              >
                 Open library
+              </Button>
+              <Button
+                variant="ghost"
+                size="lg"
+                icon={<Compass className="size-5" />}
+                onClick={() => {
+                  try {
+                    localStorage.removeItem(ONBOARDING_DISMISSED_KEY);
+                  } catch {
+                    // Storage unavailable: the wizard opens anyway this session.
+                  }
+                  useOnboardingStore.getState().openWizard();
+                }}
+              >
+                Run setup guide
               </Button>
             </div>
 

@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { toast } from "sonner";
 
 import { cn, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { Button, IconButton, TagChip } from "@/components/ui/Button.jsx";
@@ -36,7 +37,7 @@ import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
-import { useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument } from "@/hooks/queries.js";
+import { useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument, useReindexMany } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
 
 const PAGE_SIZES = [15, 25, 50, 100];
@@ -93,9 +94,16 @@ export function LibraryPage() {
 
   const deleteMany = useDeleteDocuments();
   const reindex = useReindexDocument();
+  const reindexMany = useReindexMany();
   const busyIds = useMemo(() => Object.values(watcher.progress ?? {}).filter((job) => job?.document_id).map((job) => job.document_id), [watcher.progress]);
 
   const selected = store.selected;
+  const selectedTitles = useMemo(
+    () => items.filter((item) => selected.includes(item.id)).map((item) => item.title || item.url || item.id),
+    [items, selected],
+  );
+  const summarizeNames = (titles) =>
+    titles.length <= 3 ? titles.join(", ") : `${titles.slice(0, 3).join(", ")} +${titles.length - 3} more`;
   const tagPool = useMemo(() => {
     const counts = new Map();
     for (const item of items) for (const tag of item.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
@@ -273,15 +281,6 @@ export function LibraryPage() {
                       >
                         Ask these {selected.length}
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        icon={<RefreshCcw className="size-3.5" />}
-                        loading={reindex.isPending}
-                        onClick={() => selected.forEach((id) => reindex.mutate(id))}
-                      >
-                        Re-index
-                      </Button>
                       <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirm({ ids: selected, kind: "delete" })}>
                         Delete
                       </Button>
@@ -290,6 +289,32 @@ export function LibraryPage() {
                       </Button>
                     </>
                   ) : null}
+                  {/* Two buttons, two scopes - always visible so the target is
+                      never ambiguous: "Re-index" is the SELECTION (disabled
+                      until something is ticked), "Re-index all" is the whole
+                      corpus regardless of selection. */}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<RefreshCcw className="size-3.5" />}
+                    loading={reindexMany.isPending}
+                    disabled={!selected.length}
+                    onClick={() => setConfirm({ ids: selected, kind: "reindex", titles: selectedTitles })}
+                    title="Re-chunk and re-embed only the selected documents with the current model"
+                  >
+                    Re-index{selected.length ? ` (${selected.length})` : ""}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<RefreshCcw className="size-3.5" />}
+                    loading={reindexMany.isPending}
+                    disabled={!summary.data?.documents}
+                    onClick={() => setConfirm({ ids: [], kind: "reindex-all" })}
+                    title="Re-embed every document in the corpus, whatever is selected"
+                  >
+                    Re-index all
+                  </Button>
                 </>
               }
             />
@@ -499,16 +524,44 @@ export function LibraryPage() {
       <ConfirmDialog
         open={Boolean(confirm)}
         onOpenChange={(value) => (value ? null : setConfirm(null))}
-        title={confirm?.ids?.length === 1 ? "Delete this document?" : `Delete ${confirm?.ids?.length ?? 0} documents?`}
-        description={
-          confirm?.title
-            ? `“${confirm.title}” and all of its chunks will be removed from the index. Conversations keep the answers you already got.`
-            : `${confirm?.ids?.length ?? 0} documents and all of their chunks will be removed from the index. This cannot be undone.`
+        title={
+          confirm?.kind === "reindex-all"
+            ? "Re-index the whole corpus?"
+            : confirm?.kind === "reindex"
+              ? `Re-index ${confirm?.ids?.length ?? 0} document${confirm?.ids?.length === 1 ? "" : "s"}?`
+              : confirm?.ids?.length === 1
+                ? "Delete this document?"
+                : `Delete ${confirm?.ids?.length ?? 0} documents?`
         }
-        confirmLabel="Delete"
-        busy={deleteMany.isPending}
+        description={
+          confirm?.kind === "reindex-all"
+            ? `ALL ${fmtNumber(summary.data?.documents ?? 0)} documents in the corpus will be re-embedded with the current model in the background — whatever is selected here. Watch progress in the jobs pill; search keeps working meanwhile.`
+            : confirm?.kind === "reindex"
+              ? `Only these documents will be re-indexed: ${summarizeNames(confirm.titles ?? [])}. Their stored text will be re-chunked and re-embedded in the background; results refresh as each page finishes.`
+              : confirm?.title
+                ? `“${confirm.title}” and all of its chunks will be removed from the index. Conversations keep the answers you already got.`
+                : `${confirm?.ids?.length ?? 0} documents and all of their chunks will be removed from the index. This cannot be undone.`
+        }
+        confirmLabel={confirm?.kind === "reindex-all" ? "Re-index all" : confirm?.kind === "reindex" ? "Re-index" : "Delete"}
+        busy={deleteMany.isPending || reindexMany.isPending}
         onConfirm={() => {
-          deleteMany.mutate(confirm.ids, { onSuccess: () => useLibraryStore.setState({ selected: [] }) });
+          if (confirm?.kind === "reindex") {
+            const names = summarizeNames(confirm.titles ?? []);
+            reindexMany.mutate(confirm.ids, {
+              onSuccess: (result) => {
+                if (result?.scheduled) toast.success(`Re-indexing: ${names}`);
+                useLibraryStore.setState({ selected: [] });
+              },
+            });
+          } else if (confirm?.kind === "reindex-all") {
+            reindexMany.mutate(null, {
+              onSuccess: (result) => {
+                if (result?.scheduled) toast.success(`Re-indexing all ${result.scheduled} document${result.scheduled === 1 ? "" : "s"}`);
+              },
+            });
+          } else {
+            deleteMany.mutate(confirm.ids, { onSuccess: () => useLibraryStore.setState({ selected: [] }) });
+          }
           setConfirm(null);
         }}
       />

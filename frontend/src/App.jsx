@@ -28,6 +28,7 @@ import { toast } from "sonner";
 
 import { Sidebar } from "@/components/layout/Sidebar.jsx";
 import { CommandPalette } from "@/components/command/CommandPalette.jsx";
+import { OnboardingWizard } from "@/components/onboarding/OnboardingWizard.jsx";
 import { DocumentPreviewDrawer } from "@/components/documents/DocumentPreviewDrawer.jsx";
 import { IngestDialog } from "@/components/documents/IngestDialog.jsx";
 import { ErrorBoundary } from "@/components/common/HealthBadge.jsx";
@@ -303,6 +304,8 @@ export default function App() {
       <IngestDialog open={ingest.open} onOpenChange={(value) => (value ? ingest.openDialog() : ingest.closeDialog())} seed={ingest.seed} onQueued={onQueued} />
 
       <CommandPalette onToggleSidebar={toggleNav} />
+
+      <OnboardingWizard />
 
       {activeCount ? (
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-30 -translate-x-1/2">

@@ -23,14 +23,14 @@
  * failing later on some other screen.
  */
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { Cpu, Database, HardDriveDownload, RefreshCcw, Send, Server, Sparkles, TriangleAlert } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
 import { Card, CardBody, CardHeader } from "@/components/ui/Surfaces.jsx";
 import { Field, Input, Segmented, Switch } from "@/components/ui/Forms.jsx";
-import { errorMessage, useProviders, useSwitchProviders } from "@/hooks/queries.js";
+import { errorMessage, useProviders, useReindexMany, useSwitchProviders } from "@/hooks/queries.js";
 
 /** The chat arm's choices, in the order a reader weighs them. */
 const CHAT_OPTIONS = [
@@ -161,7 +161,7 @@ function ModelSuggestions({ models = [], value, onPick, emptyText }) {
 export function ProviderMatrix() {
   const providers = useProviders();
   const switchProviders = useSwitchProviders();
-  const navigate = useNavigate();
+  const reindexMany = useReindexMany();
   const [draft, setDraft] = useState(null);
   const [requireReady, setRequireReady] = useState(true);
 
@@ -386,10 +386,17 @@ export function ProviderMatrix() {
                 size="sm"
                 className="shrink-0"
                 icon={<HardDriveDownload className="size-3.5" aria-hidden />}
-                onClick={() => navigate("/library")}
-                title="Open the library and select all to re-index"
+                loading={reindexMany.isPending}
+                onClick={() =>
+                  reindexMany.mutate(null, {
+                    onSuccess: (result) => {
+                      if (result?.scheduled) toast.success(`Re-indexing all ${result.scheduled} documents`);
+                    },
+                  })
+                }
+                title="Re-embed the whole corpus with the current embedding model, in the background"
               >
-                Go to Library
+                Re-index all
               </Button>
             </div>
           </div>

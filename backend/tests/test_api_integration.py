@@ -275,6 +275,24 @@ class TestIngestion:
         assert document["ingestion_status"] == "completed"
         assert document["word_count"] > 0
 
+    def test_bulk_reindex_selected_documents(self, client) -> None:
+        first_id, _ = ingest_text(client, title="Bulk reindex A", body=PG_DOC)
+        second_id, _ = ingest_text(client, title="Bulk reindex B", body=PG_DOC)
+        missing = "00000000-0000-4000-8000-000000000099"
+        response = client.post("/api/documents/reindex", json={"ids": [first_id, missing]})
+        assert response.status_code in (200, 202), response.text
+        body = response.json()
+        assert body["scheduled"] == 1, body
+        assert body["documents"] == [first_id], body
+        assert body["failed"] == [{"document_id": missing, "error": "not found"}], body
+
+        jobs = client.get("/api/ingest/jobs", params={"limit": 10}).json()["items"]
+        reindex_jobs = [job for job in jobs if job["document_id"] == first_id]
+        assert reindex_jobs, jobs
+        assert wait_for_job(client, reindex_jobs[0]["id"])["status"] == "completed"
+        # The unselected document was untouched by the selection-scoped call.
+        assert client.get(f"/api/documents/{second_id}").json()["ingestion_status"] == "completed"
+
     def test_validation_errors_are_specific(self, client) -> None:
         assert client.post("/api/ingest/text", json={"text": "   "}).status_code == 422
         assert client.post("/api/ingest/url", json={"url": "not a url at all"}).status_code == 422

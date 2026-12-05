@@ -105,6 +105,17 @@ class DocumentDeleteResponse(ResponseModel):
     failed: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class BulkReindexRequest(ApiModel):
+    """Body for POST /api/documents/reindex.
+
+    ``ids=None`` (or no body) means the whole corpus (the fast re-embed path);
+    an explicit list means exactly those documents (the re-chunk + re-embed
+    path, one job each). An empty list schedules nothing.
+    """
+
+    ids: list[uuid.UUID] | None = Field(default=None, max_length=1000)
+
+
 class SearchRequest(ApiModel):
     """Semantic/hybrid search without generation (fast, no tokens)."""
 

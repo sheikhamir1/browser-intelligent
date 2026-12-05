@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import shutil
+import subprocess
 import time
 import uuid
 from collections.abc import Sequence
@@ -278,6 +280,88 @@ def _blocks_from_text(text: str) -> list[Any]:
 # --------------------------------------------------------------------------- #
 
 
+def _system_gpu_name() -> str:
+    """First GPU's name + total VRAM from ``nvidia-smi`` ("" when unavailable)."""
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return ""
+    try:
+        out = subprocess.run(
+            [smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip().splitlines()[0].strip()
+    except Exception:  # noqa: BLE001 - detection must never break a job
+        return ""
+    return ""
+
+
+async def _log_gpu_status(job_id: str, provider: Any) -> None:
+    """
+    Log whether a GPU was found before an embedding job runs (ingest + re-index).
+
+    Three independent signals, logged together so "GPU not found" is diagnosable
+    instead of a vibe:
+      * ``torch_cuda`` - the backend process's own torch build (the pinned wheel
+        is CPU-only, so this is False even on a GPU machine; it governs the
+        cross-encoder reranker, not Ollama embeddings);
+      * ``gpu_name`` - the system GPU from ``nvidia-smi``;
+      * ``ollama_embedding_vram_bytes`` - VRAM Ollama reports for the loaded
+        embedding model via ``/api/ps`` (== its full size means 100% GPU
+        placement; 0/absent means not loaded yet or CPU placement).
+    Never raises: detection is observability, not a gate.
+    """
+    try:
+        torch_cuda = False
+        torch_device = ""
+        try:
+            import torch
+
+            torch_cuda = bool(torch.cuda.is_available())
+            if torch_cuda:
+                torch_device = torch.cuda.get_device_name(0)
+        except Exception:  # noqa: BLE001
+            pass
+
+        gpu_name = await asyncio.to_thread(_system_gpu_name)
+
+        ollama_loaded = False
+        ollama_vram: int | None = None
+        model_name = str(getattr(provider, "model", "") or "")
+        if model_name and str(getattr(provider, "name", "")).startswith("ollama"):
+            try:
+                import httpx
+
+                async with httpx.AsyncClient(timeout=2.0) as client:
+                    resp = await client.get(f"{settings.ollama_embedding_url}/api/ps")
+                    resp.raise_for_status()
+                    for entry in resp.json().get("models", []):
+                        if str(entry.get("name", "")).startswith(model_name):
+                            ollama_loaded = True
+                            ollama_vram = int(entry.get("size_vram") or 0)
+                            break
+            except Exception:  # noqa: BLE001 - daemon may be momentarily busy
+                pass
+
+        logger.info(
+            "gpu check for embedding job",
+            extra=log_data(
+                job_id=job_id,
+                gpu_found=bool(torch_cuda or gpu_name or (ollama_vram or 0) > 0),
+                gpu_name=gpu_name or torch_device or "none-detected",
+                torch_cuda=torch_cuda,
+                ollama_embedding_model=model_name or None,
+                ollama_embedding_loaded=ollama_loaded,
+                ollama_embedding_vram_bytes=ollama_vram,
+            ),
+        )
+    except Exception:  # noqa: BLE001 - logging must never fail the job
+        logger.debug("gpu check failed", extra=log_data(job_id=job_id))
+
+
 async def run_embedding_job(job_id: str, document_id: str) -> dict[str, Any]:
     """
     Embed every chunk of a document and store the vectors.
@@ -286,6 +370,7 @@ async def run_embedding_job(job_id: str, document_id: str) -> dict[str, Any]:
     raise into the request path, and it always leaves a terminal job status.
     """
     provider = await get_embedding_provider()
+    await _log_gpu_status(job_id, provider)
     started = time.perf_counter()
     embedded = 0
     failed: list[dict[str, Any]] = []

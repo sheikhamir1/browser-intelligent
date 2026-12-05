@@ -161,8 +161,8 @@ still scoped RAG.
    prefixed with `127.0.0.1:` (postgres/api/frontend in `docker-compose.yml`, web in
    `docker-compose.prod.yml`). **Resume:** none — done.
 5. **Then the roadmap below**, in this order: ~~F-UX-02 global search~~ **(DONE 2026-12-05 — the
-   command palette server-searches documents + conversations in one box)**, **U-UX-01 first-run onboarding**, **U-DATA-05 + U-ING-05 bulk re-index
-   with progress**, **U-DATA-03 + U-UX-07 soft-delete + undo toast**, **U-UX-03 + U-UX-04
+   command palette server-searches documents + conversations in one box)**, ~~U-UX-01 first-run onboarding~~ **(DONE 2026-12-05 — 4-step setup wizard, auto-opens on an empty library, reopenable from Home)**, ~~U-DATA-05 + U-ING-05 bulk re-index with progress~~ **(DONE 2026-12-05 — one bulk
+   call for the selection / whole corpus, confirm-first, jobs-pill progress)**, **U-DATA-03 + U-UX-07 soft-delete + undo toast**, **U-UX-03 + U-UX-04
    state/a11y audits**, then Phase 2 (U-RAG-02 multilingual FTS, U-ING-01 PDF ingestion,
    U-TEST-02 Playwright E2E).
 
@@ -296,9 +296,9 @@ Everything else is normal product improvement.
       "Undo" toast for destructive actions. **P1 · M · Phase 1.**
 - [ ] **U-DATA-04 — Whole-corpus export/import.** Only per-conversation export exists. Add a
       full export (JSONL/Markdown zip) and import. **P1 · M · Phase 2.**
-- [ ] **U-DATA-05 — Stale vector-space remediation UI.** Detection exists (`/api/providers`),
-      but there's no guided "re-embed everything" with progress. Add a one-click bulk re-index
-      job with a progress surface. **P1 · M · Phase 1.**
+- [x] **U-DATA-05 — Stale vector-space remediation UI.** *Done 2026-12-05 — Settings stale
+      banner now runs a real one-click whole-corpus re-embed (`POST /api/documents/reindex`,
+      no ids) with the jobs pill + Library rows as the progress surface.* **P1 · M · Phase 1.**
 - [ ] **U-DATA-06 — Duplicate URL handling.** Re-saving the same URL should update/dedupe, not
       create a second document silently. **P1 · M · Phase 1.**
 - [ ] **U-DATA-07 — Local data deletion / retention.** "Delete all my data" and a retention
@@ -351,13 +351,17 @@ Everything else is normal product improvement.
       **P2 · M · Phase 3.**
 - [ ] **U-ING-04 — Ingestion progress is poll-only.** Add a live status stream/push so users
       don't refresh. **P2 · M · Phase 2.**
-- [ ] **U-ING-05 — Bulk reindex UX** (one page at a time today). Add select-all → reindex with
-      progress. **P1 · M · Phase 1.**
+- [x] **U-ING-05 — Bulk reindex UX.** *Done 2026-12-05 — Library selection re-indexes via one
+      bulk call (`POST /api/documents/reindex` with `ids`, confirm step first) instead of
+      N single requests; "Re-index all" button for the whole corpus.* **P1 · M · Phase 1.**
 
 ## A6. Frontend / UX correctness
 
-- [ ] **U-UX-01 — First-run onboarding.** Wizard: pick provider → explain offline embeddings →
-      save 3 sample pages → ask a starter question. **P1 · M · Phase 1.**
+- [x] **U-UX-01 — First-run onboarding.** *Done 2026-12-05 — 4-step wizard in the app shell
+      (connection health check → provider pick applied via the providers API → inline save
+      up to 3 pages with embedding explained → first question handed to Chat). Auto-opens
+      once for an empty, never-dismissed library; reopenable from the Home hero
+      ("Run setup guide").* **P1 · M · Phase 1.**
 - [ ] **U-UX-02 — Offline/lexical embeddings warning is log-only.** Show a persistent banner:
       "Offline embeddings active — retrieval is keyword-based; answers are weaker."
       **P1 · S · Phase 1.**
@@ -523,8 +527,8 @@ Everything else is normal product improvement.
       with plain-language retry). **P1 · M · Phase 1.**
 - [ ] **F-USR-03 — Glossary / help tooltips** ("What is an embedding? Why re-index?").
       **P2 · S · Phase 1.**
-- [ ] **F-USR-04 — One-click "Re-index everything" with progress** (ties to `U-DATA-05`).
-      **P1 · M · Phase 1.**
+- [x] **F-USR-04 — One-click "Re-index everything" with progress** (ties to `U-DATA-05`).
+      *Done 2026-12-05 via U-DATA-05/U-ING-05.* **P1 · M · Phase 1.**
 - [ ] **F-USR-05 — Import browser bookmarks / exported HTML.** **P1 · M · Phase 2.**
 - [ ] **F-USR-06 — Sample/demo dataset** so the empty app isn't confusing. **P1 · S · Phase 1.**
 - [ ] **F-USR-07 — Friendly error messages** with a "how to fix" line. **P1 · M · Phase 1.**

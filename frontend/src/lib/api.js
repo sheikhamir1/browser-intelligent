@@ -272,6 +272,8 @@ export const documentsApi = {
   remove: (id) => apiFetch(`/api/documents/${id}`, { method: "DELETE" }),
   removeMany: (ids) => apiFetch("/api/documents/delete", { method: "POST", body: { ids } }),
   reindex: (id) => apiFetch(`/api/documents/${id}/reindex`, { method: "POST", timeout: 0 }),
+  /** Bulk re-index: explicit ids (selection) or no ids = whole corpus (re-embed). */
+  reindexCorpus: (ids) => apiFetch("/api/documents/reindex", { method: "POST", body: ids ? { ids } : {}, timeout: 0 }),
 };
 
 export const searchApi = {

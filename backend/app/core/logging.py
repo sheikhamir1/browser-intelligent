@@ -69,12 +69,18 @@ def _rotate_incremental(path: str | Path) -> None:
     p = Path(path)
     if not p.exists() or _count_lines(p) < LOG_MAX_LINES:
         return
-    for i in range(LOG_MAX_BACKUPS - 1, 0, -1):
-        src = p.with_suffix(f".{i}") if i == 1 else p.parent / f"{p.name}.{i}"
-        dst = p.parent / f"{p.name}.{i + 1}"
-        if src.exists():
-            src.replace(dst)
-    p.replace(p.parent / f"{p.name}.1")
+    try:
+        for i in range(LOG_MAX_BACKUPS - 1, 0, -1):
+            src = p.with_suffix(f".{i}") if i == 1 else p.parent / f"{p.name}.{i}"
+            dst = p.parent / f"{p.name}.{i + 1}"
+            if src.exists():
+                src.replace(dst)
+        p.replace(p.parent / f"{p.name}.1")
+    except OSError:
+        # Windows cannot rename a log file another backend process holds open.
+        # Rotation is housekeeping, never a reason to crash the app: skip this
+        # round and let the file grow until a later emit can rotate it.
+        return
 
 
 class LineRotatingFileHandler(logging.FileHandler):
