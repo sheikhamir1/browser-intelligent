@@ -364,10 +364,9 @@ export function ProviderMatrix() {
         {/* ------------------------------------------- re-index notice + apply */}
         {stale > 0 || unknown > 0 ? (
           <div className="rounded-xl border border-[color:color-mix(in_oklab,var(--warn)_35%,transparent)] bg-[color:var(--warn-soft)] px-3 py-2.5">
-            {/* Icon, message and button all on one horizontal row. */}
-            <div className="flex flex-nowrap items-center gap-2 min-w-0">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[color:var(--warn)]" aria-hidden />
-              <p className="min-w-0 text-[12.5px] leading-relaxed text-ink-soft">
+            <div className="flex items-center gap-3">
+              <TriangleAlert className="size-4 shrink-0 text-[color:var(--warn)]" aria-hidden />
+              <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink-soft">
                 {stale > 0 ? (
                   <>
                     <strong className="font-semibold">{stale}</strong> document{stale === 1 ? "" : "s"} were embedded with a
@@ -382,39 +381,52 @@ export function ProviderMatrix() {
                 )}{" "}
                 Re-indexing reuses the stored text and only re-runs the embedding step.
               </p>
-              <div className="ms-auto flex shrink-0 flex-nowrap items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => navigate("/library")}
-                  title="Open the library and select all to re-index"
-                >
-                  <HardDriveDownload className="size-3.5" aria-hidden />
-                  Go to Library
-                </Button>
-              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="shrink-0"
+                icon={<HardDriveDownload className="size-3.5" aria-hidden />}
+                onClick={() => navigate("/library")}
+                title="Open the library and select all to re-index"
+              >
+                Go to Library
+              </Button>
             </div>
           </div>
         ) : null}
 
-        <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
-          <div className="min-w-[16rem] flex-1">
+        <div className="flex items-center justify-between gap-4 border-t border-line pt-3">
+          <div className="min-w-0 flex-1">
+            <label htmlFor="require-ready" className="block text-[13px] font-medium text-ink">
+              Refuse the switch if the provider is not ready
+            </label>
+            <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
+              Probes Ollama first and rejects an unreachable daemon or a missing model instead of leaving the app unable to
+              answer.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
             <Switch
+              bare
+              id="require-ready"
               label="Refuse the switch if the provider is not ready"
-              description="Probes Ollama first and rejects an unreachable daemon or a missing model instead of leaving the app unable to answer."
               checked={requireReady}
               onCheckedChange={setRequireReady}
             />
-          </div>
-          <div className="flex items-center gap-2 flex-nowrap">
             {hasChanges ? (
               <Badge tone="info">
                 <Cpu className="size-3" aria-hidden />
                 {Object.keys(patch).length} change{Object.keys(patch).length === 1 ? "" : "s"} pending
               </Badge>
             ) : null}
-            <Button variant="primary" size="sm" onClick={apply} disabled={!hasChanges} loading={switchProviders.isPending}>
-              <Send className="size-3.5" aria-hidden />
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Send className="size-3.5" aria-hidden />}
+              onClick={apply}
+              disabled={!hasChanges}
+              loading={switchProviders.isPending}
+            >
               Apply to this process
             </Button>
           </div>

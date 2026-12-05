@@ -153,6 +153,7 @@ async def answer_query(
     *,
     conversation_id: str | None = None,
     document_ids: Sequence[str] | None = None,
+    chunk_ids: Sequence[str] | None = None,
     retrieval_overrides: dict[str, Any] | None = None,
     persist: bool = True,
     want_suggestions: bool = True,
@@ -161,7 +162,14 @@ async def answer_query(
 ) -> ChatAnswer:
     """Answer one question, optionally as a turn in a conversation."""
     ctx = await _prepare(
-        question, conversation_id, document_ids, retrieval_overrides, persist, model=model, provider=provider
+        question,
+        conversation_id,
+        document_ids,
+        chunk_ids,
+        retrieval_overrides,
+        persist,
+        model=model,
+        provider=provider,
     )
 
     if ctx.mode == "meta":
@@ -220,6 +228,7 @@ async def stream_query(
     *,
     conversation_id: str | None = None,
     document_ids: Sequence[str] | None = None,
+    chunk_ids: Sequence[str] | None = None,
     retrieval_overrides: dict[str, Any] | None = None,
     persist: bool = True,
     model: str | None = None,
@@ -234,7 +243,14 @@ async def stream_query(
     yield {"type": "status", "stage": "preparing", "message": "Loading conversation"}
     try:
         ctx = await _prepare(
-            question, conversation_id, document_ids, retrieval_overrides, persist, model=model, provider=provider
+            question,
+            conversation_id,
+            document_ids,
+            chunk_ids,
+            retrieval_overrides,
+            persist,
+            model=model,
+            provider=provider,
         )
     except Exception as exc:
         logger.exception("chat preparation failed")
@@ -400,6 +416,7 @@ async def _prepare(
     question: str,
     conversation_id: str | None,
     document_ids: Sequence[str] | None,
+    chunk_ids: Sequence[str] | None,
     overrides: dict[str, Any] | None,
     persist: bool,
     model: str | None = None,
@@ -435,12 +452,18 @@ async def _prepare(
         # here, so translating once here keeps them consistent.
         ctx.overrides.update(_normalise_overrides(overrides))
 
+    # An explicit chunk selection is the strongest scope: it must win over
+    # corpus-meta shortcuts, the "summarise everything" mode and adaptive routing,
+    # otherwise the model could answer from the corpus or its own knowledge while
+    # ignoring the passages the user actually picked.
+    selected_chunks = chunk_ids or ctx.overrides.get("chunk_ids")
+
     # 0. Corpus-metadata question? ("how many documents...", "which came from a
     #    URL source", "what did I save last"). These are answered from the document
     #    table, not the page text, so skip retrieval, routing and the model. It is
     #    deterministic and cheap; if building it ever fails we fall back to the
     #    normal pipeline rather than failing the question.
-    if corpus_meta.is_corpus_meta(question):
+    if corpus_meta.is_corpus_meta(question) and not selected_chunks:
         try:
             ctx.meta_answer = await db_call(corpus_meta.build_corpus_meta_answer, question)
             ctx.mode = "meta"
@@ -451,7 +474,7 @@ async def _prepare(
 
     # A whole-corpus overview is still a retrieve job, but it needs breadth and a
     # synthesising prompt, so flag it before routing/retrieval below.
-    ctx.summary = corpus_meta.is_corpus_summary(question)
+    ctx.summary = corpus_meta.is_corpus_summary(question) and not selected_chunks
 
     # 1. Retrieval query: rewrite follow-ups into standalone form using history.
     effective_query = question
@@ -481,7 +504,7 @@ async def _prepare(
     adaptive = ctx.overrides.get("adaptive_routing", settings.enable_adaptive_routing)
     # A whole-corpus overview must retrieve broadly; routing it to "direct" would
     # answer from the model's own knowledge with no saved-page context at all.
-    if adaptive and not ctx.summary:
+    if adaptive and not ctx.summary and not selected_chunks:
         if _is_direct(question):
             ctx.mode = "direct"
         else:
@@ -517,6 +540,7 @@ async def _prepare(
             "max_chunks_per_document", settings.max_chunks_per_document
         ),
         document_ids=document_ids or ctx.overrides.get("document_ids"),
+        chunk_ids=selected_chunks,
     )
     outcome.rewritten = rewritten
     if not outcome.rewritten and effective_query != question:

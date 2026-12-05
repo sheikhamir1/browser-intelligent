@@ -468,6 +468,24 @@ class TestChatAndConversations:
         assert payload["context_chars"] > 0
         assert "answer" not in payload, "preview must not spend model tokens"
 
+    def test_preview_can_be_scoped_to_exact_chunks(self) -> None:
+        """Selecting a passage must use *exactly* that passage, bypassing ranking."""
+        preview = self.client.get(f"/api/documents/{self.doc_id}/preview").json()
+        chunks = preview["chunks"]
+        assert len(chunks) >= 2
+        chosen = chunks[1]
+
+        payload = self.client.post(
+            "/api/chat/preview",
+            json={"message": "anything at all", "chunk_ids": [chosen["id"]]},
+        ).json()
+
+        assert payload["strategy"] == "selected"
+        assert payload["count"] == 1
+        assert payload["hits"][0]["chunk_index"] == chosen["chunk_index"]
+        assert payload["hits"][0]["matched_by"] == ["selected"]
+        assert chosen["content"][:40] in payload["context_preview"]
+
     def test_per_question_retrieval_overrides_reach_retrieve(self) -> None:
         """
         ChatRequest.retrieval is spelled ``hybrid``/``rerank``/``rewrite_query``

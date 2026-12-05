@@ -58,6 +58,37 @@ default. Root cause: the streaming `meta`/`done` frames only carried the answeri
 assistant message was persisted, so the header silently fell back to the default. The model is now
 emitted up-front on both frames and shown from the last answer.
 
+**Completed 2026-12-05 (CHAT-MODEL-01):** Gemini 3.1 Flash-Lite is now the default chat
+model and a first-class pick. `gemini-3.5-flash-lite` is returning 503 UNAVAILABLE
+(high demand), so `.env`/`.env.example` set `GEMINI_LLM_MODEL` and `GEMINI_FAST_MODEL`
+to `gemini-3.1-flash-lite` and list it first in `GEMINI_LLM_MODELS` (3.5, 2.5-flash,
+flash-lite-latest and 2.5-pro stay selectable); the backend defaults match. While here,
+fixed a latent config bug: the list settings were documented as comma-separated but
+pydantic-settings JSON-decoded them before the CSV validator ran, so a plain
+`GEMINI_LLM_MODELS=a,b` failed at import - the five list fields are now
+`Annotated[list[str], NoDecode]`, so the readable CSV form works. Verified
+`gemini-3.1-flash-lite` answers (HTTP 200); after restarting the API, both the live
+catalog and the Vite proxy report it as current with 3.5 still offered.
+
+**Completed 2026-12-05 (CHAT-HANDOFF-01):** the retrieval lab's chunk → "Ask about this
+document" hand-off now answers. Under React StrictMode the chat hook's mount cleanup aborted the
+in-flight request in the same tick (the stream `fetch` was issued already-aborted, so no
+`/api/chat/stream` request ever left the client) and the second attempt was swallowed by the
+one-at-a-time guard, leaving an empty "Writing the answer" bubble forever. The unmount abort is now
+deferred one tick and cancelled by the immediate StrictMode remount (a real unmount still aborts),
+and a stop before the first token shows "stopped before any output" instead of hanging. Regression
+test mounts the hook in `<StrictMode>` and hands off a question from an effect.
+
+**Completed 2026-12-05 (CHAT-SCOPE-01):** the retrieval lab can now send **only the
+chunk(s) you pick**. Ticking a hit's checkbox (or clicking "Ask about this chunk") stores
+the exact chunk ids as the scope; the backend fetches them by id and skips ranking, the
+similarity floor, corpus-metadata shortcuts, whole-corpus summary mode and adaptive
+routing, so the model cannot answer from the rest of the document or its own knowledge.
+With nothing selected the old document/corpus behaviour is unchanged. The composer and
+chat header say "asking N chunk(s)", and the retrieval preview uses the same ids. Verified
+end-to-end through the Vite proxy: the outgoing `/api/chat/stream` body carried
+`chunk_ids` (one selected id) and no `document_ids`.
+
 **Completed 2026-12-04 (SEC-01):** security hardening. Central request-body/upload cap
 (`MAX_UPLOAD_MB` → 413) and hardening response headers (lock-down CSP, nosniff,
 X-Frame-Options, Referrer-Policy, Permissions-Policy, COOP/CORP); server-side

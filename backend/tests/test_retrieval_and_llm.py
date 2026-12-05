@@ -17,9 +17,11 @@ import pytest
 from app.core.retry import RetryableHTTPStatus, await_with_retry, is_retryable, suggested_wait
 from app.services.embedding.service import LocalHashEmbeddings, _l2_normalize
 from app.services.providers.llm import OfflineExtractiveChatModel
+from app.services.rag import service as rag_service
 from app.services.rag.chains import normalise_citations
 from app.services.rag.service import _normalise_overrides
-from app.services.retrieval.retriever import build_context
+from app.services.retrieval import retriever as retriever_module
+from app.services.retrieval.retriever import RetrievalOutcome, build_context
 from app.services.retrieval.search import RetrievedChunk, diversify, fuse_hybrid, reciprocal_rank_fusion
 
 
@@ -388,3 +390,65 @@ class TestOverrideNormalisation:
         out = _normalise_overrides({"hybrid": True, "enable_hybrid_search": False})
         assert out["enable_hybrid_search"] is True
         assert "hybrid" not in out
+
+
+# --------------------------------------------------------------------------- #
+# explicit chunk scope ("use only these passages")
+# --------------------------------------------------------------------------- #
+
+
+class TestChunkScope:
+    @staticmethod
+    def _hit(chunk_id: str = "c33") -> RetrievedChunk:
+        return RetrievedChunk(
+            chunk_id=chunk_id,
+            document_id="d1",
+            chunk_index=32,
+            content="The Industrial Revolution began in Britain.",
+            heading_path="Causes",
+            title="Industrial Revolution",
+            url="https://example.test/ir",
+        )
+
+    async def test_selected_chunks_are_returned_verbatim_and_ranked(self, monkeypatch) -> None:
+        hit = self._hit()
+        seen: dict[str, list[str]] = {}
+
+        def fake_chunks_by_ids(_engine, chunk_ids, **_kwargs):
+            seen["chunk_ids"] = list(chunk_ids)
+            return [hit]
+
+        monkeypatch.setattr(retriever_module.kb_search, "chunks_by_ids", fake_chunks_by_ids)
+
+        # Two ids were requested, one exists: the caller must be told about the gap,
+        # but the hit that does exist must keep its order and become citation [1].
+        outcome = await retriever_module.retrieve("anything", engine=object(), chunk_ids=["c33", "gone"])
+
+        assert seen["chunk_ids"] == ["c33", "gone"]
+        assert outcome.strategy == "selected"
+        assert outcome.hits == [hit]
+        assert (hit.rank, hit.citation, hit.how) == (1, 1, ["selected"])
+        assert "scoped to 1 selected chunk(s)" in outcome.notes[0]
+        assert "1 selected chunk(s) were missing or not searchable" in " ".join(outcome.notes)
+
+    async def test_explicit_chunk_scope_skips_routing_and_forces_retrieval(self, monkeypatch) -> None:
+        async def fail_route(*_args, **_kwargs):
+            raise AssertionError("adaptive routing must not run for an explicit chunk scope")
+
+        captured: dict[str, object] = {}
+        outcome = RetrievalOutcome(query="hello", effective_query="hello", strategy="selected")
+
+        async def fake_retrieve(question, **kwargs):
+            captured["question"] = question
+            captured.update(kwargs)
+            return outcome
+
+        monkeypatch.setattr(rag_service.chains, "route_query", fail_route)
+        monkeypatch.setattr(rag_service, "retrieve", fake_retrieve)
+
+        ctx = await rag_service._prepare("hello", None, None, ["c33"], None, True)
+
+        assert captured["chunk_ids"] == ["c33"]
+        assert captured["document_ids"] is None
+        assert ctx.mode == "retrieve"
+        assert ctx.outcome is outcome

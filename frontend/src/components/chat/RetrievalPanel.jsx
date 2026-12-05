@@ -24,7 +24,14 @@ import { OverrideControls } from "@/components/settings/OverrideControls.jsx";
 import { Input } from "@/components/ui/Forms.jsx";
 import { Modal, Tooltip } from "@/components/ui/Overlays.jsx";
 
-export function RetrievalPanel({ open, onOpenChange, conversation = null, question = "", scopedDocumentIds = [] }) {
+export function RetrievalPanel({
+  open,
+  onOpenChange,
+  conversation = null,
+  question = "",
+  scopedDocumentIds = [],
+  scopedChunkIds = [],
+}) {
   const config = useConfig().data;
   const overrides = useSettings((state) => state.overrides);
   const setOverride = useSettings((state) => state.setOverride);
@@ -49,7 +56,12 @@ export function RetrievalPanel({ open, onOpenChange, conversation = null, questi
     try {
       const data = await chatApi.preview({
         message,
-        ...(scopedDocumentIds.length ? { document_ids: scopedDocumentIds } : {}),
+        // Chunk scope is the exact context and wins over the document scope.
+        ...(scopedChunkIds.length
+          ? { chunk_ids: scopedChunkIds }
+          : scopedDocumentIds.length
+            ? { document_ids: scopedDocumentIds }
+            : {}),
         ...(Object.keys(overrides).length
           ? {
               retrieval: Object.fromEntries(
@@ -112,10 +124,14 @@ export function RetrievalPanel({ open, onOpenChange, conversation = null, questi
       }
     >
       <div className="space-y-5">
-        {scopedDocumentIds.length || summary ? (
+        {scopedDocumentIds.length || scopedChunkIds.length || summary ? (
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
             {summary ? <Badge tone="brand">{summary}</Badge> : null}
-            {scopedDocumentIds.length ? <Badge tone="info">this thread is scoped to {scopedDocumentIds.length} document(s)</Badge> : null}
+            {scopedChunkIds.length ? (
+              <Badge tone="info">this thread is scoped to {scopedChunkIds.length} chunk(s) - exact context</Badge>
+            ) : scopedDocumentIds.length ? (
+              <Badge tone="info">this thread is scoped to {scopedDocumentIds.length} document(s)</Badge>
+            ) : null}
           </div>
         ) : null}
 

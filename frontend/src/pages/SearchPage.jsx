@@ -12,7 +12,7 @@
  */
 import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, Braces, Check, Layers, MessageCircleQuestionMark, Search, Timer, WandSparkles, X } from "lucide-react";
+import { AlertTriangle, Braces, Check, FileText, Layers, MessageCircleQuestionMark, Search, Timer, WandSparkles, X } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 
 import { searchApi } from "@/lib/api.js";
@@ -112,9 +112,40 @@ export function SearchPage() {
     void search.refetch();
   };
 
-  const askAbout = (hit) => {
+  /** A hit -> the descriptor `useScopeStore` keeps for chunk scope. */
+  const chunkRef = (hit) => ({ id: hit.chunk_id, title: hit.title, chunkIndex: hit.chunk_index });
+
+  /** Whole document (unchanged): retrieval searches every chunk of it. */
+  const askAboutDocument = (hit) => {
     scope.setScope([hit.document_id], { [hit.document_id]: hit.title });
-    navigate("/chat", { state: { question: `What does this document say about: ${hit.heading_path || hit.snippet.slice(0, 60)}?` } });
+    navigate("/chat", {
+      state: { question: `What does this document say about: ${hit.heading_path || hit.snippet.slice(0, 60)}?` },
+    });
+  };
+
+  /**
+   * Only this chunk: the backend uses the exact passage and skips ranking, so the
+   * model cannot pull in the rest of the document. This is the distinction the
+   * per-hit control had wrong before (it scoped to the document).
+   */
+  const askAboutChunk = (hit) => {
+    scope.setChunkScope([chunkRef(hit)]);
+    const topic = query.trim() || hit.heading_path || hit.snippet.slice(0, 60);
+    navigate("/chat", {
+      state: { question: `What does this passage (chunk ${Number(hit.chunk_index ?? 0) + 1}) say about: ${topic}?` },
+    });
+  };
+
+  /** Multi-select path: every checked chunk, and only those, becomes the context. */
+  const askAboutSelected = () => {
+    const count = scope.chunkIds.length;
+    if (!count) return;
+    const topic = query.trim() || "the selected passages";
+    navigate("/chat", {
+      state: {
+        question: `What do these ${count} selected passage${count === 1 ? "" : "s"} say about: ${topic}?`,
+      },
+    });
   };
 
   // --- Document scope as a resizable right panel (wide screens only) ---------
@@ -322,6 +353,31 @@ export function SearchPage() {
             </div>
           ) : null}
 
+          {scope.chunkIds.length ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-[color:color-mix(in_oklab,var(--brand)_7%,transparent)] px-3 py-2 text-[12.5px]">
+              <Badge tone="brand">
+                <Check className="size-3" aria-hidden /> {scope.chunkIds.length} chunk{scope.chunkIds.length === 1 ? "" : "s"} selected
+              </Badge>
+              <span className="min-w-0 flex-1 truncate text-muted">
+                {scope.chunkIds
+                  .slice(0, 3)
+                  .map((id) => {
+                    const label = scope.chunkLabels[id];
+                    return label ? `${label.title} · chunk ${Number(label.chunkIndex ?? 0) + 1}` : id.slice(0, 8);
+                  })
+                  .join(" · ")}
+                {scope.chunkIds.length > 3 ? ` +${scope.chunkIds.length - 3} more` : ""}
+                <span className="text-ink-soft"> - only these go to the model.</span>
+              </span>
+              <Button size="sm" variant="secondary" onClick={askAboutSelected} icon={<MessageCircleQuestionMark className="size-3.5" />}>
+                Ask about selected
+              </Button>
+              <Button size="sm" variant="ghost" onClick={scope.clearChunks}>
+                Clear
+              </Button>
+            </div>
+          ) : null}
+
           {search.data ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-line bg-surface px-3 py-2 font-mono text-[11.5px] text-muted">
               <span className="inline-flex items-center gap-1.5 text-ink">
@@ -413,6 +469,14 @@ export function SearchPage() {
                   {hits.map((hit, index) => (
                     <li key={`${hit.chunk_id}-${index}`} className="rounded-xl border border-line bg-surface-2/30 p-2.5">
                       <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={scope.chunkIds.includes(hit.chunk_id)}
+                          onChange={() => scope.toggleChunk(chunkRef(hit))}
+                          aria-label={`Select chunk ${Number(hit.chunk_index ?? 0) + 1}`}
+                          title="Select this chunk to send only it to the AI"
+                          className="size-4 shrink-0 cursor-pointer accent-[var(--brand)]"
+                        />
                         <span className="grid size-5 place-items-center rounded-md border border-line bg-surface font-mono text-[11px] font-semibold text-ink-soft">
                           {hit.rank ?? index + 1}
                         </span>
@@ -468,9 +532,14 @@ export function SearchPage() {
                         {Number.isFinite(hit.fused_score) ? <span className="font-mono text-[11px] text-muted">fused {hit.fused_score.toFixed(4)}</span> : null}
                         {Number.isFinite(hit.rerank_score) ? <Badge tone="warn">rerank {hit.rerank_score.toFixed(2)}</Badge> : null}
                         <span className="ms-auto flex items-center gap-1">
-                          <Tooltip content="Ask a grounded question about this document">
-                            <IconButton label="Ask about this document" size="icon-sm" variant="ghost" onClick={() => askAbout(hit)}>
+                          <Tooltip content="Ask about only this chunk (the rest of the document is not sent)">
+                            <IconButton label="Ask about this chunk" size="icon-sm" variant="ghost" onClick={() => askAboutChunk(hit)}>
                               <MessageCircleQuestionMark className="size-3.5" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip content="Ask about the whole document">
+                            <IconButton label="Ask about this document" size="icon-sm" variant="ghost" onClick={() => askAboutDocument(hit)}>
+                              <FileText className="size-3.5" />
                             </IconButton>
                           </Tooltip>
                           {String(hit.url ?? "").startsWith("http") ? (

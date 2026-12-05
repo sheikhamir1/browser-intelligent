@@ -112,6 +112,8 @@ class KnowledgeBaseRetriever(BaseRetriever):
     diversify_hits: bool = True
     #: Restrict retrieval to a subset of documents (per-document Q&A, folders).
     document_ids: Sequence[str] | None = None
+    #: Use exactly these chunks, bypassing ranking (retrieval-lab selection).
+    chunk_ids: Sequence[str] | None = None
     min_similarity: float = Field(default_factory=lambda: settings.min_similarity)
     max_chunks_per_document: int = Field(default_factory=lambda: settings.max_chunks_per_document)
 
@@ -127,6 +129,7 @@ class KnowledgeBaseRetriever(BaseRetriever):
             candidate_k=self.candidate_k,
             hybrid=self.hybrid,
             document_ids=self.document_ids,
+            chunk_ids=self.chunk_ids,
             min_similarity=self.min_similarity,
             max_chunks_per_document=self.max_chunks_per_document,
         )
@@ -169,6 +172,7 @@ async def retrieve(
     hybrid: bool | None = None,
     use_reranking: bool | None = None,
     document_ids: Sequence[str] | None = None,
+    chunk_ids: Sequence[str] | None = None,
     min_similarity: float | None = None,
     max_chunks_per_document: int | None = None,
     effective_query: str | None = None,
@@ -181,6 +185,35 @@ async def retrieve(
     source snippets are cut around what the user actually typed.
     """
     engine = engine or get_engine()
+
+    # Explicit chunk selection ("only these passages"): the user already chose the
+    # context, so neither ranking nor the similarity floor may drop or reorder it.
+    # Skipping the query embedding also keeps this path cheap and deterministic.
+    if chunk_ids:
+        started = time.perf_counter()
+        hits = kb_search.chunks_by_ids(engine, chunk_ids)
+        for index, hit in enumerate(hits, start=1):
+            hit.rank = index
+            hit.citation = index
+            hit.how = ["selected"]
+        timing = kb_search.SearchTiming(total_ms=(time.perf_counter() - started) * 1000)
+        notes = [f"scoped to {len(hits)} selected chunk(s); ranking skipped by request"]
+        missing = len(chunk_ids) - len(hits)
+        if missing > 0:
+            notes.append(f"{missing} selected chunk(s) were missing or not searchable")
+        logger.info(
+            "retrieval complete (selected chunks)",
+            extra=log_data(chunks=len(hits), ms=round(timing.total_ms, 1)),
+        )
+        return RetrievalOutcome(
+            query=query,
+            effective_query=(effective_query or query).strip(),
+            hits=hits,
+            timing=timing,
+            notes=notes,
+            strategy="selected",
+        )
+
     # Remember whether the caller named a threshold: an explicit value is an
     # instruction, the configured default is a convenience (see the fallback below).
     floor_explicit = min_similarity is not None

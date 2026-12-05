@@ -52,6 +52,13 @@ class ChatRequest(ApiModel):
     document_ids: list[uuid.UUID] | None = Field(
         default=None, max_length=200, description="Restrict retrieval to these documents"
     )
+    #: Exact passages the user picked in the retrieval lab. When present these are
+    #: the *whole* context: ranking, the similarity floor and reranking are skipped,
+    #: so the model sees only what was selected (and in that order). More specific
+    #: than ``document_ids``; the UI sends one or the other.
+    chunk_ids: list[uuid.UUID] | None = Field(
+        default=None, max_length=50, description="Use exactly these chunks as context (skips ranking)"
+    )
     retrieval: RetrievalOverrides | None = None
     #: Override the answering LLM for this request (any model the configured
     #: provider accepts). Omitted = the server's configured model, which is what

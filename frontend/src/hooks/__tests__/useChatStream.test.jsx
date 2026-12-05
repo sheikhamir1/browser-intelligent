@@ -11,7 +11,8 @@
  * threads, partial answers kept on abort, and error bubbles that survive for
  * Retry. A unit test of the reducer alone would verify none of it.
  */
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
+import { StrictMode, useEffect, useRef } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -55,6 +56,9 @@ function makeFetch({ frames = [], streamNeverEnds = false, chat, create } = {}) 
     }
 
     if (url.endsWith("/api/chat/stream")) {
+      // A real fetch rejects immediately when handed an already-aborted signal;
+      // mirroring that is what lets the StrictMode regression test be honest.
+      if (init.signal?.aborted) throw new DOMException("aborted", "AbortError");
       if (!streamNeverEnds) return sseResponse(frames);
       // Streams one token and then stalls until the caller aborts, which is the
       // situation "Stop" exists for.
@@ -78,14 +82,17 @@ function makeFetch({ frames = [], streamNeverEnds = false, chat, create } = {}) 
 
 const streamCall = (fetchMock) => fetchMock.calls.find((call) => call.url.endsWith("/api/chat/stream"));
 
-async function setup({ fetchMock, streaming = true, conversationId = null, documentIds = [] } = {}) {
+async function setup({ fetchMock, streaming = true, conversationId = null, documentIds = [], chunkIds = [] } = {}) {
   const client = createTestQueryClient();
   useSettings.setState({ streaming });
   if (fetchMock) vi.stubGlobal("fetch", fetchMock);
 
   const created = [];
   const wrapper = ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  const hook = renderHook(() => useChatStream({ conversationId, documentIds, onConversationCreated: (id) => created.push(id) }), { wrapper });
+  const hook = renderHook(
+    () => useChatStream({ conversationId, documentIds, chunkIds, onConversationCreated: (id) => created.push(id) }),
+    { wrapper },
+  );
 
   // Let the thread's first load settle before interacting: that is what the UI
   // does (the skeleton is on screen), and otherwise the load's response can land
@@ -186,6 +193,26 @@ describe("useChatStream", () => {
     expect(body.document_ids).toEqual(["doc-a", "doc-b"]);
   });
 
+  it("sends chunk_ids and never document_ids when exact chunks are selected", async () => {
+    const fetchMock = makeFetch({ frames: [frame("done", { answer: "ok", conversation_id: THREAD })] });
+
+    // Both are passed on purpose: chunk scope is more specific and must win, so the
+    // backend is never asked to apply two different scopes at once.
+    const { result } = await setup({
+      fetchMock,
+      conversationId: THREAD,
+      documentIds: ["doc-a"],
+      chunkIds: ["chunk-1", "chunk-2"],
+    });
+    await act(async () => {
+      await result.current.send("only these?");
+    });
+
+    const body = streamCall(fetchMock).body;
+    expect(body.chunk_ids).toEqual(["chunk-1", "chunk-2"]);
+    expect(body.document_ids).toBeUndefined();
+  });
+
   it("keeps an errored bubble with the question so Retry can re-send it", async () => {
     let fetchMock = makeFetch({
       frames: [
@@ -235,6 +262,47 @@ describe("useChatStream", () => {
     const cached = client.getQueryData(queryKeys.messages(THREAD));
     expect(cached.items.at(-1).content).toContain("Half an answer");
     expect(cached.items.at(-1).retrieval_meta.stopped).toBe(true);
+  });
+
+  it("survives StrictMode's simulated remount for a question handed over on mount", async () => {
+    const fetchMock = makeFetch({
+      frames: [
+        frame("meta", { conversation_id: THREAD, assistant_message_id: "a1" }),
+        frame("token", { content: "Hand-off works." }),
+        frame("done", { answer: "Hand-off works.", conversation_id: THREAD, sources: [] }),
+      ],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    useSettings.setState({ streaming: true });
+    // No thread observer exists for a scratch chat, so keep the cache around
+    // past the commit with a non-zero gcTime (the test client's default is 0).
+    const client = createTestQueryClient({ queries: { gcTime: Infinity } });
+
+    function HandOff() {
+      const stream = useChatStream({ conversationId: null });
+      const fired = useRef(false);
+      useEffect(() => {
+        if (fired.current) return;
+        fired.current = true;
+        void stream.send("What does this document say?");
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- mirrors the page's one-shot hand-off
+      }, []);
+      return <output data-testid="phase">{stream.phase}</output>;
+    }
+
+    render(
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <HandOff />
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+
+    // Before the fix the StrictMode cleanup aborted the controller in the same
+    // tick, so the stream request was never issued (or was issued aborted).
+    await waitFor(() => expect(streamCall(fetchMock)).toBeTruthy());
+    expect(streamCall(fetchMock).init.signal.aborted).toBe(false);
+    await waitFor(() => expect(client.getQueryData(queryKeys.messages(THREAD))?.items?.at(-1)?.content).toBe("Hand-off works."));
   });
 
   it("uses the single-request endpoint when streaming is turned off", async () => {

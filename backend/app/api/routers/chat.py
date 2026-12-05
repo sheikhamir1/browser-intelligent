@@ -57,6 +57,7 @@ async def chat(payload: ChatRequest) -> ChatResponse:
         payload.message,
         conversation_id=str(payload.conversation_id) if payload.conversation_id else None,
         document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
+        chunk_ids=[str(c) for c in payload.chunk_ids] if payload.chunk_ids else None,
         retrieval_overrides=payload.retrieval.model_dump(exclude_none=True) if payload.retrieval else None,
         model=payload.model,
         provider=payload.provider,
@@ -96,6 +97,7 @@ rag_service.stream_query(
             model=payload.model,
             provider=payload.provider,
             document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
+            chunk_ids=[str(c) for c in payload.chunk_ids] if payload.chunk_ids else None,
             retrieval_overrides=payload.retrieval.model_dump(exclude_none=True)
             if payload.retrieval
             else None,
@@ -232,6 +234,7 @@ async def chat_preview(payload: ChatRequest, session: SessionDep) -> JSONRespons
         if payload.retrieval and payload.retrieval.rerank is not None
         else None,
         document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
+        chunk_ids=[str(c) for c in payload.chunk_ids] if payload.chunk_ids else None,
     )
     return JSONResponse(
         {

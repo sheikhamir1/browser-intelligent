@@ -49,6 +49,7 @@ class ConversationUpdate(ApiModel):
             "min_similarity",
             "max_chunks_per_document",
             "document_ids",
+            "chunk_ids",
         }
         unknown = set(value) - allowed
         if unknown:

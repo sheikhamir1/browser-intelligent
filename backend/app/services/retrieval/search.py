@@ -217,6 +217,52 @@ def vector_search(
     return [_row_to_chunk(row, similarity=row["similarity"]) for row in rows]
 
 
+def chunks_by_ids(
+    engine: Engine,
+    chunk_ids: Sequence[str],
+    *,
+    statuses: Sequence[str] = SEARCHABLE_STATUSES,
+) -> list[RetrievedChunk]:
+    """
+    Fetch exact chunks by id, preserving the caller's order.
+
+    This backs the "use only these passages" path (the retrieval lab lets the
+    user pick chunks). Ranking must not be allowed to drop or reorder a selection
+    the user made explicitly, so this is a direct key lookup rather than a search.
+    Malformed or stale ids are skipped; an empty result means nothing usable was
+    selected.
+    """
+    if not chunk_ids:
+        return []
+    import uuid as _uuid
+
+    ids: list[_uuid.UUID] = []
+    for value in chunk_ids:
+        try:
+            ids.append(value if isinstance(value, _uuid.UUID) else _uuid.UUID(str(value)))
+        except (ValueError, AttributeError, TypeError):
+            continue
+    if not ids:
+        return []
+    sql = text(
+        f"""
+        SELECT {_SELECT_COLUMNS}
+          FROM document_chunks c
+          JOIN documents d ON d.id = c.document_id
+         WHERE {_WHERE_BASE}
+           AND c.id = ANY(CAST(:chunk_ids AS uuid[]))
+         ORDER BY array_position(CAST(:chunk_ids AS uuid[]), c.id)
+        """
+    )
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(sql, {"chunk_ids": ids, "statuses": list(statuses)})
+            .mappings()
+            .all()
+        )
+    return [_row_to_chunk(row) for row in rows]
+
+
 def keyword_search(
     engine: Engine,
     query: str,

@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import functools
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import computed_field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # backend/app/core/config.py -> parents[0]=core [1]=app [2]=backend [3]=repo root
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -105,7 +105,7 @@ class Settings(BaseSettings):
     ollama_llm_model: str = "llama3.1:8b"
     #: Chat models offered in Settings for this arm (comma-separated in the env).
     #: The first entry is the default used when the stored choice is missing.
-    ollama_llm_models: list[str] = ["llama3.2:1b", "llama3.1:8b", "qwen2.5:7b"]
+    ollama_llm_models: Annotated[list[str], NoDecode] = ["llama3.2:1b", "llama3.1:8b", "qwen2.5:7b"]
     #: Cheaper model for background chores (query condensation, titles, follow-ups).
     #: Empty = reuse ``ollama_llm_model``.
     ollama_fast_model: str = ""
@@ -115,7 +115,7 @@ class Settings(BaseSettings):
     #: Embedding models offered in Settings for this arm. Widths differ per model
     #: (see the constants below), so choosing a different width forces a re-index -
     #: the UI says so instead of silently breaking the vector column.
-    ollama_embedding_models: list[str] = [
+    ollama_embedding_models: Annotated[list[str], NoDecode] = [
         "bge-m3",
         "nomic-embed-text",
         "snowflake-arctic-embed-m-v2.0",
@@ -152,16 +152,22 @@ class Settings(BaseSettings):
     #: Chat model used for answers and query rewriting.
     #: This is the *current* choice; `gemini_llm_models` below is the list the
     #: UI offers. Any model name the API accepts works even if unlisted.
-    gemini_llm_model: str = "gemini-2.5-flash"
+    gemini_llm_model: str = "gemini-3.1-flash-lite"
     #: Chat models offered in Settings for this arm (comma-separated in the env).
-    gemini_llm_models: list[str] = ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-pro"]
+    #: 3.1 Flash-Lite is the fallback when 3.5 Flash-Lite is capacity-limited (503).
+    gemini_llm_models: Annotated[list[str], NoDecode] = [
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+    ]
     #: Embedding models offered in Settings for this arm. Widths differ per model,
     #: so choosing a different width forces a re-index (the UI says so).
-    gemini_embedding_models: list[str] = ["gemini-embedding-001", "text-embedding-004"]
+    gemini_embedding_models: Annotated[list[str], NoDecode] = ["gemini-embedding-001", "text-embedding-004"]
     #: Cheaper/faster model used for background steps (query condensation,
     #: titles, follow-up suggestions). Use an alias like ``gemini-flash-lite-latest``
     #: to avoid retired point releases; set to "" to reuse ``gemini_llm_model``.
-    gemini_fast_model: str = "gemini-flash-lite-latest"
+    gemini_fast_model: str = "gemini-3.1-flash-lite"
     llm_temperature: float = 0.2
     llm_max_tokens: int = 2048
     llm_top_p: float = 0.95
@@ -224,7 +230,7 @@ class Settings(BaseSettings):
     reranker_model_path: str = ""
     #: Cross-encoder rerankers offered in Settings (repo-root relative or absolute
     #: paths, comma-separated in the env). An empty entry means "no reranker".
-    reranker_models: list[str] = ["reranker_models/ms-marco-MiniLM-L12-v2", ""]
+    reranker_models: Annotated[list[str], NoDecode] = ["reranker_models/ms-marco-MiniLM-L12-v2", ""]
     #: Cross-encoder rerank batch: how many (query, passage) pairs are scored per
     #: CrossEncoder.predict call. Sized for the ms-marco cross-encoder; the reranker
     #: model dictates this, so it is a first-class setting rather than a magic number.
@@ -294,9 +300,10 @@ class Settings(BaseSettings):
     @classmethod
     def _csv_to_list(cls, v: object) -> object:
         # These lists double as "what the UI offers", so they are meant to be
-        # edited by hand in .env. pydantic-settings would demand JSON for a
-        # list; accepting a plain comma-separated string keeps the env file
-        # readable, and ``""`` becomes an empty list (nothing offered).
+        # edited by hand in .env. pydantic-settings would otherwise JSON-decode
+        # a list field before we see it; ``NoDecode`` on the annotation hands us
+        # the raw string, so a comma-separated value keeps the env file readable.
+        # ``""`` becomes an empty list (nothing offered).
         if v is None:
             return None
         if isinstance(v, str):

@@ -49,9 +49,15 @@ export function normaliseMessage(row) {
  * @param {object} options
  * @param {string|null} options.conversationId  `null` = scratch chat (no thread yet).
  * @param {string[]} [options.documentIds]      Restrict retrieval (scoped question).
+ * @param {string[]} [options.chunkIds]         Use exactly these chunks (skips ranking).
  * @param {(id: string) => void} [options.onConversationCreated]
  */
-export function useChatStream({ conversationId = null, documentIds = [], onConversationCreated } = {}) {
+export function useChatStream({
+  conversationId = null,
+  documentIds = [],
+  chunkIds = [],
+  onConversationCreated,
+} = {}) {
   const client = useQueryClient();
   const streaming = useSettings((state) => state.streaming);
   const overrides = useSettings((state) => state.overrides);
@@ -71,6 +77,7 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
   const [debug, setDebug] = useState(null); // per-stage timings from `sources`/`done`
   const [suggestions, setSuggestions] = useState([]);
   const abortRef = useRef(null);
+  const abortTimerRef = useRef(null);
   const busyRef = useRef(false);
   const unmountedRef = useRef(false);
   const localIdRef = useRef(0);
@@ -81,11 +88,24 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
   // empty until the whole answer landed at once, which is exactly the
   // "streaming does not work" report. Every mount therefore re-arms the flag;
   // the cleanup still covers real unmounts (route changes, tab close).
+  //
+  // The abort is deferred by a tick for the same reason: StrictMode tears the
+  // effect down and re-runs it synchronously in development, so aborting in that
+  // throwaway cleanup killed a question handed over via navigation (its `send`
+  // had not issued the stream request yet). The immediate re-mount cancels the
+  // timer; a real unmount lets it fire on the next tick.
   useEffect(() => {
     unmountedRef.current = false;
+    if (abortTimerRef.current) {
+      clearTimeout(abortTimerRef.current);
+      abortTimerRef.current = null;
+    }
     return () => {
       unmountedRef.current = true;
-      abortRef.current?.abort();
+      abortTimerRef.current = setTimeout(() => {
+        abortTimerRef.current = null;
+        abortRef.current?.abort();
+      }, 0);
     };
   }, []);
 
@@ -243,7 +263,13 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
       const body = {
         message: text,
         ...(threadId ? { conversation_id: threadId } : {}),
-        ...(documentIds.length ? { document_ids: documentIds } : {}),
+        // Chunk scope is more specific than document scope and the two are
+        // mutually exclusive; send only one so the backend never has to guess.
+        ...(chunkIds.length
+          ? { chunk_ids: chunkIds }
+          : documentIds.length
+            ? { document_ids: documentIds }
+            : {}),
         ...(retrieval ? { retrieval } : {}),
         // The engine + model picked in Settings, sent per request so switching is a
         // client-side choice: no backend restart, no .env edit. Omitted = server default.
@@ -313,7 +339,13 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
             retrieval_meta: { ...(draft.retrieval ?? {}), stopped: true },
             created_at: new Date().toISOString(),
           };
-          if (draft.content) committed = commit(draft.threadId ?? conversationId, { user: userRow, assistant: partial });
+          if (draft.content) {
+            committed = commit(draft.threadId ?? conversationId, { user: userRow, assistant: partial });
+          } else {
+            // Nothing arrived yet: show the stopped state instead of leaving an
+            // empty bubble that would keep rendering "Writing the answer" forever.
+            flush({ content: partial.content, status: "complete", retrieval_meta: partial.retrieval_meta });
+          }
           return draft.threadId ?? conversationId;
         }
         const message = error?.message ?? "The request failed";
@@ -337,7 +369,7 @@ export function useChatStream({ conversationId = null, documentIds = [], onConve
         );
       }
     },
-    [commit, conversationId, documentIds, model, provider, onConversationCreated, retrieval, streaming],
+    [chunkIds, commit, conversationId, documentIds, model, provider, onConversationCreated, retrieval, streaming],
   );
 
   /** Stop streaming; keep what arrived. */

@@ -41,6 +41,7 @@ export function Composer({
   disabledReason = "",
   maxChars = 8000,
   scopeIds = [],
+  chunkIds = [],
   onClearScope,
   onOpenRetrieval,
   retrievalSummary = "",
@@ -204,11 +205,13 @@ export function Composer({
           </p>
         ) : null}
 
-        {scopeIds.length ? (
+        {scopeIds.length || chunkIds.length ? (
           <div className="mb-2 flex items-center gap-2 text-[12px] text-muted">
             <Badge tone="brand">
               <Layers className="size-3" aria-hidden />
-              asking {scopeIds.length} document{scopeIds.length === 1 ? "" : "s"}
+              {chunkIds.length
+                ? `asking ${chunkIds.length} chunk${chunkIds.length === 1 ? "" : "s"}`
+                : `asking ${scopeIds.length} document${scopeIds.length === 1 ? "" : "s"}`}
             </Badge>
             <button type="button" onClick={onClearScope} className="hover:text-ink hover:underline">
               ask the whole corpus instead

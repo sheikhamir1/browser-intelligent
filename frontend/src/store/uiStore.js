@@ -92,17 +92,59 @@ export const useDrawerStore = create((set) => ({
  * preference - it is the state of a question in progress.
  */
 export const useScopeStore = create((set, get) => ({
+  /** Document-level scope: the Library's "Ask these documents". */
   ids: [],
   titles: {},
-  setScope: (ids, titles = {}) => set({ ids: Array.from(new Set(ids)), titles: { ...get().titles, ...titles } }),
+  /**
+   * Chunk-level scope: passages picked in the retrieval lab. When non-empty this
+   * is the *whole* context handed to the model (the backend fetches exactly these
+   * chunks and skips ranking). Mutually exclusive with the document scope, so a
+   * thread is never ambiguous about what it is scoped to.
+   */
+  chunkIds: [],
+  chunkLabels: {}, // chunk_id -> { title, chunkIndex }
+  setScope: (ids, titles = {}) =>
+    set({
+      ids: Array.from(new Set(ids)),
+      titles: { ...get().titles, ...titles },
+      chunkIds: [],
+      chunkLabels: {},
+    }),
   toggle: (id, title) => {
     const has = get().ids.includes(id); // toggling keeps multi-select cheap to use
     set({
       ids: has ? get().ids.filter((value) => value !== id) : [...get().ids, id],
       titles: { ...get().titles, [id]: title },
+      chunkIds: [],
+      chunkLabels: {},
     });
   },
-  clear: () => set({ ids: [], titles: {} }),
+  /** Replace the chunk scope; `chunks` is `[{ id, title, chunkIndex }]`. */
+  setChunkScope: (chunks) =>
+    set({
+      ids: [],
+      titles: {},
+      chunkIds: Array.from(new Set(chunks.map((chunk) => chunk.id))),
+      chunkLabels: Object.fromEntries(
+        chunks.map((chunk) => [chunk.id, { title: chunk.title, chunkIndex: chunk.chunkIndex }]),
+      ),
+    }),
+  toggleChunk: (chunk) => {
+    const has = get().chunkIds.includes(chunk.id);
+    set({
+      ids: [],
+      titles: {},
+      chunkIds: has
+        ? get().chunkIds.filter((value) => value !== chunk.id)
+        : [...get().chunkIds, chunk.id],
+      chunkLabels: {
+        ...get().chunkLabels,
+        [chunk.id]: { title: chunk.title, chunkIndex: chunk.chunkIndex },
+      },
+    });
+  },
+  clearChunks: () => set({ chunkIds: [], chunkLabels: {} }),
+  clear: () => set({ ids: [], titles: {}, chunkIds: [], chunkLabels: {} }),
 }));
 
 export const useIngestStore = create((set) => ({

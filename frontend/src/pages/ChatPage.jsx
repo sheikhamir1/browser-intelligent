@@ -107,6 +107,8 @@ export function ChatPage() {
   const setShowDebug = useSettings((state) => state.setShowRetrievalDebug);
 
   const scope = useScopeStore((state) => state.ids);
+  const chunkIds = useScopeStore((state) => state.chunkIds);
+  const chunkLabels = useScopeStore((state) => state.chunkLabels);
   const clearScope = useScopeStore((state) => state.clear);
   const openAtChunk = useDrawerStore((state) => state.openAtChunk);
   const openIngest = useIngestStore((state) => state.openDialog);
@@ -126,6 +128,7 @@ export function ChatPage() {
   const stream = useChatStream({
     conversationId,
     documentIds: scope,
+    chunkIds,
     onConversationCreated: useCallback(
       (createdId) => {
         // Adopt the server id without adding a history entry, so "back" still
@@ -342,7 +345,29 @@ export function ChatPage() {
           }
         />
 
-        {scope.length ? (
+        {chunkIds.length ? (
+          <div className="flex items-center gap-2 border-b border-line bg-[color:color-mix(in_oklab,var(--brand)_8%,transparent)] px-4 py-1.5 text-[12px]">
+            <Badge tone="brand">
+              <Layers className="size-3" aria-hidden /> scoped to {chunkIds.length} chunk{chunkIds.length === 1 ? "" : "s"}
+            </Badge>
+            <span className="min-w-0 flex-1 truncate text-muted">
+              Only these passages are sent to the model.{" "}
+              <span className="text-ink-soft">
+                {chunkIds
+                  .slice(0, 3)
+                  .map((id) => {
+                    const label = chunkLabels[id];
+                    return label ? `${label.title} · chunk ${Number(label.chunkIndex ?? 0) + 1}` : id.slice(0, 8);
+                  })
+                  .join(" · ")}
+                {chunkIds.length > 3 ? ` +${chunkIds.length - 3} more` : ""}
+              </span>
+            </span>
+            <button type="button" onClick={clearScope} className="inline-flex items-center gap-1 text-muted hover:text-ink">
+              <X className="size-3" aria-hidden /> clear
+            </button>
+          </div>
+        ) : scope.length ? (
           <div className="flex items-center gap-2 border-b border-line bg-[color:color-mix(in_oklab,var(--brand)_8%,transparent)] px-4 py-1.5 text-[12px]">
             <Badge tone="brand">
               <Layers className="size-3" aria-hidden /> scoped to {scope.length} document{scope.length === 1 ? "" : "s"}
@@ -393,6 +418,7 @@ export function ChatPage() {
           onStop={stream.stop}
           busy={stream.isBusy}
           scopeIds={scope}
+          chunkIds={chunkIds}
           onClearScope={clearScope}
           onOpenRetrieval={() => setPanelOpen(true)}
           retrievalSummary={describeOverrides(overrides, config)}
@@ -462,6 +488,7 @@ export function ChatPage() {
         conversation={conversation.data}
         question={input}
         scopedDocumentIds={scope}
+        scopedChunkIds={chunkIds}
       />
 
       {/* Narrow screens have no panel group, so history opens as an overlay. */}
