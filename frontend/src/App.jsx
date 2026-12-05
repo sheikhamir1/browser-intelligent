@@ -21,7 +21,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Route, Routes, useNavigate } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useHotkeys } from "react-hotkeys-hook";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { toast } from "sonner";
@@ -108,6 +108,8 @@ export default function App() {
 
   const mobileOpen = useSidebarStore((state) => state.mobileOpen);
   const setMobileOpen = useSidebarStore((state) => state.setMobileOpen);
+  // Focus return for the mobile nav dialog (U-UX-04), same pattern as Overlays.
+  const mobileReturnFocusRef = useRef(null);
 
   const drawerId = useDrawerStore((state) => state.documentId);
   const closeDrawer = useDrawerStore((state) => state.close);
@@ -212,34 +214,35 @@ export default function App() {
 
   const mainColumn = (
     <>
-      <AnimatePresence>
-        {mobileOpen ? (
-          <>
-            <motion.div
-              className="fixed inset-0 z-40 bg-black/55 lg:hidden"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setMobileOpen(false)}
-              aria-hidden
-            />
-            <motion.div
-              className="fixed inset-y-0 left-0 z-50 w-[16.5rem] max-w-[85vw] shadow-panel lg:hidden"
-              initial={{ x: -24, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: -24, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 420, damping: 34 }}
-            >
-              <Sidebar onNavigate={() => setMobileOpen(false)} />
-            </motion.div>
-          </>
-        ) : null}
-      </AnimatePresence>
+      {/* Mobile navigation as a real dialog (U-UX-04): Radix supplies the
+          focus trap, Esc/outside-click close, and focus return to the
+          hamburger - the previous hand-rolled overlay had none of those. */}
+      <DialogPrimitive.Root open={mobileOpen} onOpenChange={setMobileOpen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px] lg:hidden" />
+          <DialogPrimitive.Content
+            onOpenAutoFocus={() => {
+              mobileReturnFocusRef.current = document.activeElement;
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              const target = mobileReturnFocusRef.current;
+              if (target instanceof HTMLElement && document.contains(target)) target.focus();
+            }}
+            className="fixed inset-y-0 left-0 z-50 flex w-[16.5rem] max-w-[85vw] flex-col shadow-panel lg:hidden"
+            aria-describedby={undefined}
+          >
+            <DialogPrimitive.Title className="sr-only">Navigation</DialogPrimitive.Title>
+            <DialogPrimitive.Description className="sr-only">App sections</DialogPrimitive.Description>
+            <Sidebar onNavigate={() => setMobileOpen(false)} />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
 
       {/* min-h-0 is load-bearing: without it the flex column refuses to shrink below
           its content height, the chat's panel group overflows the shell, and the
           composer ends up below the fold with a dead gap in the transcript. */}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col" aria-live="polite">
+      <main id="main-content" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" aria-live="polite">
         <ErrorBoundary>
           <Routes>
             <Route path="/" element={<HomePage />} />
@@ -266,6 +269,14 @@ export default function App() {
     // and a background on this node would cover the soft corner wash in
     // `index.css` (body::before) that gives the shell depth behind the panels.
     <div className="relative flex h-full min-h-0 overflow-hidden text-ink">
+      {/* Skip link (U-UX-04): first Tab stop on every screen, jumps past the
+          sidebar/nav straight into <main>. Visually hidden until focused. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-[13px] focus:font-medium focus:text-ink focus:shadow-panel"
+      >
+        Skip to content
+      </a>
       {isDesktop ? (
         <Group
           id={LAYOUT_STORAGE_ID}

@@ -6,7 +6,7 @@
  * announcements. We only style the content and keep the API tiny (`Modal`,
  * `Drawer`, `ConfirmDialog`, `Tooltip`, `Menu`).
  */
-import { forwardRef } from "react";
+import { forwardRef, useRef } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
@@ -23,16 +23,40 @@ const Overlay = ({ as: Tag = DialogPrimitive.Overlay, className, ...rest }) => (
 );
 
 /**
+ * Explicit focus return for controlled dialogs (U-UX-04).
+ *
+ * Radix restores focus to its Trigger, but most of our dialogs open from
+ * plain buttons/store flags (no Trigger), leaving focus on <body> after
+ * close. Capture the focused element when the dialog opens (onOpenAutoFocus
+ * fires before Radix moves focus) and restore it on close.
+ */
+function useReturnFocus() {
+  const targetRef = useRef(null);
+  return {
+    onOpenAutoFocus: () => {
+      targetRef.current = document.activeElement;
+    },
+    onCloseAutoFocus: (event) => {
+      event.preventDefault();
+      const target = targetRef.current;
+      if (target instanceof HTMLElement && document.contains(target)) target.focus();
+    },
+  };
+}
+
+/**
  * Centered dialog. `size` maps to a max-width; content scrolls inside so the
  * header/footer stay reachable on short viewports.
  */
 export function Modal({ open, onOpenChange, title, description, footer, children, size = "md", closeLabel = "Close dialog" }) {
+  const returnFocus = useReturnFocus();
   const width = { sm: "max-w-md", md: "max-w-2xl", lg: "max-w-4xl", xl: "max-w-6xl" }[size] ?? "max-w-2xl";
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <Overlay />
         <DialogPrimitive.Content
+          {...returnFocus}
           className={cn(
             "fixed top-1/2 left-1/2 z-50 flex max-h-[92vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2",
             "flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-panel",
@@ -80,11 +104,13 @@ export function Modal({ open, onOpenChange, title, description, footer, children
 
 /** Right-hand sheet: the document preview. Same primitives, different geometry. */
 export function Drawer({ open, onOpenChange, title, subtitle, actions, children, width = "w-full sm:w-[560px] lg:w-[660px]" }) {
+  const returnFocus = useReturnFocus();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <Overlay />
         <DialogPrimitive.Content
+          {...returnFocus}
           className={cn(
             "fixed inset-y-0 right-0 z-50 flex h-full flex-col border-l border-line bg-surface shadow-panel",
             "animate-[pop_160ms_ease-out]",

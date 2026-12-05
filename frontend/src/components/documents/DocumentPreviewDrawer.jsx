@@ -357,7 +357,29 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
             </div>
 
             <div className="flex items-center gap-2 border-b border-line px-4 py-2">
-              <div className="flex items-center gap-1" role="tablist" aria-label="Preview section">
+              <div
+                className="flex items-center gap-1"
+                role="tablist"
+                aria-label="Preview section"
+                onKeyDown={(event) => {
+                  // APG tabs pattern: Left/Right/Home/End move between tabs
+                  // (roving tabindex below keeps only the active tab in the
+                  // Tab order, so keyboard users don't tab through all three).
+                  const order = ["chunks", "text", "stats"];
+                  const index = order.indexOf(tab);
+                  let next = null;
+                  if (event.key === "ArrowRight") next = order[(index + 1) % order.length];
+                  else if (event.key === "ArrowLeft") next = order[(index - 1 + order.length) % order.length];
+                  else if (event.key === "Home") next = order[0];
+                  else if (event.key === "End") next = order[order.length - 1];
+                  if (!next) return;
+                  event.preventDefault();
+                  setTab(next);
+                  // NOTE: `document` is shadowed in this component by the loaded
+                  // document data - query from the tablist element instead.
+                  event.currentTarget.querySelector(`#preview-tab-${next}`)?.focus();
+                }}
+              >
                 {[
                   { id: "chunks", label: "Chunks", icon: Layers },
                   { id: "text", label: "Full text", icon: FileText },
@@ -365,7 +387,9 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
                 ].map(({ id, label, icon: Icon }) => (
                   <button
                     key={id}
+                    id={`preview-tab-${id}`}
                     role="tab"
+                    tabIndex={tab === id ? 0 : -1}
                     aria-selected={tab === id}
                     onClick={() => setTab(id)}
                     className={cn(

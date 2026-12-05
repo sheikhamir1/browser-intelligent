@@ -58,6 +58,9 @@ export function CommandPalette({ onToggleSidebar }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
+  // Focus return (U-UX-04): controlled open has no Radix Trigger to return
+  // to, so capture the focused element on open and restore it on close.
+  const returnFocusRef = useRef(null);
   const navigate = useNavigate();
   const openIngest = useIngestStore((state) => state.openDialog);
   const openAtChunk = useDrawerStore((state) => state.openAtChunk);
@@ -250,6 +253,14 @@ export function CommandPalette({ onToggleSidebar }) {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] animate-[fade_120ms_ease-out]" />
         <DialogPrimitive.Content
+          onOpenAutoFocus={() => {
+            returnFocusRef.current = document.activeElement;
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const target = returnFocusRef.current;
+            if (target instanceof HTMLElement && document.contains(target)) target.focus();
+          }}
           className="fixed top-[12vh] left-1/2 z-50 flex max-h-[70vh] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-panel animate-[pop_140ms_ease-out]"
           aria-describedby={undefined}
         >

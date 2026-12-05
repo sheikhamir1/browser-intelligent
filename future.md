@@ -162,8 +162,8 @@ still scoped RAG.
    `docker-compose.prod.yml`). **Resume:** none — done.
 5. **Then the roadmap below**, in this order: ~~F-UX-02 global search~~ **(DONE 2026-12-05 — the
    command palette server-searches documents + conversations in one box)**, ~~U-UX-01 first-run onboarding~~ **(DONE 2026-12-05 — 4-step setup wizard, auto-opens on an empty library, reopenable from Home)**, ~~U-DATA-05 + U-ING-05 bulk re-index with progress~~ **(DONE 2026-12-05 — one bulk
-   call for the selection / whole corpus, confirm-first, jobs-pill progress)**, ~~U-DATA-03 + U-UX-07 soft-delete + undo toast~~ **(DONE 2026-12-06 — Trash with restore/permanent + Undo toast)**, ~~U-UX-03 state audit~~ **(DONE 2026-12-06 — Settings/Chat skeleton+error gaps fixed)**, **U-UX-04
-   state/a11y audits**, then Phase 2 (U-RAG-02 multilingual FTS, U-ING-01 PDF ingestion,
+   call for the selection / whole corpus, confirm-first, jobs-pill progress)**, ~~U-DATA-03 + U-UX-07 soft-delete + undo toast~~ **(DONE 2026-12-06 — Trash with restore/permanent + Undo toast)**, ~~U-UX-03 state audit~~ **(DONE 2026-12-06 — Settings/Chat skeleton+error gaps fixed)**, ~~U-UX-04 a11y audits~~ **(DONE 2026-12-06 — skip link, mobile nav dialog trap/Esc/focus-return, drawer-tab arrows)**,
+   then Phase 2 (U-RAG-02 multilingual FTS, U-ING-01 PDF ingestion,
    U-TEST-02 Playwright E2E).
 
 **Port reference (corrected 2026-12-02):** dev frontend **5174** in Docker / **5173** native ·
@@ -375,12 +375,16 @@ Everything else is normal product improvement.
       bare error text); Chat shows ErrorState+retry when a conversation fails to load
       (was misleading empty starters); Settings server-defaults skeleton/error/retry.*
       **P1 · M · Phase 1.**
-- [x] **U-UX-04 — Accessibility pass.** *Partially done 2026-12-04 (THEME-01..04, VIS-02).*
+- [x] **U-UX-04 — Accessibility pass.** *Done 2026-12-04 (THEME-01..04, VIS-02) + completed
+      2026-12-06 (keyboard/focus audit).*
       Reduced-motion is now honoured by every decorative animation (aurora, hero glows, entrance
       rises, sheen, nav indicator) through one consolidated rule; the theme picker is a real
       `aria-pressed` button group; the sidebar exposes `aria-current="page"`; Contrast theme is
-      AAA-verified numerically (14.45–21:1). Still open: a full keyboard-trap and focus-order audit
-      across the dialogs and the resizable panels. **P1 · M · Phase 1.**
+      AAA-verified numerically (14.45–21:1). Keyboard/focus audit done: skip link to
+      `#main-content`; mobile navigation is now a Radix dialog (focus trap, Esc, focus return);
+      shared Modal/Drawer + command palette explicitly capture and restore focus on close
+      (controlled opens have no Radix Trigger); preview-drawer tabs use roving tabindex with
+      Left/Right/Home/End. **P1 · M · Phase 1.**
 - [x] **U-UX-14 — Five themes + a real type system.** *Done 2026-12-04 (THEME-01..04, TYPE-01).*
       Daylight / Midnight / Contrast / Neon / Ember, all 31 tokens each, contrast-audited, with a
       picker in the header and Settings. Display face (Space Grotesk) + tokenised type scale; the

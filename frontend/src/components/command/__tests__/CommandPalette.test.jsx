@@ -110,4 +110,24 @@ describe("CommandPalette", () => {
 
     expect(await screen.findByPlaceholderText(/type a command/i)).toBeInTheDocument();
   });
+
+  it("returns focus to the Search button when closed with Esc (U-UX-04)", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <SearchButton />
+        <CommandPalette />
+      </>,
+      { route: "/chat" },
+    );
+
+    const button = screen.getByRole("button", { name: /Search \(Ctrl\+K\)/ });
+    await user.click(button);
+    expect(await screen.findByPlaceholderText(/type a command/i)).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.queryByPlaceholderText(/type a command/i)).not.toBeInTheDocument());
+    await waitFor(() => expect(button).toHaveFocus());
+  });
 });
