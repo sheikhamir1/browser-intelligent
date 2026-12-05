@@ -42,7 +42,18 @@ export const useLibraryStore = create((set, get) => ({
   /** The query object react-query keys on - one place, so keys stay stable. */
   queryParams: () => {
     const { query, status, sort, tags, limit, offset } = get();
-    return { limit, offset, q: query || undefined, status: status || undefined, sort, tags: tags.length ? tags : undefined };
+    // "trash" is a Library view, not an ingestion status: it maps to the
+    // backend's soft-delete flag (deleted=true) with no status filter.
+    const trashed = status === "trash";
+    return {
+      limit,
+      offset,
+      q: query || undefined,
+      status: trashed ? undefined : status || undefined,
+      deleted: trashed || undefined,
+      sort,
+      tags: tags.length ? tags : undefined,
+    };
   },
 }));
 

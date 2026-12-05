@@ -35,3 +35,19 @@ Never run a `git` command without asking the user first.
 
 Every change traces to an ID in `future.md`, is logged in `tracker.md`, and is
 verified (lint + tests + build, and live in the browser where relevant).
+
+## 5. Always state the test ports (frontend first)
+
+Whenever servers are started or work is handed over for manual testing, the
+final message **must** clearly state:
+
+- **Frontend URL + port first** (the actionable one — e.g. `http://localhost:5180`).
+  The user only ever opens the frontend; it must be the Vite instance whose
+  proxy target is the backend that has the new code.
+- **Backend port second**, for knowledge only (e.g. `backend :8009`).
+
+Reason (learned the hard way): every Vite instance keeps the proxy target from
+its own launch time, and old instances are never killed (rule 1), so several
+frontends can be alive at once serving the *new* UI against *stale* backends —
+the exact mismatch behind the re-index and soft-delete/Undo incidents. One
+prominent frontend URL per hand-over prevents testing against the wrong stack.

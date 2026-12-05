@@ -76,6 +76,29 @@ def create_tables(engine: Engine) -> list[str]:
     return created
 
 
+def ensure_soft_delete_column(engine: Engine) -> bool:
+    """
+    Add ``documents.deleted_at`` to databases created before soft-delete (U-DATA-03).
+
+    ``create_all`` never alters existing tables, so an upgraded deployment would
+    otherwise fail every document query with "column does not exist". Guarded by
+    inspector (idempotent on every boot), dialect-aware type spelling, and a
+    follow-up index so trash listings stay cheap.
+    """
+    inspector = sa_inspect(engine)
+    if "documents" not in inspector.get_table_names():
+        return False
+    columns = {col["name"] for col in inspector.get_columns("documents")}
+    if "deleted_at" in columns:
+        return False
+    col_type = "TIMESTAMPTZ" if engine.dialect.name == "postgresql" else "DATETIME"
+    with engine.begin() as conn:
+        conn.execute(text(f"ALTER TABLE documents ADD COLUMN deleted_at {col_type}"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_documents_deleted_at ON documents (deleted_at)"))
+    logger.info("added documents.deleted_at (soft-delete)")
+    return True
+
+
 def ensure_vector_index(engine: Engine) -> str:
     """
     Create the ANN index used by retrieval.
@@ -172,6 +195,7 @@ def init_db(engine: Engine | None = None) -> dict[str, object]:
     engine = engine or get_engine()
     ensure_vector_extension(engine)
     created = create_tables(engine)
+    soft_delete_column_added = ensure_soft_delete_column(engine)
     index_kind = ensure_vector_index(engine)
     ensure_fts_index(engine)
     reconciled = reconcile_orphan_jobs(engine)

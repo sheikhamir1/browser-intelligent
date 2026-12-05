@@ -269,8 +269,12 @@ export const documentsApi = {
   preview: (id, params) => apiFetch(`/api/documents/${id}/preview`, { params }),
   summary: () => apiFetch("/api/documents/stats/summary"),
   update: (id, patch) => apiFetch(`/api/documents/${id}`, { method: "PATCH", body: patch }),
-  remove: (id) => apiFetch(`/api/documents/${id}`, { method: "DELETE" }),
-  removeMany: (ids) => apiFetch("/api/documents/delete", { method: "POST", body: { ids } }),
+  /** Soft-delete by default (Trash, restorable); permanent=true erases for good. */
+  remove: (id, permanent = false) =>
+    apiFetch(`/api/documents/${id}`, { method: "DELETE", params: permanent ? { permanent: true } : undefined }),
+  removeMany: (ids, permanent = false) =>
+    apiFetch("/api/documents/delete", { method: "POST", body: permanent ? { ids, permanent: true } : { ids } }),
+  restoreMany: (ids) => apiFetch("/api/documents/restore", { method: "POST", body: { ids } }),
   reindex: (id) => apiFetch(`/api/documents/${id}/reindex`, { method: "POST", timeout: 0 }),
   /** Bulk re-index: explicit ids (selection) or no ids = whole corpus (re-embed). */
   reindexCorpus: (ids) => apiFetch("/api/documents/reindex", { method: "POST", body: ids ? { ids } : {}, timeout: 0 }),

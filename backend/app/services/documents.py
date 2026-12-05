@@ -65,8 +65,16 @@ def find_by_hash(session: Session, content_hash: str) -> Document | None:
     )
 
 
-def get(session: Session, document_id: str | uuid.UUID, *, with_chunks: bool = False) -> Document | None:
+def get(
+    session: Session,
+    document_id: str | uuid.UUID,
+    *,
+    with_chunks: bool = False,
+    include_deleted: bool = False,
+) -> Document | None:
     stmt = select(Document).where(Document.id == _as_uuid(document_id))
+    if not include_deleted:
+        stmt = stmt.where(Document.deleted_at.is_(None))
     if with_chunks:
         stmt = stmt.options(selectinload(Document.chunks))
     return session.scalar(stmt)
@@ -81,6 +89,7 @@ def list_documents(
     status: str | None = None,
     sort: str = "newest",
     tags: Sequence[str] | None = None,
+    deleted: bool = False,
 ) -> DocumentPage:
     """
     Paginated library listing with optional text filter and status facet.
@@ -93,7 +102,9 @@ def list_documents(
     returns documents tagged exactly "ml" and not "html". Multiple tags are ANDed
     (the way a facet UI narrows a list).
     """
-    conditions = []
+    conditions = [
+        Document.deleted_at.is_not(None) if deleted else Document.deleted_at.is_(None)
+    ]
     if tags:
         tags_json = cast(Document.extra_metadata["tags"], JSONB)
         for tag in list(tags)[:10]:
@@ -138,7 +149,9 @@ def list_documents(
 
 def status_counts(session: Session) -> dict[str, int]:
     rows = session.execute(
-        select(Document.ingestion_status, func.count()).group_by(Document.ingestion_status)
+        select(Document.ingestion_status, func.count())
+        .where(Document.deleted_at.is_(None))
+        .group_by(Document.ingestion_status)
     ).all()
     return {status: int(count) for status, count in rows}
 
@@ -152,6 +165,7 @@ def stats(session: Session) -> dict[str, Any]:
             func.coalesce(func.sum(Document.word_count), 0),
             func.max(Document.created_at),
         )
+        .where(Document.deleted_at.is_(None))
     ).one()
     chunk_row = session.execute(
         select(
@@ -159,7 +173,12 @@ def stats(session: Session) -> dict[str, Any]:
             func.count(DocumentChunk.embedding),
             func.coalesce(func.avg(DocumentChunk.token_estimate), 0),
         )
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(Document.deleted_at.is_(None))
     ).one()
+    trashed = session.scalar(
+        select(func.count(Document.id)).where(Document.deleted_at.is_not(None))
+    ) or 0
     job_row = session.execute(
         select(
             func.count(IngestionJob.id),
@@ -176,6 +195,7 @@ def stats(session: Session) -> dict[str, Any]:
         "avg_chunk_tokens": round(float(chunk_row[2] or 0), 1),
         "jobs_total": int(job_row[0] or 0),
         "jobs_failed": int(job_row[1] or 0),
+        "trashed": int(trashed),
         "by_status": status_counts(session),
     }
 
@@ -219,6 +239,8 @@ def upsert_from_page(
         # Re-ingest: drop old chunks (CASCADE on the FK removes vectors too).
         session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == existing.id))
         document = existing
+        # Re-saving a trashed URL brings it back (U-DATA-03): the fresh copy wins.
+        document.deleted_at = None
     else:
         document = Document(url=url, normalized_url=normalized)
         session.add(document)
@@ -340,8 +362,8 @@ def finalize(session: Session, document_id: uuid.UUID | str) -> str:
 
 
 def delete_document(session: Session, document_id: uuid.UUID | str) -> bool:
-    """Hard delete. Chunks/jobs disappear via ``ON DELETE CASCADE``."""
-    document = get(session, document_id)
+    """Permanent delete (trashed or live). Chunks/jobs disappear via CASCADE."""
+    document = get(session, document_id, include_deleted=True)
     if document is None:
         return False
     session.delete(document)
@@ -349,12 +371,70 @@ def delete_document(session: Session, document_id: uuid.UUID | str) -> bool:
     return True
 
 
-def delete_many(session: Session, ids: Iterable[uuid.UUID | str]) -> int:
+def delete_many(session: Session, ids: Iterable[uuid.UUID | str]) -> list[uuid.UUID]:
+    """Permanent delete; returns the ids that actually existed (any state)."""
     targets = [_as_uuid(i) for i in ids]
     if not targets:
-        return 0
-    result = session.execute(delete(Document).where(Document.id.in_(targets)))
-    return int(result.rowcount or 0)
+        return []
+    existing = list(
+        session.scalars(select(Document.id).where(Document.id.in_(targets))).all()
+    )
+    if existing:
+        session.execute(delete(Document).where(Document.id.in_(existing)))
+    return existing
+
+
+def soft_delete_document(session: Session, document_id: uuid.UUID | str) -> bool:
+    """Move one document to Trash (``deleted_at`` set). Idempotent."""
+    document = get(session, document_id, include_deleted=True)
+    if document is None:
+        return False
+    if document.deleted_at is None:
+        document.deleted_at = datetime.now(UTC)
+        session.flush()
+    return True
+
+
+def soft_delete_many(session: Session, ids: Iterable[uuid.UUID | str]) -> list[uuid.UUID]:
+    """Move live documents to Trash; returns ids trashed by this call."""
+    targets = [_as_uuid(i) for i in ids]
+    if not targets:
+        return []
+    live = list(
+        session.scalars(
+            select(Document.id).where(Document.id.in_(targets), Document.deleted_at.is_(None))
+        ).all()
+    )
+    if not live:
+        return []
+    session.execute(
+        update(Document)
+        .where(Document.id.in_(live))
+        .values(deleted_at=datetime.now(UTC))
+    )
+    session.flush()
+    return live
+
+
+def restore_many(session: Session, ids: Iterable[uuid.UUID | str]) -> list[uuid.UUID]:
+    """Bring trashed documents back; returns ids actually restored."""
+    targets = [_as_uuid(i) for i in ids]
+    if not targets:
+        return []
+    trashed = list(
+        session.scalars(
+            select(Document.id).where(Document.id.in_(targets), Document.deleted_at.is_not(None))
+        ).all()
+    )
+    if not trashed:
+        return []
+    session.execute(
+        update(Document)
+        .where(Document.id.in_(trashed))
+        .values(deleted_at=None)
+    )
+    session.flush()
+    return trashed
 
 
 def replace_tags(session: Session, document_id: uuid.UUID | str, tags: Sequence[str]) -> list[str]:

@@ -124,6 +124,7 @@ _SELECT_COLUMNS = """
 _WHERE_BASE = """
     c.embedding IS NOT NULL
     AND d.ingestion_status = ANY(:statuses)
+    AND d.deleted_at IS NULL
 """
 
 _TSQUERY_FUNC = "websearch_to_tsquery"

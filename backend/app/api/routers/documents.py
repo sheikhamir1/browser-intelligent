@@ -26,6 +26,7 @@ from app.schemas.document import (
     DocumentDeleteResponse,
     DocumentListResponse,
     DocumentPreviewResponse,
+    DocumentRestoreResponse,
     DocumentUpdateRequest,
 )
 from app.schemas.ingest import IngestResponse
@@ -50,6 +51,7 @@ def list_documents(
     tags: list[str] | None = Query(
         None, description="Filter by tag; repeatable, and commas are accepted too (?tags=a,b)"
     ),
+    deleted: bool = Query(False, description="List Trash (soft-deleted) documents instead of live ones"),
 ) -> DocumentListResponse:
     page = document_repo.list_documents(
         session,
@@ -59,6 +61,7 @@ def list_documents(
         status=status_filter,
         sort=sort,
         tags=[t.strip() for raw in (tags or []) for t in raw.split(",") if t.strip()],
+        deleted=deleted,
     )
     items = [
         document_payload(document, job=document_repo.latest_job_for_document(session, document.id))
@@ -167,8 +170,12 @@ def summary(session: SessionDep) -> dict[str, Any]:
 
 
 @router.get("/{document_id}", response_model=dict, summary="One document (with its latest job)")
-def get_document(document_id: uuid.UUID, session: SessionDep) -> dict:
-    document = document_repo.get(session, document_id)
+def get_document(
+    document_id: uuid.UUID,
+    session: SessionDep,
+    deleted: bool = Query(False, description="Also return soft-deleted (trashed) documents"),
+) -> dict:
+    document = document_repo.get(session, document_id, include_deleted=deleted)
     if document is None:
         raise NotFoundError(f"Document {document_id} not found")
     return document_payload(
@@ -214,17 +221,31 @@ def update_document(document_id: uuid.UUID, payload: DocumentUpdateRequest, sess
 
 
 @router.delete(
-    "/{document_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a document and its chunks"
+    "/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a document (soft by default; ?permanent=true erases it)",
 )
-def delete_document(document_id: uuid.UUID, session: SessionDep, response: Response) -> None:
-    if not document_repo.delete_document(session, document_id):
+def delete_document(
+    document_id: uuid.UUID,
+    session: SessionDep,
+    response: Response,
+    permanent: bool = Query(False, description="Erase permanently instead of moving to Trash"),
+) -> None:
+    if permanent:
+        deleted = document_repo.delete_document(session, document_id)
+    else:
+        deleted = document_repo.soft_delete_document(session, document_id)
+    if not deleted:
         raise NotFoundError(f"Document {document_id} not found")
+    # Commit now, not in get_db teardown: teardown runs after the response is
+    # sent, so an immediate follow-up read (the UI refetch after Undo/delete)
+    # would race the commit and briefly see the pre-delete state.
+    session.commit()
     response.status_code = status.HTTP_204_NO_CONTENT
 
 
-@router.post("/delete", response_model=DocumentDeleteResponse, summary="Delete many documents at once")
-def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteResponse:
-    """Body: ``{"ids": ["<uuid>", ...]}``. Chunks/vectors cascade with the row."""
+def _parse_id_list(payload: dict[str, Any]) -> tuple[list[uuid.UUID], list[dict[str, Any]]]:
+    """Shared ``{ids: [...]}`` parsing for the bulk delete/restore routes."""
     from app.core.exceptions import ValidationError
 
     raw = payload.get("ids") or []
@@ -237,8 +258,33 @@ def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteR
             ids.append(uuid.UUID(str(value)))
         except (ValueError, TypeError):
             failed.append({"id": str(value), "error": "not a UUID"})
-    deleted = document_repo.delete_many(session, ids)
-    return DocumentDeleteResponse(deleted=ids[:deleted], count=deleted, failed=failed)  # type: ignore[arg-type]
+    return ids, failed
+
+
+@router.post("/delete", response_model=DocumentDeleteResponse, summary="Delete many documents (soft by default)")
+def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteResponse:
+    """
+    Body: ``{"ids": [...], "permanent": false}``.
+
+    Default is soft-delete (Trash, restorable — U-DATA-03); ``permanent: true``
+    erases rows and chunks for good. ``deleted`` lists exactly the ids affected.
+    """
+    ids, failed = _parse_id_list(payload)
+    if payload.get("permanent") is True:
+        affected = document_repo.delete_many(session, ids)
+    else:
+        affected = document_repo.soft_delete_many(session, ids)
+    session.commit()  # see delete_document: visibility must not race teardown
+    return DocumentDeleteResponse(deleted=affected, count=len(affected), failed=failed)  # type: ignore[arg-type]
+
+
+@router.post("/restore", response_model=DocumentRestoreResponse, summary="Restore trashed documents")
+def restore_many(payload: dict[str, Any], session: SessionDep) -> DocumentRestoreResponse:
+    """Body: ``{"ids": [...]}``. Brings soft-deleted documents back to live."""
+    ids, failed = _parse_id_list(payload)
+    restored = document_repo.restore_many(session, ids)
+    session.commit()  # see delete_document: visibility must not race teardown
+    return DocumentRestoreResponse(restored=restored, count=len(restored), failed=failed)  # type: ignore[arg-type]
 
 
 @router.post("/reindex", summary="Re-index selected documents, or the whole corpus with no ids")

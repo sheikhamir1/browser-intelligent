@@ -11,7 +11,7 @@
  * the kebab menu holds the destructive actions - nothing is nested inside
  * anything else, which keeps keyboard and screen-reader behaviour sane.
  */
-import { ExternalLink, FileText, Layers, MoreHorizontal, RefreshCcw, Tag as TagIcon, Trash2 } from "lucide-react";
+import { ExternalLink, FileText, Layers, MoreHorizontal, RefreshCcw, Tag as TagIcon, Trash2, Undo2 } from "lucide-react";
 
 import { fullTime, hostOf, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { IconButton, StatusBadge, TagChip } from "@/components/ui/Button.jsx";
@@ -66,6 +66,9 @@ export function DocumentTable({
   onOpen,
   onReindex,
   onDelete,
+  onRestore,
+  trashed = false,
+  softDelete = true,
   onTagClick,
   activeTags = [],
   busyIds = [],
@@ -182,26 +185,40 @@ export function DocumentTable({
                     </Tooltip>
                   </MenuTrigger>
                   <MenuContent>
-                    <MenuItem icon={<FileText className="size-3.5" />} onSelect={() => onOpen?.(item)}>
-                      Preview chunks
-                    </MenuItem>
-                    <MenuItem
-                      icon={<ExternalLink className="size-3.5" />}
-                      disabled={!String(item.url ?? "").startsWith("http")}
-                      onSelect={() => window.open(item.url, "_blank", "noopener")}
-                    >
-                      Open original page
-                    </MenuItem>
-                    <MenuItem icon={<RefreshCcw className="size-3.5" />} disabled={busy} onSelect={() => onReindex?.(item.id)}>
-                      Re-chunk &amp; re-embed
-                    </MenuItem>
-                    <MenuSeparator />
-                    <MenuItem icon={<TagIcon className="size-3.5" />} onSelect={() => onOpen?.(item, "tags")}>
-                      Edit tags
-                    </MenuItem>
-                    <MenuItem icon={<Trash2 className="size-3.5" />} danger onSelect={() => onDelete?.(item)}>
-                      Delete document
-                    </MenuItem>
+                    {trashed ? (
+                      <>
+                        <MenuItem icon={<Undo2 className="size-3.5" />} onSelect={() => onRestore?.(item)}>
+                          Restore document
+                        </MenuItem>
+                        <MenuSeparator />
+                        <MenuItem icon={<Trash2 className="size-3.5" />} danger onSelect={() => onDelete?.(item)}>
+                          Delete permanently
+                        </MenuItem>
+                      </>
+                    ) : (
+                      <>
+                        <MenuItem icon={<FileText className="size-3.5" />} onSelect={() => onOpen?.(item)}>
+                          Preview chunks
+                        </MenuItem>
+                        <MenuItem
+                          icon={<ExternalLink className="size-3.5" />}
+                          disabled={!String(item.url ?? "").startsWith("http")}
+                          onSelect={() => window.open(item.url, "_blank", "noopener")}
+                        >
+                          Open original page
+                        </MenuItem>
+                        <MenuItem icon={<RefreshCcw className="size-3.5" />} disabled={busy} onSelect={() => onReindex?.(item.id)}>
+                          Re-chunk &amp; re-embed
+                        </MenuItem>
+                        <MenuSeparator />
+                        <MenuItem icon={<TagIcon className="size-3.5" />} onSelect={() => onOpen?.(item, "tags")}>
+                          Edit tags
+                        </MenuItem>
+                        <MenuItem icon={<Trash2 className="size-3.5" />} danger onSelect={() => onDelete?.(item)}>
+                          {softDelete ? "Move to Trash" : "Delete permanently"}
+                        </MenuItem>
+                      </>
+                    )}
                   </MenuContent>
                 </Menu>
               </span>

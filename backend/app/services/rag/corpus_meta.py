@@ -164,7 +164,9 @@ def _kind_counts(session) -> dict[str, int]:
     ).label("kind")
     # Cast the label to a plain string so GROUP BY matches the CASE expression.
     rows = session.execute(
-        select(func.cast(kind, String).label("kind"), func.count()).group_by(func.cast(kind, String))
+        select(func.cast(kind, String).label("kind"), func.count())
+        .where(Document.deleted_at.is_(None))
+        .group_by(func.cast(kind, String))
     ).all()
     return {str(row[0]): int(row[1]) for row in rows}
 

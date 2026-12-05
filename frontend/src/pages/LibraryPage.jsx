@@ -22,6 +22,7 @@ import {
   Tag as TagIcon,
   Tags,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
@@ -37,7 +38,7 @@ import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
-import { useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument, useReindexMany } from "@/hooks/queries.js";
+import { useConfig, useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument, useReindexMany, useRestoreDocuments } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
 
 const PAGE_SIZES = [15, 25, 50, 100];
@@ -79,6 +80,10 @@ export function LibraryPage() {
 
   const list = useDocumentList(store.queryParams());
   const summary = useDocumentSummary();
+  // Capability guard: a stale backend (pre-soft-delete) hard-erases on DELETE
+  // and 405s on /restore. Only promise Trash when it advertises support;
+  // otherwise fall back to honestly-labelled permanent deletes.
+  const softDeleteOk = useConfig().data?.features?.soft_delete === true;
 
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
   const total = list.data?.total ?? 0;
@@ -93,8 +98,10 @@ export function LibraryPage() {
   const watcher = useJobWatcher(activeJobs);
 
   const deleteMany = useDeleteDocuments();
+  const restoreMany = useRestoreDocuments();
   const reindex = useReindexDocument();
   const reindexMany = useReindexMany();
+  const inTrash = store.status === "trash";
   const busyIds = useMemo(() => Object.values(watcher.progress ?? {}).filter((job) => job?.document_id).map((job) => job.document_id), [watcher.progress]);
 
   const selected = store.selected;
@@ -269,52 +276,92 @@ export function LibraryPage() {
               actions={
                 <>
                   {selected.length ? (
+                    inTrash ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<Undo2 className="size-3.5" />}
+                          loading={restoreMany.isPending}
+                          onClick={() => restoreMany.mutate(selected)}
+                        >
+                          Restore{selected.length ? ` (${selected.length})` : ""}
+                        </Button>
+                        <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirm({ ids: selected, kind: "delete-permanent" })}>
+                          Delete permanently
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => useLibraryStore.setState({ selected: [] })}>
+                          Clear
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<MessageSquare className="size-3.5" />}
+                          onClick={() => {
+                            scope(selected, Object.fromEntries(items.filter((item) => selected.includes(item.id)).map((item) => [item.id, item.title])));
+                            navigate("/chat");
+                          }}
+                        >
+                          Ask these {selected.length}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          icon={<Trash2 className="size-3.5" />}
+                          onClick={() => setConfirm({ ids: selected, kind: softDeleteOk ? "delete" : "delete-permanent" })}
+                        >
+                          {softDeleteOk ? "Move to Trash" : "Delete permanently"}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => useLibraryStore.setState({ selected: [] })}>
+                          Clear
+                        </Button>
+                      </>
+                    )
+                  ) : null}
+                  {!inTrash ? (
                     <>
+                      {/* Two buttons, two scopes - always visible so the target is
+                          never ambiguous: "Re-index" is the SELECTION (disabled
+                          until something is ticked), "Re-index all" is the whole
+                          corpus regardless of selection. */}
                       <Button
                         size="sm"
                         variant="secondary"
-                        icon={<MessageSquare className="size-3.5" />}
-                        onClick={() => {
-                          scope(selected, Object.fromEntries(items.filter((item) => selected.includes(item.id)).map((item) => [item.id, item.title])));
-                          navigate("/chat");
-                        }}
+                        icon={<RefreshCcw className="size-3.5" />}
+                        loading={reindexMany.isPending}
+                        disabled={!selected.length}
+                        onClick={() => setConfirm({ ids: selected, kind: "reindex", titles: selectedTitles })}
+                        title="Re-chunk and re-embed only the selected documents with the current model"
                       >
-                        Ask these {selected.length}
+                        Re-index{selected.length ? ` (${selected.length})` : ""}
                       </Button>
-                      <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirm({ ids: selected, kind: "delete" })}>
-                        Delete
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<RefreshCcw className="size-3.5" />}
+                        loading={reindexMany.isPending}
+                        disabled={!summary.data?.documents}
+                        onClick={() => setConfirm({ ids: [], kind: "reindex-all" })}
+                        title="Re-embed every document in the corpus, whatever is selected"
+                      >
+                        Re-index all
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => useLibraryStore.setState({ selected: [] })}>
-                        Clear
-                      </Button>
+                      {softDeleteOk && summary.data?.trashed ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={<Trash2 className="size-3.5" />}
+                          onClick={() => store.setStatus("trash")}
+                          title="View soft-deleted documents (restore or delete permanently)"
+                        >
+                          Trash ({summary.data.trashed})
+                        </Button>
+                      ) : null}
                     </>
                   ) : null}
-                  {/* Two buttons, two scopes - always visible so the target is
-                      never ambiguous: "Re-index" is the SELECTION (disabled
-                      until something is ticked), "Re-index all" is the whole
-                      corpus regardless of selection. */}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<RefreshCcw className="size-3.5" />}
-                    loading={reindexMany.isPending}
-                    disabled={!selected.length}
-                    onClick={() => setConfirm({ ids: selected, kind: "reindex", titles: selectedTitles })}
-                    title="Re-chunk and re-embed only the selected documents with the current model"
-                  >
-                    Re-index{selected.length ? ` (${selected.length})` : ""}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<RefreshCcw className="size-3.5" />}
-                    loading={reindexMany.isPending}
-                    disabled={!summary.data?.documents}
-                    onClick={() => setConfirm({ ids: [], kind: "reindex-all" })}
-                    title="Re-embed every document in the corpus, whatever is selected"
-                  >
-                    Re-index all
-                  </Button>
                 </>
               }
             />
@@ -350,6 +397,7 @@ export function LibraryPage() {
                 <option value="embedded">embedded</option>
                 <option value="completed">completed</option>
                 <option value="failed">failed</option>
+                {softDeleteOk ? <option value="trash">Trash</option> : null}
               </Select>
 
               <Select value={store.sort} onChange={(event) => store.setSort(event.target.value)} aria-label="Sort" className="w-32">
@@ -392,12 +440,16 @@ export function LibraryPage() {
               store.query || store.status || store.tags.length ? (
                 <EmptyState
                   icon={Search}
-                  title="No documents match those filters"
+                  title={inTrash && !store.query && !store.tags.length ? "Trash is empty" : "No documents match those filters"}
                   description={
-                    <>
-                      Nothing matched <span className="font-mono">{store.query || "the filters"}</span>. Try a shorter phrase, clear the status
-                      filter, or reset everything.
-                    </>
+                    inTrash && !store.query && !store.tags.length ? (
+                      "Deleted documents land here first. Restore them, or delete permanently when you're sure."
+                    ) : (
+                      <>
+                        Nothing matched <span className="font-mono">{store.query || "the filters"}</span>. Try a shorter phrase, clear the status
+                        filter, or reset everything.
+                      </>
+                    )
                   }
                   action={
                     <Button size="sm" variant="secondary" onClick={store.resetFilters}>
@@ -449,7 +501,16 @@ export function LibraryPage() {
                   onToggleSelect={store.toggleSelected}
                   onToggleAll={(checked, ids) => (checked ? store.selectMany(ids) : useLibraryStore.setState({ selected: [] }))}
                   onReindex={(id) => reindex.mutate(id)}
-                  onDelete={(item) => setConfirm({ ids: [item.id], kind: "delete", title: item.title })}
+                  trashed={inTrash}
+                  softDelete={softDeleteOk}
+                  onRestore={(item) => restoreMany.mutate([item.id])}
+                  onDelete={(item) =>
+                    setConfirm({
+                      ids: [item.id],
+                      kind: inTrash || !softDeleteOk ? "delete-permanent" : "delete",
+                      title: item.title,
+                    })
+                  }
                 />
 
                 <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-2 text-[12px] text-muted">
@@ -529,20 +590,36 @@ export function LibraryPage() {
             ? "Re-index the whole corpus?"
             : confirm?.kind === "reindex"
               ? `Re-index ${confirm?.ids?.length ?? 0} document${confirm?.ids?.length === 1 ? "" : "s"}?`
-              : confirm?.ids?.length === 1
-                ? "Delete this document?"
-                : `Delete ${confirm?.ids?.length ?? 0} documents?`
+              : confirm?.kind === "delete-permanent"
+                ? confirm?.ids?.length === 1
+                  ? "Delete this document permanently?"
+                  : `Delete ${confirm?.ids?.length ?? 0} documents permanently?`
+                : confirm?.ids?.length === 1
+                  ? "Delete this document?"
+                  : `Delete ${confirm?.ids?.length ?? 0} documents?`
         }
         description={
           confirm?.kind === "reindex-all"
             ? `ALL ${fmtNumber(summary.data?.documents ?? 0)} documents in the corpus will be re-embedded with the current model in the background — whatever is selected here. Watch progress in the jobs pill; search keeps working meanwhile.`
             : confirm?.kind === "reindex"
               ? `Only these documents will be re-indexed: ${summarizeNames(confirm.titles ?? [])}. Their stored text will be re-chunked and re-embedded in the background; results refresh as each page finishes.`
-              : confirm?.title
-                ? `“${confirm.title}” and all of its chunks will be removed from the index. Conversations keep the answers you already got.`
-                : `${confirm?.ids?.length ?? 0} documents and all of their chunks will be removed from the index. This cannot be undone.`
+              : confirm?.kind === "delete-permanent"
+                ? confirm?.title
+                  ? `“${confirm.title}” and all of its chunks will be permanently erased. This cannot be undone.`
+                  : `${confirm?.ids?.length ?? 0} documents and all of their chunks will be permanently erased. This cannot be undone.`
+                : confirm?.title
+                  ? `“${confirm.title}” moves to Trash — it disappears from search and Chat, but nothing is erased yet. Undo right after, or restore it later from Trash.`
+                  : `${confirm?.ids?.length ?? 0} documents move to Trash — hidden from search and Chat, but restorable. Nothing is erased yet.`
         }
-        confirmLabel={confirm?.kind === "reindex-all" ? "Re-index all" : confirm?.kind === "reindex" ? "Re-index" : "Delete"}
+        confirmLabel={
+          confirm?.kind === "reindex-all"
+            ? "Re-index all"
+            : confirm?.kind === "reindex"
+              ? "Re-index"
+              : confirm?.kind === "delete-permanent"
+                ? "Delete permanently"
+                : "Move to Trash"
+        }
         busy={deleteMany.isPending || reindexMany.isPending}
         onConfirm={() => {
           if (confirm?.kind === "reindex") {
@@ -560,7 +637,10 @@ export function LibraryPage() {
               },
             });
           } else {
-            deleteMany.mutate(confirm.ids, { onSuccess: () => useLibraryStore.setState({ selected: [] }) });
+            deleteMany.mutate(
+              { ids: confirm.ids, permanent: confirm?.kind === "delete-permanent" },
+              { onSuccess: () => useLibraryStore.setState({ selected: [] }) },
+            );
           }
           setConfirm(null);
         }}

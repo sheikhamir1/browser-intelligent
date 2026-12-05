@@ -203,26 +203,71 @@ export function useUpdateTags() {
   });
 }
 
+/**
+ * Delete documents (U-DATA-03): soft by default — rows move to Trash and the
+ * success toast offers Undo (the restore call); `permanent: true` erases for
+ * good. Variables are `{ ids, permanent }`; the result carries the exact
+ * affected ids (from the bulk route, or the request itself for a single id).
+ */
 export function useDeleteDocuments() {
   const invalidate = useCorpusInvalidator();
   return useMutation({
     // One round-trip for many ids, the dedicated route for a single id.
-    mutationFn: async (ids) => {
+    mutationFn: async ({ ids, permanent = false }) => {
       if (ids.length === 1) {
-        await documentsApi.remove(ids[0]);
-        return { deleted: ids, failed: [] };
+        await documentsApi.remove(ids[0], permanent);
+        return { deleted: ids, failed: [], permanent };
       }
-      return documentsApi.removeMany(ids);
+      const result = await documentsApi.removeMany(ids, permanent);
+      return { ...result, permanent };
     },
     onSuccess: (result) => {
       const deleted = result?.deleted?.length ?? 0;
       const failed = result?.failed?.length ?? 0;
-      if (deleted && failed) toast.warning(`${deleted} deleted, ${failed} could not be removed`);
-      else if (deleted) toast.success(`${deleted} document${deleted === 1 ? "" : "s"} deleted`);
-      else toast.error("Nothing was deleted");
+      const noun = (count) => `${count} document${count === 1 ? "" : "s"}`;
+      if (!deleted) {
+        toast.error("Nothing was deleted");
+      } else if (result.permanent) {
+        if (failed) toast.warning(`${noun(deleted)} permanently deleted, ${failed} could not be removed`);
+        else toast.success(`${noun(deleted)} permanently deleted`);
+      } else if (failed) {
+        toast.warning(`${noun(deleted)} moved to Trash, ${failed} could not be removed`);
+      } else {
+        toast.success(`${noun(deleted)} moved to Trash`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void (async () => {
+                try {
+                  await documentsApi.restoreMany(result.deleted);
+                  invalidate();
+                  toast.success("Restored");
+                } catch (error) {
+                  toast.error(`Could not restore: ${errorMessage(error)}`);
+                }
+              })();
+            },
+          },
+        });
+      }
       invalidate();
     },
     onError: (error) => toast.error(`Delete failed: ${errorMessage(error)}`),
+  });
+}
+
+/** Restore trashed documents (Trash view bulk/row actions). */
+export function useRestoreDocuments() {
+  const invalidate = useCorpusInvalidator();
+  return useMutation({
+    mutationFn: (ids) => documentsApi.restoreMany(ids),
+    onSuccess: (result) => {
+      const restored = result?.restored?.length ?? 0;
+      invalidate();
+      if (restored) toast.success(`${restored} document${restored === 1 ? "" : "s"} restored`);
+      else toast.warning("Nothing was restored");
+    },
+    onError: (error) => toast.error(`Restore failed: ${errorMessage(error)}`),
   });
 }
 

@@ -103,6 +103,12 @@ class Document(TimestampMixin, Base):
         String(16), nullable=False, default=IngestionStatus.QUEUED.value, index=True
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Soft-delete marker (U-DATA-03): NULL = live. Trashed rows disappear from
+    #: list/search/retrieval but keep their chunks until permanently deleted
+    #: or restored. Existing databases gain the column in init_db.
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
 
     # --- derived stats (avoid COUNT(*)/length() scans in list endpoints) ------
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))

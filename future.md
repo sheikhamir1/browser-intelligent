@@ -162,7 +162,7 @@ still scoped RAG.
    `docker-compose.prod.yml`). **Resume:** none — done.
 5. **Then the roadmap below**, in this order: ~~F-UX-02 global search~~ **(DONE 2026-12-05 — the
    command palette server-searches documents + conversations in one box)**, ~~U-UX-01 first-run onboarding~~ **(DONE 2026-12-05 — 4-step setup wizard, auto-opens on an empty library, reopenable from Home)**, ~~U-DATA-05 + U-ING-05 bulk re-index with progress~~ **(DONE 2026-12-05 — one bulk
-   call for the selection / whole corpus, confirm-first, jobs-pill progress)**, **U-DATA-03 + U-UX-07 soft-delete + undo toast**, **U-UX-03 + U-UX-04
+   call for the selection / whole corpus, confirm-first, jobs-pill progress)**, ~~U-DATA-03 + U-UX-07 soft-delete + undo toast~~ **(DONE 2026-12-06 — Trash with restore/permanent + Undo toast)**, **U-UX-03 + U-UX-04
    state/a11y audits**, then Phase 2 (U-RAG-02 multilingual FTS, U-ING-01 PDF ingestion,
    U-TEST-02 Playwright E2E).
 
@@ -292,8 +292,11 @@ Everything else is normal product improvement.
       row-count self-verification, rollback hint). Documented in README → Backups.
       Verified live: dump → restore → `documents=2 chunks=2`, pg_restore exit 0, backend pool
       recovered without a restart. **P0 · S · Phase 1.**
-- [ ] **U-DATA-03 — Soft-delete + undo.** Deletes are hard. Add `deleted_at` (trash) plus an
-      "Undo" toast for destructive actions. **P1 · M · Phase 1.**
+- [x] **U-DATA-03 — Soft-delete + undo.** *Done 2026-12-06 — `deleted_at` trash (init_db
+      migration for existing DBs), soft-by-default deletes with restore/permanent endpoints,
+      trashed docs excluded from list/search/retrieval/stats, re-saving a trashed URL
+      resurrects it. Delete/restore handlers commit before responding so immediate
+      follow-up reads cannot race the teardown commit.* **P1 · M · Phase 1.**
 - [ ] **U-DATA-04 — Whole-corpus export/import.** Only per-conversation export exists. Add a
       full export (JSONL/Markdown zip) and import. **P1 · M · Phase 2.**
 - [x] **U-DATA-05 — Stale vector-space remediation UI.** *Done 2026-12-05 — Settings stale
@@ -412,7 +415,9 @@ Everything else is normal product improvement.
       label them explicitly ("relative to best match", "position after rerank") on hover only, so
       the cards stay quiet. **P3 · S · Phase 2.**
 - [ ] **U-UX-06 — Global 404 / offline / server-unreachable pages.** **P2 · S · Phase 1.**
-- [ ] **U-UX-07 — Destructive-action confirmation + undo.** Align with `U-DATA-03`.
+- [x] **U-UX-07 — Destructive-action confirmation + undo.** *Done 2026-12-06 — Library deletes
+      confirm first, land in Trash with an Undo toast action, and the Trash view offers
+      Restore / Delete permanently (permanent re-confirms with cannot-be-undone copy).*
       **P1 · S · Phase 1.**
 - [ ] **U-UX-08 — Settings clarity.** Keep the 3 ownership levels (interface / per-browser /
       server) but rewrite copy so a non-technical user understands what is saved where.

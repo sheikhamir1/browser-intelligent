@@ -45,6 +45,7 @@ def document_payload(
         "tags": [str(t) for t in (metadata.get("tags") or [])],
         "created_at": document.created_at,
         "updated_at": document.updated_at,
+        "deleted_at": document.deleted_at,
         "job": job_payload(job) if job is not None else None,
         **({"extraction_stats": document.extraction_stats, "metadata": metadata} if include_stats else {}),
     }

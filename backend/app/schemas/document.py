@@ -34,6 +34,8 @@ class DocumentResponse(ResponseModel):
     tags: list[str] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    #: Soft-delete marker (U-DATA-03): set only on Trash rows.
+    deleted_at: datetime | None = None
     #: Most recent ingestion job status, folded in so the UI needs one request.
     job: JobSummary | None = None
 
@@ -101,6 +103,12 @@ class DocumentUpdateRequest(ApiModel):
 
 class DocumentDeleteResponse(ResponseModel):
     deleted: list[uuid.UUID] = Field(default_factory=list)
+    count: int = 0
+    failed: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DocumentRestoreResponse(ResponseModel):
+    restored: list[uuid.UUID] = Field(default_factory=list)
     count: int = 0
     failed: list[dict[str, Any]] = Field(default_factory=list)
 

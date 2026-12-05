@@ -293,6 +293,37 @@ class TestIngestion:
         # The unselected document was untouched by the selection-scoped call.
         assert client.get(f"/api/documents/{second_id}").json()["ingestion_status"] == "completed"
 
+    def test_soft_delete_trash_restore_and_permanent(self, client) -> None:
+        keep_id, _ = ingest_text(client, title="Keep me around", body=PG_DOC)
+        drop_id, _ = ingest_text(client, title="Trash me please", body=PG_DOC)
+
+        # Soft delete (the default): gone from live list/get/search, present in Trash.
+        response = client.request("DELETE", f"/api/documents/{drop_id}")
+        assert response.status_code in (200, 204), response.text
+        assert client.get(f"/api/documents/{drop_id}").status_code == 404
+        live = client.get("/api/documents", params={"q": "Trash me"}).json()
+        assert live["total"] == 0, live
+        trashed = client.get("/api/documents", params={"deleted": "true"}).json()
+        assert [item["id"] for item in trashed["items"]] == [drop_id], trashed
+        assert trashed["items"][0]["deleted_at"]
+        hits = client.post("/api/search", json={"query": "Trash me please postgres"}).json()
+        assert all(hit["document_id"] != drop_id for hit in hits.get("hits", [])), hits
+
+        # Restore brings it back everywhere.
+        restored = client.post("/api/documents/restore", json={"ids": [drop_id]}).json()
+        assert restored["restored"] == [drop_id], restored
+        assert client.get(f"/api/documents/{drop_id}").status_code == 200
+        assert client.get("/api/documents", params={"q": "Trash me"}).json()["total"] == 1
+
+        # Permanent delete erases it even from Trash.
+        client.request("DELETE", f"/api/documents/{drop_id}")
+        gone = client.request("DELETE", f"/api/documents/{drop_id}?permanent=true")
+        assert gone.status_code in (200, 204), gone.text
+        assert client.get(f"/api/documents/{drop_id}", params={"deleted": "true"}).status_code == 404
+        assert client.get("/api/documents", params={"deleted": "true"}).json()["total"] == 0
+        # The untouched document is still there.
+        assert client.get(f"/api/documents/{keep_id}").status_code == 200
+
     def test_validation_errors_are_specific(self, client) -> None:
         assert client.post("/api/ingest/text", json={"text": "   "}).status_code == 422
         assert client.post("/api/ingest/url", json={"url": "not a url at all"}).status_code == 422

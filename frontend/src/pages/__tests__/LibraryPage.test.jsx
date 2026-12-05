@@ -18,7 +18,11 @@ import * as api from "@/lib/api.js";
 
 vi.mock("@/lib/api.js", async () => {
   const actual = await vi.importActual("@/lib/api.js");
-  return { ...actual, documentsApi: { list: vi.fn(), summary: vi.fn(), remove: vi.fn(), removeMany: vi.fn(), reindex: vi.fn(), reindexCorpus: vi.fn(), update: vi.fn(), get: vi.fn(), preview: vi.fn() } };
+  return {
+    ...actual,
+    documentsApi: { list: vi.fn(), summary: vi.fn(), remove: vi.fn(), removeMany: vi.fn(), restoreMany: vi.fn(), reindex: vi.fn(), reindexCorpus: vi.fn(), update: vi.fn(), get: vi.fn(), preview: vi.fn() },
+    healthApi: { ...actual.healthApi, config: vi.fn(async () => ({ features: { soft_delete: true } })), check: vi.fn(async () => ({ status: "ok", checks: {} })) },
+  };
 });
 
 const seedList = (items, extra = {}) => {
@@ -65,10 +69,14 @@ describe("LibraryPage", () => {
     expect(await screen.findByText("Saved documents")).toBeInTheDocument();
   });
 
-  it("selecting rows reveals the bulk bar and hands the selection to Delete", async () => {
+  it("selecting rows reveals the bulk bar and hands the selection to Move to Trash (soft delete)", async () => {
     seedList([makeDocument(), makeDocument({ id: "doc-2", title: "Second page" })]);
     useLibraryStore.setState({ query: "", status: "", tags: [], limit: 25, offset: 0, selected: [] });
-    vi.mocked(api.documentsApi.removeMany).mockResolvedValue({ deleted: ["a", "b"], failed: [], count: 2 });
+    vi.mocked(api.documentsApi.removeMany).mockResolvedValue({
+      deleted: ["11111111-1111-4111-8111-111111111111", "doc-2"],
+      failed: [],
+      count: 2,
+    });
 
     render();
     // By name, not by index: the header's "select all" lives in an aria-hidden
@@ -80,12 +88,17 @@ describe("LibraryPage", () => {
       "11111111-1111-4111-8111-111111111111",
       "doc-2",
     ]);
-    expect(screen.getByRole("button", { name: /delete/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Move to Trash/ })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: /delete/i }));
-    await userEvent.click(screen.getByRole("button", { name: /^Delete$/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Move to Trash/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
 
-    await waitFor(() => expect(api.documentsApi.removeMany).toHaveBeenCalledWith(["11111111-1111-4111-8111-111111111111", "doc-2"]));
+    await waitFor(() =>
+      expect(api.documentsApi.removeMany).toHaveBeenCalledWith(
+        ["11111111-1111-4111-8111-111111111111", "doc-2"],
+        false,
+      ),
+    );
     expect(useLibraryStore.getState().selected).toEqual([]);
   });
 
@@ -120,6 +133,26 @@ describe("LibraryPage", () => {
     );
     expect(api.documentsApi.reindexCorpus).toHaveBeenCalledTimes(1);
     expect(api.documentsApi.reindex).not.toHaveBeenCalled();
+  });
+
+  it("Trash view lists deleted=true and Restore calls the restore endpoint (U-DATA-03)", async () => {
+    seedList([makeDocument({ deleted_at: "2026-12-05T10:00:00Z" })]);
+    useLibraryStore.setState({ query: "", status: "trash", tags: [], limit: 25, offset: 0, selected: [] });
+    vi.mocked(api.documentsApi.restoreMany).mockResolvedValue({
+      restored: ["11111111-1111-4111-8111-111111111111"],
+      count: 1,
+      failed: [],
+    });
+
+    render();
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select Example post" }));
+    expect(api.documentsApi.list).toHaveBeenCalledWith(expect.objectContaining({ deleted: true }));
+
+    await userEvent.click(screen.getByRole("button", { name: /Restore \(1\)/ }));
+
+    await waitFor(() =>
+      expect(api.documentsApi.restoreMany).toHaveBeenCalledWith(["11111111-1111-4111-8111-111111111111"]),
+    );
   });
 
   it("debounces the search box into the store, then into the query", async () => {

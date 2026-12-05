@@ -249,6 +249,12 @@ def config() -> dict:
             "streaming": True,
             "conversation_export": True,
             "document_search": True,
+            # Soft-delete (Trash/restore) needs the deleted_at-aware backend.
+            # Older processes serving the same frontend lack it and DELETE
+            # hard-erases instead - the Library checks this flag and falls
+            # back to permanent-delete wording so Trash is never promised
+            # by a backend that cannot keep it.
+            "soft_delete": True,
         },
     }
 
