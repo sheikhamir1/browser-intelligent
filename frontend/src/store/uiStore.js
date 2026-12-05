@@ -52,20 +52,36 @@ export const useDrawerStore = create((set) => ({
   /** Document id currently previewed, plus where in its chunk list we are. */
   documentId: null,
   chunkOffset: 0,
+  /**
+   * Chunk the caller asked to land on, or null for "just open the document".
+   *
+   * This is separate from `chunkOffset` on purpose. The offset is a *page*
+   * (a multiple of CHUNK_PAGE_SIZE) and the drawer owns it afterwards - paging
+   * changes it. `focusChunk` is the caller's intent, held until the drawer has
+   * actually shown that chunk, so the target survives the drawer's own
+   * paging/reset effects and can be highlighted and scrolled to.
+   */
+  focusChunk: null,
   /** One-shot intent from a caller, e.g. {openTagEditor: true}; cleared on open. */
   pending: null,
-  openDocument: (id, chunkOffset = 0, pending = null) => set({ documentId: id, chunkOffset, pending }),
+  openDocument: (id, chunkOffset = 0, pending = null) =>
+    set({ documentId: id, chunkOffset, focusChunk: null, pending }),
   /**
    * Open a document scrolled to the page containing `chunkIndex` - used when a
    * citation is clicked, where the natural unit is "chunk 47", not "offset 40".
    */
-  openAtChunk: (id, chunkIndex) =>
-    set({
+  openAtChunk: (id, chunkIndex) => {
+    const index = Math.max(0, Math.floor(Number(chunkIndex) || 0));
+    return set({
       documentId: id,
-      chunkOffset: Math.max(0, Math.floor(Number(chunkIndex) || 0) / CHUNK_PAGE_SIZE) * CHUNK_PAGE_SIZE,
-    }),
+      chunkOffset: Math.floor(index / CHUNK_PAGE_SIZE) * CHUNK_PAGE_SIZE,
+      focusChunk: index,
+    });
+  },
   setChunkOffset: (chunkOffset) => set({ chunkOffset }),
-  close: () => set({ documentId: null, chunkOffset: 0, pending: null }),
+  /** Called by the drawer once it has scrolled to the focused chunk. */
+  clearFocusChunk: () => set({ focusChunk: null }),
+  close: () => set({ documentId: null, chunkOffset: 0, focusChunk: null, pending: null }),
   clearPending: () => set({ pending: null }),
 }));
 

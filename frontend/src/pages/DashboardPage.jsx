@@ -15,6 +15,7 @@ import {
   Boxes,
   CheckCircle2,
   Database,
+  Gauge,
   Layers,
   Link2,
   RefreshCcw,
@@ -22,6 +23,7 @@ import {
   Sparkles,
   Timer,
   Type,
+  Zap,
 } from "lucide-react";
 
 import { cn, duration, fullTime, hostOf, number as fmtNumber, percent, relativeTime } from "@/lib/format.js";
@@ -29,7 +31,6 @@ import { Badge, Button, StatusBadge } from "@/components/ui/Button.jsx";
 import { Card, CardHeader, CardBody, EmptyState, ErrorState, Progress, SkeletonRows, StatTile } from "@/components/ui/Surfaces.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Header } from "@/components/layout/Header.jsx";
-import { JobProgress } from "@/components/documents/JobProgress.jsx";
 import { isJobActive, useConfig, useDocumentList, useHealth, useIngestJobList, useStats } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore } from "@/store/uiStore.js";
 
@@ -39,6 +40,55 @@ function normaliseCheck(value) {
     return { status: value.ok ? "ok" : "error", detail: value.error ?? value.detail ?? value.message ?? null };
   }
   return { status: String(value.status ?? "unknown"), detail: value.detail ?? value.message ?? null };
+}
+
+/**
+ * One health check as a compact row: icon, name, status, latency.
+ *
+ * The detail line is the useful part when a check is *slow* rather than broken,
+ * so it stays visible instead of being hidden in a tooltip - but it is clamped to
+ * one line, because these strings come from a provider and can be long.
+ */
+/**
+ * Human labels for check keys. CSS `capitalize` turns "llm" into "Llm", which
+ * looks like a typo for an acronym - so the few acronym keys are spelled here.
+ */
+const CHECK_LABELS = { database: "Database", embeddings: "Embeddings", llm: "LLM" };
+
+function HealthRow({ name, value }) {
+  const check = normaliseCheck(value);
+  const ok = check.status === "ok";
+  const Icon = name === "database" ? Database : name === "embeddings" ? Sparkles : Activity;
+  const latency = Number(value?.latency_ms);
+
+  return (
+    <div className="flex items-center gap-2.5 py-1.5">
+      <span
+        className={cn(
+          "grid size-7 shrink-0 place-items-center rounded-lg border",
+          ok
+            ? "border-[color:color-mix(in_oklab,var(--ok)_30%,transparent)] bg-[color:color-mix(in_oklab,var(--ok)_8%,transparent)] text-[color:var(--ok)]"
+            : "border-[color:color-mix(in_oklab,var(--danger)_30%,transparent)] bg-[color:var(--danger-soft)] text-[color:var(--danger)]",
+        )}
+      >
+        <Icon className="size-3.5" aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="flex items-center gap-1.5 text-[12.5px] font-medium">
+          {CHECK_LABELS[name] ?? name.replace(/_/g, " ")}
+          <StatusBadge status={check.status ?? "unknown"} />
+        </p>
+        {check.detail ? (
+          <p className="truncate text-[10.5px] leading-relaxed text-muted" title={check.detail}>
+            {check.detail}
+          </p>
+        ) : null}
+      </div>
+      {Number.isFinite(latency) ? (
+        <span className="shrink-0 font-mono text-[10.5px] text-muted tabular-nums">{latency < 1 ? "<1" : Math.round(latency)} ms</span>
+      ) : null}
+    </div>
+  );
 }
 
 /** Small labelled value used in the "how is the server configured" grid. */
@@ -51,19 +101,66 @@ function ConfigItem({ label, value, hint, mono = true }) {
   );
 }
 
-function Bar({ label, value, total, tone = "bg-accent" }) {
-  const width = total > 0 ? (value / total) * 100 : 0;
+/**
+ * One row in the job feed.
+ *
+ * The old row was a bordered card per job with a full-width progress bar, which
+ * turned a list of eight finished jobs into eight identical green bars - the one
+ * thing the eye can already infer ("everything is done"). A finished job needs
+ * its title, its chunk count and its duration, and nothing else; the bar is only
+ * worth its space while the job is actually running. So the bar is rendered only
+ * when there is progress to show, and finished rows collapse to a single line
+ * with a green check.
+ */
+function JobRow({ job, onOpen }) {
+  const active = isJobActive(job.status);
+  const failed = String(job.status).toLowerCase() === "failed";
+  const title = job.title || hostOf(job.url) || job.document_id?.slice(0, 8) || "document";
+  const host = hostOf(job.url, null);
+
   return (
-    <li className="space-y-1">
-      <div className="flex items-baseline justify-between gap-2 text-[12px]">
-        <span className="truncate text-ink-soft">{label}</span>
-        <span className="font-mono text-muted tabular-nums">
-          {fmtNumber(value)} · {percent(width, { digits: width > 0 && width < 1 ? 1 : 0 })}
+    <li className={cn("group rounded-lg px-2.5 py-2 transition-colors", active || failed ? "bg-surface-2/60" : "hover:bg-surface-2/50")}>
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            "grid size-5 shrink-0 place-items-center rounded-full",
+            failed
+              ? "bg-[color:var(--danger-soft)] text-[color:var(--danger)]"
+              : active
+                ? "bg-[color:var(--warn-soft)] text-[color:var(--warn)]"
+                : "bg-[color:color-mix(in_oklab,var(--ok)_14%,transparent)] text-[color:var(--ok)]",
+          )}
+        >
+          {failed ? <AlertTriangle className="size-3" aria-hidden /> : active ? <Timer className="size-3 animate-pulse" aria-hidden /> : <CheckCircle2 className="size-3" aria-hidden />}
+        </span>
+
+        <button
+          type="button"
+          onClick={onOpen}
+          disabled={!job.document_id}
+          className="min-w-0 flex-1 truncate text-left text-[12.5px] font-medium text-ink transition-colors hover:text-[color:var(--brand)] disabled:hover:text-ink"
+          title={job.title || job.url || job.document_id}
+        >
+          {title}
+        </button>
+
+        {host ? <span className="hidden shrink-0 font-mono text-[10.5px] text-muted sm:inline">{host}</span> : null}
+        <span className="shrink-0 font-mono text-[10.5px] text-muted tabular-nums">
+          {job.total_chunks ? `${fmtNumber(job.embedded_chunks ?? 0)}/${fmtNumber(job.total_chunks)}` : "-"}
+        </span>
+        <span className="w-14 shrink-0 text-right font-mono text-[10.5px] text-muted tabular-nums">
+          {job.duration_ms ? duration(job.duration_ms) : active ? "running" : "-"}
         </span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
-        <div className={cn("h-full rounded-full transition-[width] duration-500", tone)} style={{ width: `${Math.max(width, value ? 2 : 0)}%` }} />
-      </div>
+
+      {/* The bar only earns its space while the job is incomplete. */}
+      {active ? <Progress value={job.percent} tone="brand" className="mt-1.5 ms-7" label={`Embedding progress ${Math.round(job.percent ?? 0)}%`} /> : null}
+
+      {failed && job.error_message ? (
+        <p className="mt-1 ms-7 line-clamp-2 font-mono text-[10.5px] leading-snug break-words text-[color:var(--danger)]" title={job.error_message}>
+          {job.error_message}
+        </p>
+      ) : null}
     </li>
   );
 }
@@ -76,7 +173,7 @@ export function DashboardPage() {
   const stats = useStats();
   const config = useConfig();
   const health = useHealth({ refetchInterval: 20_000 });
-  const jobs = useIngestJobList({ limit: 8 });
+  const jobs = useIngestJobList({ limit: 6 });
   const recent = useDocumentList({ limit: 6, sort: "newest" });
 
   const data = stats.data;
@@ -119,7 +216,7 @@ export function DashboardPage() {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
         <div className="mx-auto grid w-full max-w-[1400px] gap-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <StatTile label="Documents" value={fmtNumber(data?.documents)} hint="Pages, notes and pasted HTML" icon={<Boxes className="size-4" aria-hidden />} />
             <StatTile
               label="Chunks"
@@ -132,6 +229,7 @@ export function DashboardPage() {
               label="~Tokens / chunk"
               value={data?.avg_chunk_tokens ? Math.round(data.avg_chunk_tokens) : "-"}
               hint="Average chunk size as the backend estimates it"
+              icon={<Gauge className="size-4" aria-hidden />}
             />
             <StatTile
               label="Failed jobs"
@@ -141,10 +239,11 @@ export function DashboardPage() {
               icon={<AlertTriangle className="size-4" aria-hidden />}
             />
             <StatTile
-              label="Embedding"
-              value={data?.embedding_dimension ? `${data.embedding_dimension}d` : "-"}
-              hint={`${data?.embedding_model ?? "unknown model"} via ${config.data?.embeddings?.provider ?? "?"}`}
-              tone={health.data?.checks?.embeddings?.status === "ok" ? "ok" : "neutral"}
+              label="Indexed"
+              value={data?.chunks ? percent(data.chunks_embedded / data.chunks) : "-"}
+              hint={`${fmtNumber(data?.chunks_embedded)} of ${fmtNumber(data?.chunks)} chunks carry a vector`}
+              tone={data?.chunks && data.chunks_embedded === data.chunks ? "ok" : "warn"}
+              icon={<Zap className="size-4" aria-hidden />}
             />
           </div>
 
@@ -161,46 +260,51 @@ export function DashboardPage() {
                   </Button>
                 }
               />
-              <CardBody className="space-y-2.5">
+              <CardBody className="p-3">
                 {health.isPending ? (
                   <SkeletonRows rows={3} />
                 ) : health.isError ? (
                   <ErrorState title="Backend unreachable" error={health.error?.message} onRetry={health.refetch} />
                 ) : (
                   <>
-                    {Object.entries(checks).map(([key, value]) => {
-                      const check = normaliseCheck(value);
-                      const ok = check.status === "ok";
-                      const Icon = key === "database" ? Database : key === "embeddings" ? Sparkles : Activity;
-                      return (
-                        <div key={key} className="flex items-start gap-2.5">
-                          <span
-                            className={cn(
-                              "mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg border",
-                              ok ? "border-[color:color-mix(in_oklab,var(--ok)_35%,transparent)] text-[color:var(--ok)]" : "border-[color:color-mix(in_oklab,var(--danger)_35%,transparent)] text-[color:var(--danger)]",
-                            )}
-                          >
-                            <Icon className="size-3.5" aria-hidden />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="flex items-center gap-2 text-[13px] font-medium capitalize">
-                              {key.replace(/_/g, " ")}
-                              <StatusBadge status={check.status ?? "unknown"} />
-                            </p>
-                            {check.detail || check.model ? (
-                              <p className="mt-0.5 truncate font-mono text-[11px] text-muted">{check.detail ?? check.model}</p>
-                            ) : null}
-                          </div>
-                        </div>
-                      );
-                    })}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-muted">
-                      <Badge tone="neutral">llm {config.data?.llm?.model ?? "-"}</Badge>
+                    <div className="divide-y divide-line/60">
+                      {Object.entries(checks).map(([key, value]) => (
+                        <HealthRow key={key} name={key} value={value} />
+                      ))}
+                    </div>
+
+                    {/* Runtime facts the checks already returned. Without these the
+                        card was three rows stretched to match the job feed, leaving a
+                        third of it empty. */}
+                    <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-line pt-2.5">
+                      <div>
+                        <dt className="eyebrow">pgvector</dt>
+                        <dd className="mt-0.5 font-mono text-[12px] text-ink">{checks.database?.pgvector ?? "-"}</dd>
+                      </div>
+                      <div>
+                        <dt className="eyebrow">Vector dim</dt>
+                        <dd className="mt-0.5 font-mono text-[12px] text-ink">{checks.embeddings?.dimension ?? data?.embedding_dimension ?? "-"}</dd>
+                      </div>
+                      <div>
+                        <dt className="eyebrow">Embed model</dt>
+                        <dd className="mt-0.5 truncate font-mono text-[12px] text-ink" title={checks.embeddings?.model}>
+                          {checks.embeddings?.model ?? data?.embedding_model ?? "-"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="eyebrow">Chat model</dt>
+                        <dd className="mt-0.5 truncate font-mono text-[12px] text-ink" title={checks.llm?.model}>
+                          {checks.llm?.model ?? config.data?.llm?.model ?? "-"}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line pt-2.5">
                       <Badge tone={config.data?.llm?.api_key_configured ? "ok" : "warn"}>
-                        {config.data?.llm?.api_key_configured ? "API key set" : "no API key"}
+                        {config.data?.llm?.api_key_configured ? "key set" : "no key"}
                       </Badge>
-                      <Badge tone={config.data?.embeddings?.api_key_configured ? "ok" : "warn"}>embeddings {config.data?.embeddings?.provider}</Badge>
-                      <span className="ms-auto">checked {fullTime(health.data?.time)}</span>
+                      <Badge tone="neutral">{config.data?.embeddings?.provider ?? "-"}</Badge>
+                      <span className="ms-auto font-mono text-[10px] text-muted">checked {fullTime(health.data?.time)}</span>
                     </div>
                   </>
                 )}
@@ -219,9 +323,9 @@ export function DashboardPage() {
                   </Button>
                 }
               />
-              <CardBody className="space-y-2.5">
+              <CardBody className="space-y-1 p-2">
                 {jobs.isLoading ? (
-                  <SkeletonRows rows={3} />
+                  <SkeletonRows rows={4} />
                 ) : jobs.error ? (
                   <ErrorState title="Job feed unavailable" error={jobs.error?.message} onRetry={jobs.refetch} />
                 ) : !jobs.data?.items?.length ? (
@@ -236,30 +340,9 @@ export function DashboardPage() {
                     }
                   />
                 ) : (
-                  <ul className="space-y-2.5">
+                  <ul className="divide-y divide-line/60">
                     {jobs.data.items.map((job) => (
-                      <li key={job.id} className="rounded-xl border border-line bg-surface-2/40 p-2.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => job.document_id && openAtChunk(job.document_id, 0)}
-                            className="min-w-0 flex-1 truncate text-left text-[13px] font-medium hover:text-[color:var(--brand)]"
-                            title={job.document_id}
-                          >
-                            {job.title ?? hostOf(job.url) ?? job.document_id?.slice(0, 8) ?? "document"}
-                          </button>
-                          <span className="font-mono text-[11px] text-muted">{job.duration_ms ? duration(job.duration_ms) : "..."}</span>
-                          {job.options?.chunker ? <Badge tone="neutral">{job.options.chunker}</Badge> : null}
-                          {job.options?.embedding_model ? <Badge tone="neutral">{job.options.embedding_model}</Badge> : null}
-                        </div>
-                        <JobProgress job={job} className="mt-1.5" />
-                        {job.error_message ? (
-                          <div className="mt-1.5 flex items-start gap-1.5 rounded-lg bg-[color:var(--danger-soft)] px-2 py-1.5">
-                            <AlertTriangle className="mt-0.5 size-3 shrink-0 text-[color:var(--danger)]" aria-hidden />
-                            <p className="min-w-0 flex-1 font-mono text-[11px] leading-snug break-words text-ink-soft">{job.error_message}</p>
-                          </div>
-                        ) : null}
-                      </li>
+                      <JobRow key={job.id} job={job} onOpen={() => job.document_id && openAtChunk(job.document_id, 0)} />
                     ))}
                   </ul>
                 )}
@@ -269,31 +352,98 @@ export function DashboardPage() {
 
           <div className="grid gap-4 lg:grid-cols-3">
             {/* Corpus mix */}
-            <Card>
+            <Card className="flex flex-col">
               <CardHeader title="Corpus by status" subtitle="Where the index stands right now" icon={<CheckCircle2 className="size-4" aria-hidden />} />
-              <CardBody>
+              <CardBody className="flex flex-1 flex-col justify-between p-3">
                 {statusEntries.length ? (
-                  <ul className="space-y-2.5">
-                    {statusEntries.map(({ status, count, total }) => (
-                      <Bar
-                        key={status}
-                        label={status}
-                        value={count}
-                        total={total}
-                        tone={status === "failed" ? "bg-[color:var(--danger)]" : status === "pending" || status === "processing" ? "bg-[color:var(--warn)]" : "bg-[color:var(--ok)]"}
-                      />
-                    ))}
-                    {(data?.unembedded_chunks ?? 0) > 0 ? (
-                      <Bar label="chunks awaiting embedding" value={data.unembedded_chunks} total={data.chunks} tone="bg-[color:var(--warn)]" />
-                    ) : null}
-                  </ul>
+                  <div>
+                    {/* One stacked bar reads the whole mix at a glance; the list
+                        below gives the exact numbers. Previously this card held a
+                        single full-width bar and a duplicate percentage, so it sat
+                        half empty beside the tall configuration card. */}
+                    <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-3">
+                      {statusEntries.map(({ status, count, total }) => (
+                        <div
+                          key={status}
+                          className={cn(
+                            "h-full transition-[width] duration-500",
+                            status === "failed" ? "bg-[color:var(--danger)]" : status === "pending" || status === "processing" ? "bg-[color:var(--warn)]" : "bg-[color:var(--ok)]",
+                          )}
+                          style={{ width: `${Math.max((count / total) * 100, 1)}%` }}
+                          title={`${status}: ${fmtNumber(count)}`}
+                        />
+                      ))}
+                    </div>
+
+                    <ul className="mt-3 space-y-2">
+                      {statusEntries.map(({ status, count, total }) => (
+                        <li key={status} className="flex items-center justify-between gap-2 text-[12px]">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "size-2 shrink-0 rounded-full",
+                                status === "failed" ? "bg-[color:var(--danger)]" : status === "pending" || status === "processing" ? "bg-[color:var(--warn)]" : "bg-[color:var(--ok)]",
+                              )}
+                            />
+                            <span className="truncate text-ink-soft capitalize">{status}</span>
+                          </span>
+                          <span className="shrink-0 font-mono text-muted tabular-nums">
+                            {fmtNumber(count)}
+                            {" · "}
+                            {percent(count / total, { digits: count / total > 0 && count / total < 0.01 ? 1 : 0, scale: true })}
+                          </span>
+                        </li>
+                      ))}
+                      {(data?.unembedded_chunks ?? 0) > 0 ? (
+                        <li className="flex items-center justify-between gap-2 text-[12px]">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span className="size-2 shrink-0 rounded-full bg-[color:var(--warn)]" />
+                            <span className="truncate text-ink-soft">awaiting embedding</span>
+                          </span>
+                          <span className="shrink-0 font-mono text-muted tabular-nums">{fmtNumber(data.unembedded_chunks)} chunks</span>
+                        </li>
+                      ) : null}
+                    </ul>
+                  </div>
                 ) : (
                   <p className="py-2 text-[12.5px] text-muted">Nothing indexed yet.</p>
                 )}
-                <div className="mt-3 flex items-center gap-2 border-t border-line pt-2.5">
-                  <Progress value={data?.chunks ? (data.chunks_embedded / data.chunks) * 100 : 100} tone="ok" className="flex-1" />
-                  <span className="font-mono text-[11px] text-muted">{percent(data?.chunks ? data.chunks_embedded / data.chunks : 1)}</span>
-                </div>
+
+                {/* Derived figures that were not shown anywhere: they answer "how
+                    dense is a page" and "how many vectors per document", which is
+                    what you actually check after a re-index. */}
+                <dl className="grid grid-cols-3 gap-x-3 gap-y-2.5 border-t border-line pt-2.5">
+                  <div>
+                    <dt className="eyebrow">Chunks / doc</dt>
+                    <dd className="mt-0.5 font-mono text-[13px] text-ink tabular-nums">
+                      {data?.documents ? (data.chunks / data.documents).toFixed(1) : "-"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="eyebrow">Avg tokens</dt>
+                    <dd className="mt-0.5 font-mono text-[13px] text-ink tabular-nums">
+                      {data?.avg_chunk_tokens ? Math.round(data.avg_chunk_tokens) : "-"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="eyebrow">Coverage</dt>
+                    <dd className="mt-0.5 font-mono text-[13px] text-ink tabular-nums">
+                      {percent(data?.chunks ? data.chunks_embedded / data.chunks : 1)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="eyebrow">Vectors</dt>
+                    <dd className="mt-0.5 font-mono text-[13px] text-ink tabular-nums">{fmtNumber(data?.chunks_embedded)}</dd>
+                  </div>
+                  <div>
+                    <dt className="eyebrow">Jobs</dt>
+                    <dd className="mt-0.5 font-mono text-[13px] text-ink tabular-nums">{fmtNumber(data?.jobs_total)}</dd>
+                  </div>
+                  <div>
+                    <dt className="eyebrow">Last ingest</dt>
+                    <dd className="mt-0.5 truncate font-mono text-[13px] text-ink">{relativeTime(data?.last_ingested_at)}</dd>
+                  </div>
+                </dl>
               </CardBody>
             </Card>
 
@@ -335,7 +485,14 @@ export function DashboardPage() {
                     />
                     <ConfigItem label="re-rank" value={config.data?.retrieval?.rerank_enabled ? "on" : "off"} />
                     <ConfigItem label="rewrite" value={config.data?.retrieval?.query_rewrite_enabled ? "on" : "off"} />
-                    <ConfigItem label="dimension" value={config.data?.embeddings?.dimension} hint="EMBEDDING_DIMENSION - changing it requires re-embedding" />
+                    {/* `/api/config` does not carry the dimension; the live health
+                        check reports the dimension actually returned by the
+                        provider, which is the more trustworthy number anyway. */}
+                    <ConfigItem
+                      label="dimension"
+                      value={checks.embeddings?.dimension ?? data?.embedding_dimension ?? "-"}
+                      hint="EMBEDDING_DIMENSION - changing it requires re-embedding"
+                    />
                   </dl>
                 </div>
                 <div>

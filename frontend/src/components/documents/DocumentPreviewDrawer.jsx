@@ -11,7 +11,7 @@
  * Chunks are paged from `GET /api/documents/{id}/preview` (default page size 20)
  * instead of shipping a 2 MB document into the client.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Clock,
   ExternalLink,
@@ -129,11 +129,23 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
   const reindex = useReindexDocument();
   const remove = useDeleteDocuments();
 
-  // Reset paging/editor whenever a different document is opened.
+  // The page the caller asked for, and the exact chunk inside it. Both live in
+  // the store because `openAtChunk` is how a citation, a search hit or a job row
+  // says "show me *this* chunk" - and the drawer used to drop that intent on the
+  // floor by resetting to offset 0 on every open, landing the user on chunk 1 of
+  // a 74-chunk page with no way to tell which chunk they had clicked.
   const pendingAction = useDrawerStore((state) => state.pending);
   const clearPending = useDrawerStore((state) => state.clearPending);
+  const focusChunk = useDrawerStore((state) => state.focusChunk);
+  const clearFocusChunk = useDrawerStore((state) => state.clearFocusChunk);
+  const setStoreOffset = useDrawerStore((state) => state.setChunkOffset);
+
   useEffect(() => {
-    setOffset(0);
+    // Seed from the requested page, not 0. Read through `getState()` so this
+    // effect stays keyed on *opening* a document: paging also writes the store
+    // offset, and depending on it here would re-run the reset (dropping the tab
+    // and the tag editor) every time the user pressed Next.
+    setOffset(useDrawerStore.getState().chunkOffset);
     setEditingTags(false);
     setTab(initialTab);
   }, [documentId, initialTab, open]);
@@ -145,6 +157,29 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
       clearPending();
     }
   }, [open, pendingAction, clearPending]);
+
+  // Scroll the requested chunk into view once its page has loaded. Keyed on the
+  // loaded chunk ids, because the page arrives after the offset change and the
+  // node does not exist until then - running this on `focusChunk` alone would
+  // fire against an empty list.
+  const focusRef = useRef(null);
+  const loadedIds = useMemo(
+    () => (preview.data?.chunks ?? []).map((chunk) => chunk.id).join(","),
+    [preview.data],
+  );
+  useEffect(() => {
+    if (focusChunk === null || !open || !focusRef.current) return;
+    focusRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusChunk, loadedIds, open, tab]);
+
+  // The highlight is transient: it marks where you landed, then gets out of the
+  // way so the reader is not stuck looking at a permanent ring. Clearing the
+  // store value too keeps a later reopen from re-highlighting a stale chunk.
+  useEffect(() => {
+    if (focusChunk === null || !open) return;
+    const timer = setTimeout(() => clearFocusChunk(), 2400);
+    return () => clearTimeout(timer);
+  }, [focusChunk, open, clearFocusChunk]);
 
   const chunks = useMemo(() => preview.data?.chunks ?? [], [preview.data]);
   const totalChunks = preview.data?.total_chunks ?? document?.chunk_count ?? 0;
@@ -404,28 +439,41 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
                 </article>
               ) : (
                 <ol className="space-y-2">
-                  {filtered.map((chunk) => (
-                    <li key={chunk.id} className="rounded-xl border border-line bg-surface p-2.5">
-                      <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <Badge tone="neutral" mono>
-                          #{Number(chunk.chunk_index) + 1}
-                        </Badge>
-                        {chunk.block_type && chunk.block_type !== "paragraph" ? <Badge tone="info">{chunk.block_type}</Badge> : null}
-                        <Badge tone={chunk.has_embedding ? "ok" : "warn"}>{chunk.has_embedding ? "embedded" : "not embedded"}</Badge>
-                        <span className="font-mono text-muted">{fmtNumber(chunk.token_estimate)} tok</span>
-                        <span className="font-mono text-muted">{fmtNumber(chunk.char_count)} ch</span>
-                        <span className="ms-auto font-mono text-muted">{tokenEstimate(chunk.content)} est</span>
-                      </div>
-                      {chunk.heading_path ? (
-                        <p className="mb-1 truncate font-mono text-[10.5px] text-muted" title={chunk.heading_path}>
-                          {chunk.heading_path}
+                  {filtered.map((chunk) => {
+                    const isFocused = focusChunk !== null && Number(chunk.chunk_index) === focusChunk;
+                    return (
+                      <li
+                        key={chunk.id}
+                        ref={isFocused ? focusRef : null}
+                        className={cn(
+                          "rounded-xl border bg-surface p-2.5 transition-colors duration-500",
+                          isFocused
+                            ? "border-[color:var(--brand)] ring-1 ring-[color:color-mix(in_oklab,var(--brand)_45%,transparent)]"
+                            : "border-line",
+                        )}
+                      >
+                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <Badge tone={isFocused ? "brand" : "neutral"} mono>
+                            #{Number(chunk.chunk_index) + 1}
+                          </Badge>
+                          {isFocused ? <Badge tone="brand">matched</Badge> : null}
+                          {chunk.block_type && chunk.block_type !== "paragraph" ? <Badge tone="info">{chunk.block_type}</Badge> : null}
+                          <Badge tone={chunk.has_embedding ? "ok" : "warn"}>{chunk.has_embedding ? "embedded" : "not embedded"}</Badge>
+                          <span className="font-mono text-muted">{fmtNumber(chunk.token_estimate)} tok</span>
+                          <span className="font-mono text-muted">{fmtNumber(chunk.char_count)} ch</span>
+                          <span className="ms-auto font-mono text-muted">{tokenEstimate(chunk.content)} est</span>
+                        </div>
+                        {chunk.heading_path ? (
+                          <p className="mb-1 truncate font-mono text-[10.5px] text-muted" title={chunk.heading_path}>
+                            {chunk.heading_path}
+                          </p>
+                        ) : null}
+                        <p className="max-h-40 overflow-hidden text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-ink-soft">
+                          <Marked text={chunk.content ?? ""} term={term} />
                         </p>
-                      ) : null}
-                      <p className="max-h-40 overflow-hidden text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-ink-soft">
-                        <Marked text={chunk.content ?? ""} term={term} />
-                      </p>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </div>
@@ -436,14 +484,27 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
                   page {page} / {pages} · chunk {offset + 1}-{Math.min(offset + PAGE_SIZE, totalChunks)} of {fmtNumber(totalChunks)}
                 </span>
                 <div className="flex items-center gap-1">
-                  <Button size="sm" variant="ghost" disabled={offset === 0} onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={offset === 0}
+                    onClick={() => {
+                      const next = Math.max(0, offset - PAGE_SIZE);
+                      setOffset(next);
+                      setStoreOffset(next);
+                    }}
+                  >
                     Previous
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     disabled={offset + PAGE_SIZE >= totalChunks}
-                    onClick={() => setOffset((value) => Math.min(Math.max(0, totalChunks - PAGE_SIZE), value + PAGE_SIZE))}
+                    onClick={() => {
+                      const next = Math.min(Math.max(0, totalChunks - PAGE_SIZE), offset + PAGE_SIZE);
+                      setOffset(next);
+                      setStoreOffset(next);
+                    }}
                   >
                     Next
                   </Button>

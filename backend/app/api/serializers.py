@@ -50,10 +50,19 @@ def document_payload(
     }
 
 
-def job_payload(job: IngestionJob) -> dict[str, Any]:
+def job_payload(job: IngestionJob, *, document: Document | None = None) -> dict[str, Any]:
+    """
+    One ingestion job.
+
+    ``document`` is optional but strongly recommended: a job row on its own only
+    carries a UUID, and the dashboard then had to render "local" (the hostname
+    fallback) for every row because there was no title or URL to show. The
+    nested ``document_payload`` call passes ``job`` without ``document`` because
+    the document is already the outer object there.
+    """
     total = job.total_chunks or 0
     done = (job.embedded_chunks or 0) + (job.failed_chunks or 0)
-    return {
+    payload = {
         "id": job.id,
         "document_id": job.document_id,
         "status": job.status,
@@ -69,6 +78,11 @@ def job_payload(job: IngestionJob) -> dict[str, Any]:
         "options": job.options or {},
         "created_at": job.created_at,
     }
+    if document is not None:
+        payload["title"] = document.title
+        payload["url"] = document.url
+        payload["source"] = document.source
+    return payload
 
 
 def job_status_payload(job: IngestionJob) -> dict[str, Any]:

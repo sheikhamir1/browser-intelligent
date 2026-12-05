@@ -99,7 +99,10 @@ export function ThemeGrid() {
   const { theme, setTheme } = useTheme();
 
   return (
-    <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+    // 2 columns, not 3: there are five themes, so a 3-wide grid always leaves a
+    // ragged final row. Two columns gives 2+2+1, which at least keeps a consistent
+    // card width and pairs with the column the grid sits in.
+    <div className="grid gap-2.5 sm:grid-cols-2">
       {THEMES.map((option) => {
         const Icon = ICONS[option.icon] ?? Moon;
         const active = option.id === theme;

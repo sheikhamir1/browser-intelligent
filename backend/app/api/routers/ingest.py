@@ -247,18 +247,26 @@ def recent_jobs(
 ) -> dict[str, Any]:
     """Used by the dashboard's activity list."""
     from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
 
     from app.models import IngestionJob
 
     limit = max(1, min(limit, 100))
-    stmt = select(IngestionJob).order_by(IngestionJob.created_at.desc()).limit(limit)
+    # Eager-load the document: the feed shows a title and host per row, and
+    # without the join every row falls back to the same placeholder text.
+    stmt = (
+        select(IngestionJob)
+        .options(joinedload(IngestionJob.document))
+        .order_by(IngestionJob.created_at.desc())
+        .limit(limit)
+    )
     if status_filter:
         stmt = stmt.where(IngestionJob.status == status_filter)
     jobs = list(session.scalars(stmt).all())
     from app.api.serializers import job_payload
 
     return {
-        "items": [job_payload(job) for job in jobs],
+        "items": [job_payload(job, document=job.document) for job in jobs],
         "count": len(jobs),
         "max_html_chars": settings.max_html_chars,
     }

@@ -27,7 +27,7 @@ import { useNavigate } from "react-router-dom";
 import { Cpu, Database, Globe2, HardDriveDownload, RefreshCcw, Server, Sparkles, TriangleAlert } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
-import { Badge, Button } from "@/components/ui/Button.jsx";
+import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
 import { Card, CardBody, CardHeader } from "@/components/ui/Surfaces.jsx";
 import { Field, Input, Segmented, Switch } from "@/components/ui/Forms.jsx";
 import { errorMessage, useProviders, useSwitchProviders } from "@/hooks/queries.js";
@@ -205,16 +205,14 @@ export function ProviderMatrix() {
         title="Model providers"
         subtitle="Chat and embeddings are chosen separately, so a hosted model and a local one can be mixed. Switching applies to the running backend; .env is what makes it permanent."
         actions={
-          <Button
-            variant="ghost"
-            size="sm"
+          <IconButton
+            label="Re-probe providers"
+            size="icon-sm"
             onClick={() => providers.refetch()}
-            loading={providers.isFetching}
             title="Re-probe both arms (a live probe costs one model call)"
           >
-            <RefreshCcw className="size-3.5" aria-hidden />
-            Reprobe
-          </Button>
+            <RefreshCcw className="size-3.5" />
+          </IconButton>
         }
       />
       <CardBody className="space-y-4">

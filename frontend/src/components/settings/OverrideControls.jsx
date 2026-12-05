@@ -47,7 +47,7 @@ export function OverrideControls({ config, overrides = {}, onChange, onReset, sh
   return (
     <div className={dense ? "space-y-3" : "space-y-5"}>
       <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
-        <span className="font-semibold tracking-wide uppercase">Overrides</span>
+        <span className="text-[11px] font-semibold tracking-wide uppercase">Overrides</span>
         {activeCount ? <Badge tone="brand">{activeCount} active</Badge> : <Badge tone="neutral">none - using server defaults</Badge>}
         {onReset ? (
           <button
@@ -61,7 +61,7 @@ export function OverrideControls({ config, overrides = {}, onChange, onReset, sh
         ) : null}
       </div>
 
-      <section className={dense ? "grid gap-2.5 sm:grid-cols-2" : "grid gap-2.5 sm:grid-cols-2"}>
+      <section className="grid gap-2.5 sm:grid-cols-2">
         <Row configDefault={retrieval.top_k ?? 6} value={values.top_k} onRevert={() => onChange("top_k", undefined)}>
           <Slider
             label="Passages used (top_k)"
@@ -141,8 +141,8 @@ export function OverrideControls({ config, overrides = {}, onChange, onReset, sh
       </section>
 
       {showGeneration ? (
-        <section className="space-y-3">
-          <h3 className="text-[12px] font-semibold tracking-wide text-muted uppercase">Generation</h3>
+        <section className="space-y-3 border-t border-line pt-3">
+          <h3 className="text-[11px] font-semibold tracking-wide text-muted uppercase">Generation</h3>
           <div className="grid gap-2.5 sm:grid-cols-3">
             <Row configDefault={llm.temperature ?? 0.2} value={values.temperature} onRevert={() => onChange("temperature", undefined)}>
               <Slider

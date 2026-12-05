@@ -243,6 +243,13 @@ class TestIngestion:
         assert {"id", "status", "document_id", "total_chunks", "embedded_chunks", "percent"} <= set(
             latest.keys()
         )
+        # The dashboard feed shows a title and host per row. Before the document
+        # was joined into the query every row rendered the hostname fallback
+        # ("local"), so a title-less job payload is the regression to catch here.
+        assert {"title", "url", "source"} <= set(latest.keys())
+        assert latest["title"], "job rows must carry the document title"
+        titles = {job["title"] for job in jobs["items"]}
+        assert "Bulk A" in titles or "Bulk B" in titles, titles
         for job in jobs["items"]:
             wait_for_job(client, job["id"])
         assert all(

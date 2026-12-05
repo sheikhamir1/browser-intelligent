@@ -424,7 +424,19 @@ export function SearchPage() {
                         >
                           {hit.title}
                         </button>
-                        <span className="font-mono text-[11px] text-muted">chunk {Number(hit.chunk_index ?? 0) + 1}</span>
+                        {/* The chunk number is the most specific thing on this
+                            card, so it is a control in its own right: clicking it
+                            jumps straight to that chunk instead of making the
+                            user find it among 74 in the drawer. */}
+                        <button
+                          type="button"
+                          onClick={() => openAtChunk(hit.document_id, hit.chunk_index)}
+                          className="rounded-md px-1 py-0.5 font-mono text-[11px] text-muted transition-colors hover:bg-surface-3 hover:text-[color:var(--brand)]"
+                          title={`Open chunk ${Number(hit.chunk_index ?? 0) + 1} in the document`}
+                          aria-label={`Open chunk ${Number(hit.chunk_index ?? 0) + 1}`}
+                        >
+                          chunk {Number(hit.chunk_index ?? 0) + 1}
+                        </button>
                         <MatchBadges matchedBy={hit.matched_by} />
                       </div>
 
