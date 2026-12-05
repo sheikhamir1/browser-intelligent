@@ -364,7 +364,8 @@ export function ProviderMatrix() {
         {/* ------------------------------------------- re-index notice + apply */}
         {stale > 0 || unknown > 0 ? (
           <div className="rounded-xl border border-[color:color-mix(in_oklab,var(--warn)_35%,transparent)] bg-[color:var(--warn-soft)] px-3 py-2.5">
-            <div className="flex items-start gap-2">
+            {/* Icon, message and button all on one horizontal row. */}
+            <div className="flex flex-nowrap items-center gap-2 min-w-0">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[color:var(--warn)]" aria-hidden />
               <p className="min-w-0 text-[12.5px] leading-relaxed text-ink-soft">
                 {stale > 0 ? (
@@ -381,22 +382,22 @@ export function ProviderMatrix() {
                 )}{" "}
                 Re-indexing reuses the stored text and only re-runs the embedding step.
               </p>
-            </div>
-            <div className="mt-2.5 flex justify-end gap-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => navigate("/library")}
-                title="Open the library and select all to re-index"
-              >
-                <HardDriveDownload className="size-3.5" aria-hidden />
-                Go to Library
-              </Button>
+              <div className="ms-auto flex shrink-0 flex-nowrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => navigate("/library")}
+                  title="Open the library and select all to re-index"
+                >
+                  <HardDriveDownload className="size-3.5" aria-hidden />
+                  Go to Library
+                </Button>
+              </div>
             </div>
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+        <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
           <div className="min-w-[16rem] flex-1">
             <Switch
               label="Refuse the switch if the provider is not ready"
@@ -405,7 +406,7 @@ export function ProviderMatrix() {
               onCheckedChange={setRequireReady}
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-nowrap">
             {hasChanges ? (
               <Badge tone="info">
                 <Cpu className="size-3" aria-hidden />
