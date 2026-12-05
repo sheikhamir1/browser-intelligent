@@ -28,7 +28,7 @@ import { Cpu, Database, HardDriveDownload, RefreshCcw, Send, Server, Sparkles, T
 
 import { cn } from "@/lib/format.js";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
-import { Card, CardBody, CardHeader } from "@/components/ui/Surfaces.jsx";
+import { Card, CardBody, CardHeader, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
 import { Field, Input, Segmented, Switch } from "@/components/ui/Forms.jsx";
 import { errorMessage, useProviders, useReindexMany, useSwitchProviders } from "@/hooks/queries.js";
 
@@ -198,23 +198,54 @@ export function ProviderMatrix() {
   const stale = data?.corpus?.stale ?? 0;
   const unknown = data?.corpus?.unknown ?? 0;
 
+  const header = (
+    <CardHeader
+      icon={<Server className="size-4" aria-hidden />}
+      title="Model providers"
+      subtitle="Chat and embeddings are chosen separately, so a hosted model and a local one can be mixed. Switching applies to the running backend; .env is what makes it permanent."
+      actions={
+        <IconButton
+          label="Re-probe providers"
+          size="icon-sm"
+          onClick={() => providers.refetch()}
+          title="Re-probe both arms (a live probe costs one model call)"
+        >
+          <RefreshCcw className="size-3.5" />
+        </IconButton>
+      }
+    />
+  );
+
+  // Loading / first-load error states (U-UX-03): skeleton, not defaulted
+  // controls pretending to be real provider state.
+  if (providers.isLoading) {
+    return (
+      <Card>
+        {header}
+        <CardBody>
+          <SkeletonRows rows={4} />
+        </CardBody>
+      </Card>
+    );
+  }
+  if (providers.isError && !data) {
+    return (
+      <Card>
+        {header}
+        <CardBody>
+          <ErrorState
+            title="Could not load providers"
+            error={errorMessage(providers.error)}
+            onRetry={() => providers.refetch()}
+          />
+        </CardBody>
+      </Card>
+    );
+  }
+
   return (
     <Card>
-      <CardHeader
-        icon={<Server className="size-4" aria-hidden />}
-        title="Model providers"
-        subtitle="Chat and embeddings are chosen separately, so a hosted model and a local one can be mixed. Switching applies to the running backend; .env is what makes it permanent."
-        actions={
-          <IconButton
-            label="Re-probe providers"
-            size="icon-sm"
-            onClick={() => providers.refetch()}
-            title="Re-probe both arms (a live probe costs one model call)"
-          >
-            <RefreshCcw className="size-3.5" />
-          </IconButton>
-        }
-      />
+      {header}
       <CardBody className="space-y-4">
         {providers.isError ? (
           <p className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px] text-muted">

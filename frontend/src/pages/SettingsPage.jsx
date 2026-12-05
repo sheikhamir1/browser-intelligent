@@ -26,7 +26,7 @@ import { Activity, CheckCircle2, ChevronRight, CircleDashed, ExternalLink, Loade
 
 import { API_BASE, chatApi, healthApi, searchApi, statsApi } from "@/lib/api.js";
 import { cn, duration } from "@/lib/format.js";
-import { Button } from "@/components/ui/Button.jsx";import { Card, CardBody, CardHeader } from "@/components/ui/Surfaces.jsx";
+import { Button } from "@/components/ui/Button.jsx";import { Card, CardBody, CardHeader, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
 import { Field, Input, Slider, Switch } from "@/components/ui/Forms.jsx";
 import { Kbd } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
@@ -376,23 +376,35 @@ export function SettingsPage() {
                 }
               />
               <CardBody>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
-                  {SERVER_DEFAULTS.map(({ label, key, env }) => {
-                    const value = key.reduce((node, part) => node?.[part], config.data);
-                    return (
-                      <div key={label} className="min-w-0" title={`.env: ${env}`}>
-                        <dt className="text-[10.5px] font-semibold tracking-wide text-muted uppercase">{label}</dt>
-                        <dd className="mt-0.5 truncate font-mono text-[12.5px] text-ink">
-                          {value === undefined || value === null || value === "" ? "-" : String(value)}
-                        </dd>
-                      </div>
-                    );
-                  })}
-                </dl>
-                <p className="mt-3 flex items-center gap-1.5 border-t border-line pt-2.5 text-[11.5px] text-muted">
-                  <Activity className="size-3.5 shrink-0" aria-hidden />
-                  Hover any value to see the environment variable that sets it.
-                </p>
+                {config.isLoading ? (
+                  <SkeletonRows rows={3} />
+                ) : config.isError ? (
+                  <ErrorState
+                    title="Could not load server defaults"
+                    error={errorMessage(config.error)}
+                    onRetry={() => config.refetch()}
+                  />
+                ) : (
+                  <>
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                      {SERVER_DEFAULTS.map(({ label, key, env }) => {
+                        const value = key.reduce((node, part) => node?.[part], config.data);
+                        return (
+                          <div key={label} className="min-w-0" title={`.env: ${env}`}>
+                            <dt className="text-[10.5px] font-semibold tracking-wide text-muted uppercase">{label}</dt>
+                            <dd className="mt-0.5 truncate font-mono text-[12.5px] text-ink">
+                              {value === undefined || value === null || value === "" ? "-" : String(value)}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                    <p className="mt-3 flex items-center gap-1.5 border-t border-line pt-2.5 text-[11.5px] text-muted">
+                      <Activity className="size-3.5 shrink-0" aria-hidden />
+                      Hover any value to see the environment variable that sets it.
+                    </p>
+                  </>
+                )}
               </CardBody>
             </Card>
           </div>

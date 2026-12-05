@@ -24,7 +24,7 @@ import { BookOpen, Cpu, Database, Layers, RefreshCcw, TriangleAlert } from "luci
 
 import { cn } from "@/lib/format.js";
 import { Badge, Button } from "@/components/ui/Button.jsx";
-import { Card, CardBody, CardHeader } from "@/components/ui/Surfaces.jsx";
+import { Card, CardBody, CardHeader, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
 import { errorMessage, useModelCatalog } from "@/hooks/queries.js";
 import { useSettings } from "@/store/settingsStore.js";
 
@@ -97,22 +97,50 @@ export function ModelPicker() {
     ? ((reranker.options ?? []).find((option) => option.id && option.id === reranker.current) ?? { label: reranker.current })
     : null;
 
+  const header = (
+    <CardHeader
+      title="Models"
+      subtitle="Pick the model that answers each question. The embedding and reranker models come from the backend's environment and are shown read-only."
+      actions={
+        <div className="flex items-center gap-1">
+          <Button size="sm" variant="ghost" icon={<BookOpen className="size-3.5" aria-hidden />} onClick={() => navigate("/docs?doc=MODELS.md")}>
+            Supported models
+          </Button>
+          <Button size="sm" variant="ghost" icon={<RefreshCcw className={cn("size-3.5", catalog.isFetching && "animate-spin")} aria-hidden />} onClick={() => catalog.refetch()}>
+            Refresh
+          </Button>
+        </div>
+      }
+    />
+  );
+
+  // Loading / first-load error states (U-UX-03): the catalog probes Ollama
+  // live, so it is the slowest query on this screen - skeleton, not empty
+  // sections pretending there are no models.
+  if (catalog.isLoading) {
+    return (
+      <Card>
+        {header}
+        <CardBody>
+          <SkeletonRows rows={4} />
+        </CardBody>
+      </Card>
+    );
+  }
+  if (catalog.error && !catalog.data) {
+    return (
+      <Card>
+        {header}
+        <CardBody>
+          <ErrorState title="Could not load models" error={errorMessage(catalog.error)} onRetry={() => catalog.refetch()} />
+        </CardBody>
+      </Card>
+    );
+  }
+
   return (
     <Card>
-      <CardHeader
-        title="Models"
-        subtitle="Pick the model that answers each question. The embedding and reranker models come from the backend's environment and are shown read-only."
-        actions={
-          <div className="flex items-center gap-1">
-            <Button size="sm" variant="ghost" icon={<BookOpen className="size-3.5" aria-hidden />} onClick={() => navigate("/docs?doc=MODELS.md")}>
-              Supported models
-            </Button>
-            <Button size="sm" variant="ghost" icon={<RefreshCcw className={cn("size-3.5", catalog.isFetching && "animate-spin")} aria-hidden />} onClick={() => catalog.refetch()}>
-              Refresh
-            </Button>
-          </div>
-        }
-      />
+      {header}
       <CardBody className="space-y-5">
         {catalog.error ? <p className="text-[12.5px] text-[color:var(--danger)]">{errorMessage(catalog.error)}</p> : null}
 

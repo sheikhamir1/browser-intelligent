@@ -37,6 +37,7 @@ import { queryKeys } from "@/lib/queryClient.js";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from "@/components/ui/Overlays.jsx";
+import { ErrorState } from "@/components/ui/Surfaces.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { ChatWindow } from "@/components/chat/ChatWindow.jsx";
 import { Composer, clearDraft } from "@/components/chat/Composer.jsx";
@@ -46,6 +47,7 @@ import { RetrievalPanel } from "@/components/chat/RetrievalPanel.jsx";
 import { useChatStream } from "@/hooks/useChatStream.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import {
+  errorMessage,
   useClearConversation,
   useConfig,
   useConversation,
@@ -381,7 +383,16 @@ export function ChatPage() {
           </div>
         ) : null}
 
-        <ChatWindow
+        {conversationId && conversation.isError ? (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <ErrorState
+              title="Could not load this conversation"
+              error={errorMessage(conversation.error)}
+              onRetry={() => conversation.refetch()}
+            />
+          </div>
+        ) : (
+          <ChatWindow
           threadKey={conversationId ?? "scratch"}
           messages={messages}
           phase={stream.phase}
@@ -408,7 +419,8 @@ export function ChatPage() {
               </div>
             ) : null
           }
-        />
+          />
+        )}
 
         <Composer
           conversationId={conversationId}

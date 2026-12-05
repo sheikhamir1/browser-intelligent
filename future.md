@@ -162,7 +162,7 @@ still scoped RAG.
    `docker-compose.prod.yml`). **Resume:** none — done.
 5. **Then the roadmap below**, in this order: ~~F-UX-02 global search~~ **(DONE 2026-12-05 — the
    command palette server-searches documents + conversations in one box)**, ~~U-UX-01 first-run onboarding~~ **(DONE 2026-12-05 — 4-step setup wizard, auto-opens on an empty library, reopenable from Home)**, ~~U-DATA-05 + U-ING-05 bulk re-index with progress~~ **(DONE 2026-12-05 — one bulk
-   call for the selection / whole corpus, confirm-first, jobs-pill progress)**, ~~U-DATA-03 + U-UX-07 soft-delete + undo toast~~ **(DONE 2026-12-06 — Trash with restore/permanent + Undo toast)**, **U-UX-03 + U-UX-04
+   call for the selection / whole corpus, confirm-first, jobs-pill progress)**, ~~U-DATA-03 + U-UX-07 soft-delete + undo toast~~ **(DONE 2026-12-06 — Trash with restore/permanent + Undo toast)**, ~~U-UX-03 state audit~~ **(DONE 2026-12-06 — Settings/Chat skeleton+error gaps fixed)**, **U-UX-04
    state/a11y audits**, then Phase 2 (U-RAG-02 multilingual FTS, U-ING-01 PDF ingestion,
    U-TEST-02 Playwright E2E).
 
@@ -368,8 +368,13 @@ Everything else is normal product improvement.
 - [ ] **U-UX-02 — Offline/lexical embeddings warning is log-only.** Show a persistent banner:
       "Offline embeddings active — retrieval is keyword-based; answers are weaker."
       **P1 · S · Phase 1.**
-- [ ] **U-UX-03 — State audit.** Every screen has skeleton/empty/error/retry (Library, Chat,
-      Search, Dashboard, Settings). **P1 · M · Phase 1.**
+- [x] **U-UX-03 — State audit.** *Done 2026-12-06 — audited Library/Chat/Search/Dashboard/
+      Settings/Docs/Home + preview drawer; Library/Search/Dashboard/Docs/drawer/rail already
+      had skeleton+empty+error/retry. Gaps fixed: ProviderMatrix & ModelPicker now skeleton
+      while loading and ErrorState+retry on first-load failure (were defaulted controls /
+      bare error text); Chat shows ErrorState+retry when a conversation fails to load
+      (was misleading empty starters); Settings server-defaults skeleton/error/retry.*
+      **P1 · M · Phase 1.**
 - [x] **U-UX-04 — Accessibility pass.** *Partially done 2026-12-04 (THEME-01..04, VIS-02).*
       Reduced-motion is now honoured by every decorative animation (aurora, hero glows, entrance
       rises, sheen, nav indicator) through one consolidated rule; the theme picker is a real

@@ -11,7 +11,7 @@
  *    mixed. Both states are invisible in the answer quality until retrieval
  *    quietly degrades, so the UI has to say them out loud.
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 
 import { ProviderMatrix, buildPatch, suggestionsFor } from "@/components/settings/ProviderMatrix.jsx";
@@ -58,7 +58,14 @@ vi.mock("@/hooks/queries.js", async () => {
   const actual = await vi.importActual("@/hooks/queries.js");
   return {
     ...actual,
-    useProviders: () => ({ data: hooks.data, isError: false, error: null, isFetching: false, refetch: vi.fn() }),
+    useProviders: () => ({
+      data: hooks.data,
+      isLoading: hooks.isLoading ?? false,
+      isError: hooks.isError ?? false,
+      error: hooks.error ?? null,
+      isFetching: false,
+      refetch: hooks.refetch ?? vi.fn(),
+    }),
     useSwitchProviders: () => ({ mutateAsync: hooks.mutateAsync, isPending: false }),
   };
 });
@@ -112,6 +119,13 @@ describe("suggestionsFor", () => {
 });
 
 describe("<ProviderMatrix />", () => {
+  beforeEach(() => {
+    hooks.isLoading = false;
+    hooks.isError = false;
+    hooks.error = null;
+    hooks.refetch = vi.fn();
+  });
+
   it("names both arms and shows the daemon's own words when it is unreachable", () => {
     render();
     expect(screen.getByText(/ollama · llama3.1:8b/i)).toBeInTheDocument();
@@ -148,5 +162,27 @@ describe("<ProviderMatrix />", () => {
     render();
     const strict = screen.getByRole("switch", { name: /Refuse the switch if the provider is not ready/i });
     expect(strict).toHaveAttribute("data-state", "checked");
+  });
+
+  it("shows skeleton rows while providers load, not defaulted controls (U-UX-03)", () => {
+    hooks.isLoading = true;
+    const saved = hooks.data;
+    hooks.data = undefined;
+    const { container } = render();
+    expect(container.querySelectorAll(".skeleton").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Answers \(chat\)/)).not.toBeInTheDocument();
+    hooks.data = saved;
+  });
+
+  it("shows an error state with retry when providers fail to load (U-UX-03)", async () => {
+    const saved = hooks.data;
+    hooks.data = undefined;
+    hooks.isError = true;
+    hooks.error = new Error("backend unreachable");
+    render();
+    expect(await screen.findByText(/Could not load providers/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Try again/i }));
+    expect(hooks.refetch).toHaveBeenCalled();
+    hooks.data = saved;
   });
 });
