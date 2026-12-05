@@ -24,7 +24,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Cpu, Database, Globe2, HardDriveDownload, RefreshCcw, Server, Sparkles, TriangleAlert } from "lucide-react";
+import { Cpu, Database, HardDriveDownload, RefreshCcw, Send, Server, Sparkles, TriangleAlert } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
@@ -363,27 +363,36 @@ export function ProviderMatrix() {
 
         {/* ------------------------------------------- re-index notice + apply */}
         {stale > 0 || unknown > 0 ? (
-          <div className="flex flex-wrap items-start gap-2 rounded-xl border border-[color:color-mix(in_oklab,var(--warn)_35%,transparent)] bg-[color:var(--warn-soft)] px-3 py-2.5">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[color:var(--warn)]" aria-hidden />
-            <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink-soft">
-              {stale > 0 ? (
-                <>
-                  <strong className="font-semibold">{stale}</strong> document{stale === 1 ? "" : "s"} were embedded with a
-                  different model. Their vectors are not comparable with the current provider&apos;s, so retrieval over them will
-                  be quietly wrong.
-                </>
-              ) : (
-                <>
-                  <strong className="font-semibold">{unknown}</strong> document{unknown === 1 ? "" : "s"} were indexed before
-                  embedding provenance was recorded, so their vector space is unknown.
-                </>
-              )}{" "}
-              Re-indexing reuses the stored text and only re-runs the embedding step.
-            </p>
-            <Button variant="secondary" size="sm" onClick={() => navigate("/library")} title="Open the library and select all to re-index">
-              <HardDriveDownload className="size-3.5" aria-hidden />
-              Go to Library
-            </Button>
+          <div className="rounded-xl border border-[color:color-mix(in_oklab,var(--warn)_35%,transparent)] bg-[color:var(--warn-soft)] px-3 py-2.5">
+            <div className="flex items-start gap-2">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[color:var(--warn)]" aria-hidden />
+              <p className="min-w-0 text-[12.5px] leading-relaxed text-ink-soft">
+                {stale > 0 ? (
+                  <>
+                    <strong className="font-semibold">{stale}</strong> document{stale === 1 ? "" : "s"} were embedded with a
+                    different model. Their vectors are not comparable with the current provider&apos;s, so retrieval over them will
+                    be quietly wrong.
+                  </>
+                ) : (
+                  <>
+                    <strong className="font-semibold">{unknown}</strong> document{unknown === 1 ? "" : "s"} were indexed before
+                    embedding provenance was recorded, so their vector space is unknown.
+                  </>
+                )}{" "}
+                Re-indexing reuses the stored text and only re-runs the embedding step.
+              </p>
+            </div>
+            <div className="mt-2.5 flex justify-end gap-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => navigate("/library")}
+                title="Open the library and select all to re-index"
+              >
+                <HardDriveDownload className="size-3.5" aria-hidden />
+                Go to Library
+              </Button>
+            </div>
           </div>
         ) : null}
 
@@ -404,7 +413,7 @@ export function ProviderMatrix() {
               </Badge>
             ) : null}
             <Button variant="primary" size="sm" onClick={apply} disabled={!hasChanges} loading={switchProviders.isPending}>
-              <Globe2 className="size-3.5" aria-hidden />
+              <Send className="size-3.5" aria-hidden />
               Apply to this process
             </Button>
           </div>
