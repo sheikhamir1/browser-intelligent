@@ -8,11 +8,11 @@
  * embedding refreshes the table, the stat tiles and the sidebar list from one
  * place, instead of every component remembering to poll.
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toastError, toastInfo, toastSuccess, toastWarning, toastWithUndo } from "@/lib/toast.js";
 
-import { ApiError, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, providersApi, statsApi } from "@/lib/api.js";
+import { ApiError, apiUrl, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, providersApi, statsApi } from "@/lib/api.js";
 import { STALE, queryKeys } from "@/lib/queryClient.js";
 import { useSettings } from "@/store/settingsStore.js";
 
@@ -118,12 +118,12 @@ export function useSwitchProviders() {
       client.invalidateQueries({ queryKey: queryKeys.stats });
       client.invalidateQueries({ queryKey: ["documents"] });
       const warnings = data?.warnings ?? [];
-      if (warnings.length) toast.warning(`Switched, with ${warnings.length} warning(s): ${warnings[0]}`, { duration: 9000 });
-      else toast.success(`Providers applied: ${data?.chat?.provider ?? "?"} answers, ${data?.embedding?.provider ?? "?"} vectors`);
+      if (warnings.length) toastWarning(`Switched, with ${warnings.length} warning(s): ${warnings[0]}`, { duration: 9000 });
+      else toastSuccess(`Providers applied: ${data?.chat?.provider ?? "?"} answers, ${data?.embedding?.provider ?? "?"} vectors`);
     },
     // A refused switch (409) must be as informative as a successful one: the API
     // body already contains the daemon's model list and the exact fix command.
-    onError: (error) => toast.error(`Could not switch providers: ${errorMessage(error)}`, { duration: 10_000 }),
+    onError: (error) => toastError(`Could not switch providers: ${errorMessage(error)}`, { duration: 10_000 }),
   });
 }
 
@@ -199,7 +199,7 @@ export function useUpdateTags() {
   return useMutation({
     mutationFn: ({ id, tags }) => documentsApi.update(id, { tags }),
     onSuccess: (_data, { id }) => invalidate(id),
-    onError: (error) => toast.error(`Could not save tags: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Could not save tags: ${errorMessage(error)}`),
   });
 }
 
@@ -226,33 +226,26 @@ export function useDeleteDocuments() {
       const failed = result?.failed?.length ?? 0;
       const noun = (count) => `${count} document${count === 1 ? "" : "s"}`;
       if (!deleted) {
-        toast.error("Nothing was deleted");
+        toastError("Nothing was deleted");
       } else if (result.permanent) {
-        if (failed) toast.warning(`${noun(deleted)} permanently deleted, ${failed} could not be removed`);
-        else toast.success(`${noun(deleted)} permanently deleted`);
+        if (failed) toastWarning(`${noun(deleted)} permanently deleted, ${failed} could not be removed`);
+        else toastSuccess(`${noun(deleted)} permanently deleted`);
       } else if (failed) {
-        toast.warning(`${noun(deleted)} moved to Trash, ${failed} could not be removed`);
+        toastWarning(`${noun(deleted)} moved to Trash, ${failed} could not be removed`);
       } else {
-        toast.success(`${noun(deleted)} moved to Trash`, {
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void (async () => {
-                try {
-                  await documentsApi.restoreMany(result.deleted);
-                  invalidate();
-                  toast.success("Restored");
-                } catch (error) {
-                  toast.error(`Could not restore: ${errorMessage(error)}`);
-                }
-              })();
-            },
-          },
+        toastWithUndo(`${noun(deleted)} moved to Trash`, async () => {
+          try {
+            await documentsApi.restoreMany(result.deleted);
+            invalidate();
+            toastSuccess("Restored");
+          } catch (error) {
+            toastError(`Could not restore: ${errorMessage(error)}`);
+          }
         });
       }
       invalidate();
     },
-    onError: (error) => toast.error(`Delete failed: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Delete failed: ${errorMessage(error)}`),
   });
 }
 
@@ -264,10 +257,10 @@ export function useRestoreDocuments() {
     onSuccess: (result) => {
       const restored = result?.restored?.length ?? 0;
       invalidate();
-      if (restored) toast.success(`${restored} document${restored === 1 ? "" : "s"} restored`);
-      else toast.warning("Nothing was restored");
+      if (restored) toastSuccess(`${restored} document${restored === 1 ? "" : "s"} restored`);
+      else toastWarning("Nothing was restored");
     },
-    onError: (error) => toast.error(`Restore failed: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Restore failed: ${errorMessage(error)}`),
   });
 }
 
@@ -281,9 +274,9 @@ export function useReindexDocument() {
     mutationFn: (id) => documentsApi.reindex(id),
     onSuccess: (result, id) => {
       invalidate(id);
-      toast.info(result?.job_id ? "Re-index queued - watch the Jobs panel" : "Re-index queued");
+      toastInfo(result?.job_id ? "Re-index queued - watch the Jobs panel" : "Re-index queued");
     },
-    onError: (error) => toast.error(`Re-index failed: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Re-index failed: ${errorMessage(error)}`),
   });
 }
 
@@ -302,10 +295,10 @@ export function useReindexMany() {
       const scheduled = result?.scheduled ?? 0;
       const failed = result?.failed?.length ?? 0;
       invalidate();
-      if (!scheduled) toast.warning("Nothing was re-indexed");
-      else if (failed) toast.warning(`Re-indexing ${scheduled} document(s) - ${failed} could not be queued`);
+      if (!scheduled) toastWarning("Nothing was re-indexed");
+      else if (failed) toastWarning(`Re-indexing ${scheduled} document(s) - ${failed} could not be queued`);
     },
-    onError: (error) => toast.error(`Re-index failed: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Re-index failed: ${errorMessage(error)}`),
   });
 }
 
@@ -335,6 +328,49 @@ export function useJobWatcher(jobs = {}) {
   const ids = Object.keys(jobs);
   const key = ids.slice().sort().join(",");
   const client = useQueryClient();
+  const [streamProgress, setStreamProgress] = useState(null);
+  const [streamLive, setStreamLive] = useState(false);
+
+  // Live stream first (U-ING-04): one SSE connection replaces per-job polling
+  // while it is healthy; any stream failure falls back to the polling query
+  // below. EventSource reconnects natively, flipping streamLive back on.
+  useEffect(() => {
+    if (!ids.length || typeof EventSource === "undefined") return undefined;
+    const source = new EventSource(apiUrl("/api/ingest/jobs/stream?limit=100"));
+    source.onmessage = (event) => {
+      try {
+        const snapshot = JSON.parse(event.data);
+        const map = {};
+        for (const item of snapshot.items ?? []) {
+          if (item?.id && ids.includes(item.id)) {
+            map[item.id] = {
+              ...item,
+              job_id: item.id,
+              progress: {
+                total: item.total_chunks ?? 0,
+                embedded: item.embedded_chunks ?? 0,
+                failed: item.failed_chunks ?? 0,
+                percent: item.percent ?? 0,
+              },
+            };
+          }
+        }
+        setStreamProgress(map);
+        setStreamLive(true);
+      } catch {
+        // Partial frame: keep the last good state (polling covers gaps).
+      }
+    };
+    source.onerror = () => setStreamLive(false);
+    return () => {
+      source.close();
+      setStreamLive(false);
+      setStreamProgress(null);
+    };
+    // `key` captures the watched id set; `ids` is derived from it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
   const query = useQuery({
     queryKey: ["ingest", "watch", key],
     queryFn: async () =>
@@ -352,13 +388,17 @@ export function useJobWatcher(jobs = {}) {
       ),
     enabled: ids.length > 0,
     refetchInterval: (state) =>
-      ids.some((id) => isJobActive(state.state.data?.[id]?.status))
-        ? Math.max(1000, useSettings.getState().jobPollMs || 2500)
-        : false,
+      streamLive
+        ? false
+        : ids.some((id) => isJobActive(state.state.data?.[id]?.status))
+          ? Math.max(1000, useSettings.getState().jobPollMs || 2500)
+          : false,
   });
 
+  const progress = streamLive && streamProgress ? streamProgress : (query.data ?? {});
+
   // Once nothing is active any more, the corpus views must show the new counts.
-  const terminal = ids.length > 0 && ids.every((id) => !isJobActive(query.data?.[id]?.status));
+  const terminal = ids.length > 0 && ids.every((id) => !isJobActive(progress?.[id]?.status));
   useEffect(() => {
     if (terminal) {
       client.invalidateQueries({ queryKey: ["documents"] });
@@ -367,7 +407,7 @@ export function useJobWatcher(jobs = {}) {
     }
   }, [terminal, client]);
 
-  return { ...query, progress: query.data ?? {}, hasActive: ids.some((id) => isJobActive(query.data?.[id]?.status)) };
+  return { ...query, progress, hasActive: ids.some((id) => isJobActive(progress?.[id]?.status)) };
 }
 
 // --------------------------------------------------------------------------- //
@@ -443,7 +483,7 @@ export function usePatchConversation(id) {
       client.setQueryData(queryKeys.conversation(id), data);
       client.invalidateQueries({ queryKey: ["conversations"] });
     },
-    onError: (error) => toast.error(`Could not update the thread: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Could not update the thread: ${errorMessage(error)}`),
   });
 }
 
@@ -454,9 +494,9 @@ export function useDeleteConversation() {
     onSuccess: (_data, id) => {
       client.removeQueries({ queryKey: queryKeys.messages(id) });
       client.invalidateQueries({ queryKey: ["conversations"] });
-      toast.success("Conversation deleted");
+      toastSuccess("Conversation deleted");
     },
-    onError: (error) => toast.error(`Delete failed: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Delete failed: ${errorMessage(error)}`),
   });
 }
 
@@ -468,9 +508,9 @@ export function useClearConversation(id) {
     onSuccess: () => {
       client.setQueryData(queryKeys.messages(id), { items: [], conversation: null, count: 0 });
       client.invalidateQueries({ queryKey: ["conversations"] });
-      toast.success("Thread cleared");
+      toastSuccess("Thread cleared");
     },
-    onError: (error) => toast.error(`Could not clear the thread: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Could not clear the thread: ${errorMessage(error)}`),
   });
 }
 
@@ -483,6 +523,6 @@ export function useRegenerateTitle(id) {
       client.setQueryData(queryKeys.conversation(id), (previous) => ({ ...(previous ?? {}), ...data }));
       client.invalidateQueries({ queryKey: ["conversations"] });
     },
-    onError: (error) => toast.error(`Could not retitle: ${errorMessage(error)}`),
+    onError: (error) => toastError(`Could not retitle: ${errorMessage(error)}`),
   });
 }

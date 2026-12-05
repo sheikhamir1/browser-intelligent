@@ -7,12 +7,22 @@
  * that opened it). jsdom's matchMedia stub reports "not desktop", so the
  * mobile tree is what renders here.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import App from "@/App.jsx";
 import { renderWithProviders } from "@/test/utils.jsx";
+
+// The shell swaps to the offline page when health fails (U-UX-06); these tests
+// exercise the healthy shell, so the probe answers OK.
+vi.mock("@/lib/api.js", async () => {
+  const actual = await vi.importActual("@/lib/api.js");
+  return {
+    ...actual,
+    healthApi: { ...actual.healthApi, check: vi.fn(async () => ({ status: "ok", checks: {} })) },
+  };
+});
 
 describe("App shell (U-UX-04)", () => {
   it("exposes a skip link targeting the main landmark", async () => {

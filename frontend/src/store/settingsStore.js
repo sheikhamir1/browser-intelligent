@@ -66,6 +66,8 @@ const initialState = {
   showHistoryPanel: true,
   /** Adaptive RAG: let the model decide whether to retrieve, answer directly, or ask back. */
   adaptiveRouting: true,
+  /** UI language for the shell chrome (lib/i18n.js); persisted with the rest. */
+  locale: "en",
 };
 
 export const useSettings = create(
@@ -79,6 +81,7 @@ export const useSettings = create(
       setShowHistoryPanel: (value) => set({ showHistoryPanel: value }),
       setJobPollMs: (value) => set({ jobPollMs: value }),
       setAdaptiveRouting: (value) => set({ adaptiveRouting: value }),
+      setLocale: (value) => set({ locale: value === "ar" ? "ar" : "en" }),
 
       /** Set one override; `null`/`undefined` removes it (back to server default). */
       setOverride(key, value) {

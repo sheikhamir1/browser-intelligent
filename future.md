@@ -163,8 +163,14 @@ still scoped RAG.
 5. **Then the roadmap below**, in this order: ~~F-UX-02 global search~~ **(DONE 2026-12-05 — the
    command palette server-searches documents + conversations in one box)**, ~~U-UX-01 first-run onboarding~~ **(DONE 2026-12-05 — 4-step setup wizard, auto-opens on an empty library, reopenable from Home)**, ~~U-DATA-05 + U-ING-05 bulk re-index with progress~~ **(DONE 2026-12-05 — one bulk
    call for the selection / whole corpus, confirm-first, jobs-pill progress)**, ~~U-DATA-03 + U-UX-07 soft-delete + undo toast~~ **(DONE 2026-12-06 — Trash with restore/permanent + Undo toast)**, ~~U-UX-03 state audit~~ **(DONE 2026-12-06 — Settings/Chat skeleton+error gaps fixed)**, ~~U-UX-04 a11y audits~~ **(DONE 2026-12-06 — skip link, mobile nav dialog trap/Esc/focus-return, drawer-tab arrows)**,
-   then Phase 2 (U-RAG-02 multilingual FTS, U-ING-01 PDF ingestion,
-   U-TEST-02 Playwright E2E).
+   then the approved implementation scope (user decisions 2026-12-06): Phase-1 stragglers in
+   order (~~U-UX-02~~ DONE 2026-12-06 → ~~U-UX-06~~ DONE 2026-12-06 → ~~U-UX-08~~ DONE 2026-12-06 → ~~U-UX-09~~ DONE 2026-12-06 → ~~U-UX-10~~ DONE 2026-12-06 → ~~U-UX-11~~ DONE 2026-12-06), then Ingestion
+   (~~U-ING-02~~ DONE 2026-12-06 → ~~U-ING-03~~ DONE 2026-12-06 → ~~U-ING-04~~ DONE 2026-12-06). Security (U-SEC-*), Data (U-DATA-01/04/06/07/08),
+   Architecture (U-ARCH-01..04), RAG quality (U-RAG-03/04/05), UX polish (U-UX-12/13/15/16/17/18),
+   Ops/testing (U-OPS-01/02/03, U-TEST-01, U-TEST-03) and Extension/docs (U-EXT-01..04,
+   U-DOC-01..04) were explained 2026-12-06 and await per-item go/no-go. DROPPED by user
+   decision 2026-12-06: U-RAG-02 (multilingual FTS — English RAG is sufficient), U-ING-01
+   (PDF/Office ingestion), U-TEST-02 (Playwright E2E).
 
 **Port reference (corrected 2026-12-02):** dev frontend **5174** in Docker / **5173** native ·
 API **8001** · prod nginx **3000** (prod only) · Postgres **5434** (Docker, never published on
@@ -328,7 +334,7 @@ Everything else is normal product improvement.
 - [x] **U-RAG-01 — Optional local cross-encoder reranker.** Shipped (tracker RER-00/01/02):
       `ms-marco-MiniLM-L12-v2` in `reranker_models/`, preferred by `retrieve()` when
       `RERANKER_MODEL_PATH` is set; weights git-ignored. **P1 · M · Phase 3.**
-- [ ] **U-RAG-02 — Keyword arm is English-hardcoded.** `to_tsvector('english')` + English
+- [ ] **U-RAG-02 — Keyword arm is English-hardcoded. DROPPED 2026-12-06 (user decision: English RAG is sufficient for this deployment).** `to_tsvector('english')` + English
       stopwords. Add language-aware FTS and a `simple`/trigram fallback so Arabic/Urdu/Chinese
       keyword search works. **P1 · L · Phase 2.**
 - [ ] **U-RAG-03 — Surface weak answers.** When the similarity floor kills all hits, the code
@@ -345,15 +351,15 @@ Everything else is normal product improvement.
 
 ## A5. Ingestion coverage
 
-- [ ] **U-ING-01 — PDF / Office ingestion.** `/api/ingest/url` rejects non-HTML and the
+- [ ] **U-ING-01 — PDF / Office ingestion. DROPPED 2026-12-06 (user decision).** `/api/ingest/url` rejects non-HTML and the
       extension can't read PDF viewers. Add file upload + PDF/Office text extraction.
       **P1 · L · Phase 2.**
-- [ ] **U-ING-02 — JS-rendered / SPA / login pages** save thin content. Keep the clear error;
-      add an optional headless-render path later. **P2 · L · Phase 3.**
-- [ ] **U-ING-03 — YouTube / media transcripts** not captured. Add URL → transcript ingest.
-      **P2 · M · Phase 3.**
-- [ ] **U-ING-04 — Ingestion progress is poll-only.** Add a live status stream/push so users
-      don't refresh. **P2 · M · Phase 2.**
+- [x] **U-ING-02 — JS-rendered / SPA / login pages** save thin content. Keep the clear error;
+      add an optional headless-render path later. *Done 2026-12-06 ? JS-shell detection in fetcher + optional Playwright render (INGEST_RENDER_JS); clear extension/install error otherwise. Live-verified rendered SPA ingest.* **P2 · L · Phase 3.**
+- [x] **U-ING-03 — YouTube / media transcripts** not captured. Add URL → transcript ingest.
+      *Done 2026-12-06 ? YouTube transcript ingestion via youtube-transcript-api (timedtext scrape fallback). Live-verified end-to-end.* **P2 · M · Phase 3.**
+- [x] **U-ING-04 — Ingestion progress is poll-only.** Add a live status stream/push so users
+      don't refresh. *Done 2026-12-06 ? GET /api/ingest/jobs/stream SSE; useJobWatcher prefers stream with polling fallback.* **P2 · M · Phase 2.**
 - [x] **U-ING-05 — Bulk reindex UX.** *Done 2026-12-05 — Library selection re-indexes via one
       bulk call (`POST /api/documents/reindex` with `ids`, confirm step first) instead of
       N single requests; "Re-index all" button for the whole corpus.* **P1 · M · Phase 1.**
@@ -365,9 +371,10 @@ Everything else is normal product improvement.
       up to 3 pages with embedding explained → first question handed to Chat). Auto-opens
       once for an empty, never-dismissed library; reopenable from the Home hero
       ("Run setup guide").* **P1 · M · Phase 1.**
-- [ ] **U-UX-02 — Offline/lexical embeddings warning is log-only.** Show a persistent banner:
-      "Offline embeddings active — retrieval is keyword-based; answers are weaker."
-      **P1 · S · Phase 1.**
+- [x] **U-UX-02 — Offline/lexical embeddings warning is log-only.** *Done 2026-12-06 —
+      persistent shell banner (`OfflineEmbeddingBanner`) whenever the embedding arm is the
+      local hashed fallback (provider or vector space), with a Settings shortcut and a
+      session dismiss. Hidden for real providers (Ollama BGE-M3 / Gemini).* **P1 · S · Phase 1.**
 - [x] **U-UX-03 — State audit.** *Done 2026-12-06 — audited Library/Chat/Search/Dashboard/
       Settings/Docs/Home + preview drawer; Library/Search/Dashboard/Docs/drawer/rail already
       had skeleton+empty+error/retry. Gaps fixed: ProviderMatrix & ModelPicker now skeleton
@@ -423,20 +430,20 @@ Everything else is normal product improvement.
       as a normalised bar + ordinal rank rather than a percentage (UI-RAIL-02). A follow-up could
       label them explicitly ("relative to best match", "position after rerank") on hover only, so
       the cards stay quiet. **P3 · S · Phase 2.**
-- [ ] **U-UX-06 — Global 404 / offline / server-unreachable pages.** **P2 · S · Phase 1.**
+- [x] **U-UX-06 — Global 404 / offline / server-unreachable pages.** *Done 2026-12-06 ? NotFoundPage (path + exits) and OfflinePage swapped in on health-probe failure with Try again.* **P2 · S · Phase 1.**
 - [x] **U-UX-07 — Destructive-action confirmation + undo.** *Done 2026-12-06 — Library deletes
       confirm first, land in Trash with an Undo toast action, and the Trash view offers
       Restore / Delete permanently (permanent re-confirms with cannot-be-undone copy).*
       **P1 · S · Phase 1.**
-- [ ] **U-UX-08 — Settings clarity.** Keep the 3 ownership levels (interface / per-browser /
+- [x] **U-UX-08 — Settings clarity.** Keep the 3 ownership levels (interface / per-browser /
       server) but rewrite copy so a non-technical user understands what is saved where.
-      **P1 · S · Phase 1.**
-- [ ] **U-UX-09 — i18n + RTL (Arabic/Urdu).** Extract strings, add language switch, RTL layout.
-      **P2 · L · Phase 3.**
-- [ ] **U-UX-10 — Fully offline UI assets.** No remote/CDN fonts or scripts at runtime.
-      **P2 · S · Phase 1.**
-- [ ] **U-UX-11 — Consistent toast/undo system.** **P2 · S · Phase 1.**
-
+      *Done 2026-12-06 ? Where-settings-live explainer card (browser / this run / .env lifetimes).* **P1 · S · Phase 1.**
+- [x] **U-UX-09 — i18n + RTL (Arabic/Urdu).** Extract strings, add language switch, RTL layout.
+      *Done 2026-12-06 ? EN/AR shell i18n (sidebar, search, skip link, banners) + dir=rtl switching; page bodies remain English.* **P2 · L · Phase 3.**
+- [x] **U-UX-10 — Fully offline UI assets.** No remote/CDN fonts or scripts at runtime.
+      *Done 2026-12-06 ? fonts self-hosted via Fontsource; zero remote UI assets (verified in build output).* **P2 · S · Phase 1.**
+- [x] **U-UX-11 — Consistent toast/undo system.** **P2 · S · Phase 1.**
+ *Done 2026-12-06 ? lib/toast.js helpers incl. toastWithUndo, adopted across mutation hooks/Library/Settings/onboarding.*
 ## A7. Observability & local operations
 
 - [ ] **U-OPS-01 — In-app System/Status page.** Surface `/api/health` checks (DB, LLM,
@@ -455,7 +462,7 @@ Everything else is normal product improvement.
 
 - [ ] **U-TEST-01 — Regression tests for the new local guards** (loopback bind, Host/Origin
       rejection, SSRF block, sanitization, size limits). **P1 · M · Phase 1.**
-- [ ] **U-TEST-02 — End-to-end tests (Playwright).** Extension save → library → ask → citation
+- [ ] **U-TEST-02 — End-to-end tests (Playwright). DROPPED 2026-12-06 (user decision).** Extension save → library → ask → citation
       opens. **P1 · L · Phase 2.**
 - [ ] **U-TEST-03 — CI workflow.** `make check`/`check_*` scripts exist; add a real CI file.
       **P1 · S · Phase 0.**

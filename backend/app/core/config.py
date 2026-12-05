@@ -268,6 +268,12 @@ class Settings(BaseSettings):
     url_fetch_max_bytes: int = 8_000_000
     #: Allow fetching private/loopback URLs. Keep False unless you need it.
     allow_private_urls: bool = False
+    #: Headless-render JS-heavy pages (U-ING-02) when the static fetch returns
+    #: an app shell with almost no text. Needs Playwright + Chromium installed
+    #: (`pip install playwright && playwright install chromium`); without it the
+    #: fetch fails with install instructions instead of indexing an empty shell.
+    ingest_render_js: bool = False
+    ingest_render_timeout_seconds: int = 30
     #: Fail a document if fewer than this many chunks were embedded.
     min_embedded_ratio: float = 0.6
 

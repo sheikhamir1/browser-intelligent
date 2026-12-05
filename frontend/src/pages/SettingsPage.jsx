@@ -27,12 +27,13 @@ import { Activity, CheckCircle2, ChevronRight, CircleDashed, ExternalLink, Loade
 import { API_BASE, chatApi, healthApi, searchApi, statsApi } from "@/lib/api.js";
 import { cn, duration } from "@/lib/format.js";
 import { Button } from "@/components/ui/Button.jsx";import { Card, CardBody, CardHeader, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
-import { Field, Input, Slider, Switch } from "@/components/ui/Forms.jsx";
+import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.jsx";
 import { Kbd } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { OverrideControls } from "@/components/settings/OverrideControls.jsx";
 import { ModelPicker } from "@/components/settings/ModelPicker.jsx";
 import { ProviderMatrix } from "@/components/settings/ProviderMatrix.jsx";
+import { WhereSettingsLive } from "@/components/settings/WhereSettingsLive.jsx";
 import { useConfig, errorMessage } from "@/hooks/queries.js";
 import { useTheme } from "@/hooks/useTheme.js";
 import { ThemeGrid } from "@/components/ui/ThemeMenu.jsx";
@@ -195,6 +196,9 @@ export function SettingsPage() {
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
+        <div className="mx-auto mb-4 w-full max-w-[1500px]">
+          <WhereSettingsLive />
+        </div>
         {/* Two columns on a wide screen. The old single column was capped at
             `max-w-4xl` (896px) inside a 1340px canvas, so a third of the page was
             empty on each side and the content ran ~4000px tall. Related cards now
@@ -215,6 +219,22 @@ export function SettingsPage() {
                     <p className="text-[11.5px] text-muted">Applied before first paint, so there is no flash on load.</p>
                   </div>
                   <ThemeGrid />
+                </div>
+
+                <div>
+                  <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1">
+                    <p className="text-[13px] font-semibold">Language</p>
+                    <p className="text-[11.5px] text-muted">Shell chrome (navigation, search, banners). Arabic flips the layout right-to-left.</p>
+                  </div>
+                  <Segmented
+                    aria-label="Language"
+                    value={settings.locale ?? "en"}
+                    onValueChange={settings.setLocale}
+                    items={[
+                      { value: "en", label: "English" },
+                      { value: "ar", label: "العربية" },
+                    ]}
+                  />
                 </div>
 
                 <div className="grid gap-x-4 gap-y-3 border-t border-line pt-3 sm:grid-cols-2">

@@ -63,3 +63,14 @@ ruff==0.15.1                      # lint + format (optional but recommended)
 # cross-encoder from a local folder when RERANKER_MODEL_PATH is set.
 torch==2.15.0                      # CPU-only wheel (no CUDA) - small, works on laptop
 sentence-transformers==4.1.0       # loads local cross-encoder models
+
+# --- Optional headless page rendering (U-ING-02, INGEST_RENDER_JS=true) -------
+# Deliberately commented out: only needed to save JS-rendered/SPA pages.
+# Install with: pip install playwright && playwright install chromium
+# playwright
+
+# --- YouTube transcripts (U-ING-03) -------------------------------------------
+# Innertube-based caption fetching; the raw timedtext endpoint increasingly
+# answers empty without it. Lazy-imported: ingestion still works without it
+# via the scrape fallback.
+youtube-transcript-api==1.2.6

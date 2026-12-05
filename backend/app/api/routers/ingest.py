@@ -21,10 +21,12 @@ users' streams.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import SessionDep
@@ -270,3 +272,56 @@ def recent_jobs(
         "count": len(jobs),
         "max_html_chars": settings.max_html_chars,
     }
+
+
+def _jobs_snapshot(limit: int = 20) -> dict[str, Any]:
+    """One snapshot in the ``GET /jobs`` shape, in its own committed session."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+
+    from app.api.serializers import job_payload
+    from app.db.database import session_scope
+    from app.models import IngestionJob
+
+    stmt = (
+        select(IngestionJob)
+        .options(joinedload(IngestionJob.document))
+        .order_by(IngestionJob.created_at.desc())
+        .limit(max(1, min(limit, 100)))
+    )
+    with session_scope() as session:
+        jobs = list(session.scalars(stmt).all())
+        return {
+            "items": [job_payload(job, document=job.document) for job in jobs],
+            "count": len(jobs),
+        }
+
+
+@router.get("/jobs/stream", summary="Stream ingestion job progress as it changes (SSE)")
+async def jobs_stream(request: Request, limit: int = Query(20, ge=1, le=100)) -> StreamingResponse:
+    """
+    Live progress feed (U-ING-04): emits the recent-jobs snapshot whenever it
+    changes (polled server-side every second over short-lived sessions), so
+    the UI watcher no longer round-trips per job per poll. Clients that
+    cannot hold a stream fall back to ``GET /jobs`` / ``/status/{id}``
+    polling, which OpenAPI keeps unchanged.
+    """
+
+    async def _generate():
+        last = None
+        while not await request.is_disconnected():
+            try:
+                snapshot = await asyncio.to_thread(_jobs_snapshot, limit)
+                encoded = json.dumps(snapshot, default=str)
+            except Exception:  # noqa: BLE001 - a snapshot failure must not kill the stream
+                encoded = None
+            if encoded is not None and encoded != last:
+                yield f"data: {encoded}\n\n"
+                last = encoded
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        _generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

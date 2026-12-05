@@ -19,7 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Cloud, HardDrive, Loader2, MessageSquare, TriangleAlert } from "lucide-react";
-import { toast } from "sonner";
+import { toastSuccess } from "@/lib/toast.js";
 
 import { cn } from "@/lib/format.js";
 import { errorMessage, useHealth, useProviders, useSwitchProviders, useDocumentSummary } from "@/hooks/queries.js";
@@ -140,7 +140,7 @@ export function OnboardingWizard() {
       await ingestApi.url({ url: value });
       setSavedCount((count) => count + 1);
       setUrl("");
-      toast.success("Saved - embedding runs in the background.");
+      toastSuccess("Saved - embedding runs in the background.");
       void queryClient.invalidateQueries({ queryKey: queryKeys.documentSummary });
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
     } catch (error) {

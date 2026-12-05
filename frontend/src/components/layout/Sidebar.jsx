@@ -30,14 +30,15 @@ import { Button, IconButton } from "@/components/ui/Button.jsx";
 import { Logo } from "@/components/ui/Logo.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { useSidebarStore } from "@/store/uiStore.js";
+import { useI18n } from "@/lib/i18n.js";
 
 const NAV = [
-  { to: "/chat", label: "Chat", icon: MessageSquare, hint: "Ask with citations" },
-  { to: "/library", label: "Library", icon: Boxes, hint: "Saved pages, chunks, tags" },
-  { to: "/search", label: "Retrieval lab", icon: Search, hint: "Compare search strategies" },
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, hint: "Corpus and pipeline health" },
-  { to: "/settings", label: "Settings", icon: SettingsIcon, hint: "Interface and retrieval defaults" },
-  { to: "/docs", label: "Docs", icon: FileText, hint: "The repo's own spec" },
+  { to: "/chat", labelKey: "navChat", icon: MessageSquare, hint: "Ask with citations" },
+  { to: "/library", labelKey: "navLibrary", icon: Boxes, hint: "Saved pages, chunks, tags" },
+  { to: "/search", labelKey: "navSearch", icon: Search, hint: "Compare search strategies" },
+  { to: "/dashboard", labelKey: "navDashboard", icon: LayoutDashboard, hint: "Corpus and pipeline health" },
+  { to: "/settings", labelKey: "navSettings", icon: SettingsIcon, hint: "Interface and retrieval defaults" },
+  { to: "/docs", labelKey: "navDocs", icon: FileText, hint: "The repo's own spec" },
 ];
 
 /**
@@ -50,6 +51,7 @@ const NAV = [
  * expands that panel; the mobile drawer omits it and hides the button.
  */
 export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }) {
+  const { t } = useI18n();
   const setMobileOpen = useSidebarStore((state) => state.setMobileOpen);
   const navigate = useNavigate();
   const location = useLocation();
@@ -109,17 +111,18 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }) {
           size="md"
           className={cn("sheen", collapsed ? "h-10 w-10 p-0" : "w-full")}
           icon={<Plus className="size-4" />}
-          title="New chat"
+          title={t("newChat")}
           onClick={() => {
             navigate("/chat");
             onNavigate?.();
           }}
         >
-          {collapsed ? null : "New chat"}
+          {collapsed ? null : t("newChat")}
         </Button>
 
         <nav className={cn("mt-1", collapsed ? "space-y-1" : "space-y-0.5")} aria-label="Sections">
-          {NAV.map(({ to, label, icon: Icon, hint }) => {
+          {NAV.map(({ to, labelKey, icon: Icon, hint }) => {
+            const label = t(labelKey);
             const isActive = location.pathname === to || location.pathname.startsWith(to + "/");
             return (
               <Tooltip key={to} content={collapsed ? `${label}: ${hint}` : null} side="right" disabled={!collapsed}>

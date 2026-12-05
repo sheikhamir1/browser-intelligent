@@ -26,7 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { toast } from "sonner";
+import { toastSuccess } from "@/lib/toast.js";
 
 import { cn, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { Button, IconButton, TagChip } from "@/components/ui/Button.jsx";
@@ -626,14 +626,14 @@ export function LibraryPage() {
             const names = summarizeNames(confirm.titles ?? []);
             reindexMany.mutate(confirm.ids, {
               onSuccess: (result) => {
-                if (result?.scheduled) toast.success(`Re-indexing: ${names}`);
+                if (result?.scheduled) toastSuccess(`Re-indexing: ${names}`);
                 useLibraryStore.setState({ selected: [] });
               },
             });
           } else if (confirm?.kind === "reindex-all") {
             reindexMany.mutate(null, {
               onSuccess: (result) => {
-                if (result?.scheduled) toast.success(`Re-indexing all ${result.scheduled} document${result.scheduled === 1 ? "" : "s"}`);
+                if (result?.scheduled) toastSuccess(`Re-indexing all ${result.scheduled} document${result.scheduled === 1 ? "" : "s"}`);
               },
             });
           } else {

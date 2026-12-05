@@ -17,6 +17,18 @@ import { TooltipProvider } from "@/components/ui/Overlays.jsx";
 import App from "@/App.jsx";
 import { queryClient } from "@/lib/queryClient.js";
 import { applyTheme, readStoredTheme, themeMeta } from "@/lib/theme.js";
+// Self-hosted fonts (U-UX-10): bundled by Vite, zero requests leave the
+// machine at runtime - the app must work fully offline.
+import "@fontsource/inter/300.css";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
+import "@fontsource/inter/800.css";
+import "@fontsource/space-grotesk/400.css";
+import "@fontsource/space-grotesk/500.css";
+import "@fontsource/space-grotesk/600.css";
+import "@fontsource/space-grotesk/700.css";
 import "@/index.css";
 
 // Apply the theme before the first paint so a user never sees a flash between

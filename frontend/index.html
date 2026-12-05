@@ -9,15 +9,9 @@
       content="Browser Intelligence - retrieval-augmented chat over the pages you save."
     />
     <title>Browser Intelligence</title>
-    <!-- Fonts: Inter for UI, Space Grotesk for display/headings. Preconnect first
-         so the CSS request is not serialised behind DNS+TLS. `display=swap` keeps
-         text visible during load. The theme script below runs before paint. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300..800&family=Space+Grotesk:wght@400..700&display=swap"
-    />
+    <!-- Fonts are self-hosted (bundled via Fontsource in src/main.jsx) so the
+         UI makes zero third-party requests at runtime (U-UX-10). The theme
+         script below runs before paint. -->
     <script>
       // Theme bootstrap. Inlined and synchronous on purpose: a deferred module
       // would let the first frame paint with the wrong tokens, which is the

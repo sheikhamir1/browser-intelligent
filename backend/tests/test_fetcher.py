@@ -1,0 +1,75 @@
+"""Unit tests for the ingestion fetcher helpers (U-ING-02/03).
+
+Pure-function coverage only (no network): JS-shell detection, YouTube id /
+caption-track extraction, and timedtext joining. The network paths themselves
+(Playwright render, watch-page fetch) degrade to clear FetchErrors, verified
+live against the configured deployment rather than in CI.
+"""
+
+from app.services.ingestion import fetcher
+
+
+def test_looks_js_shell_detects_empty_app_bootstrap():
+    shell = '<html><body><div id="root"></div><script src="/main.js"></script></body></html>'
+    assert fetcher.looks_js_shell(shell) is True
+
+
+def test_looks_js_shell_ignores_real_articles():
+    article = "<html><body><article>" + ("Real paragraph text about photosynthesis. " * 20) + "</article></body></html>"
+    assert fetcher.looks_js_shell(article) is False
+    assert fetcher._visible_text_estimate(article) >= 200
+
+
+def test_looks_js_shell_ignores_short_static_pages():
+    short = "<html><body><p>Coming soon.</p></body></html>"
+    assert fetcher.looks_js_shell(short) is False
+
+
+def test_youtube_video_id_variants():
+    assert fetcher.youtube_video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42") == "dQw4w9WgXcQ"
+    assert fetcher.youtube_video_id("https://youtu.be/dQw4w9WgXcQ?si=xyz") == "dQw4w9WgXcQ"
+    assert fetcher.youtube_video_id("https://www.youtube.com/shorts/dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+    assert fetcher.youtube_video_id("https://example.com/watch?v=dQw4w9WgXcQ") is None
+    assert fetcher.youtube_video_id("https://www.youtube.com/watch") is None
+
+
+def test_extract_caption_url_prefers_manual_english():
+    page = (
+        '{"captionTracks":['
+        '{"baseUrl":"https://example.com/timedtext?lang=en&kind=asr","languageCode":"en","kind":"asr"},'
+        '{"baseUrl":"https://example.com/timedtext?lang=en","languageCode":"en"},'
+        '{"baseUrl":"https://example.com/timedtext?lang=ur","languageCode":"ur"}'
+        "]}"
+    )
+    url = fetcher.extract_caption_url(page)
+    assert url is not None
+    assert url.startswith("https://example.com/timedtext?lang=en&")
+    assert url.endswith("fmt=json3")
+
+
+def test_extract_caption_url_none_without_tracks():
+    assert fetcher.extract_caption_url("<html>no captions here</html>") is None
+
+
+def test_transcript_text_joins_events():
+    payload = {
+        "events": [
+            {"segs": [{"utf8": "Hello "}, {"utf8": "world"}]},
+            {"segs": [{"utf8": "  "}]},
+            {"segs": [{"utf8": "Second line"}]},
+        ]
+    }
+    assert fetcher.transcript_text(payload) == "Hello world\nSecond line"
+
+
+def test_pick_transcript_prefers_manual_then_any():
+    class Fake:
+        def __init__(self, code, generated):
+            self.language_code = code
+            self.is_generated = generated
+
+    auto_first = Fake("en", True)
+    manual_ur = Fake("ur", False)
+    assert fetcher._pick_transcript([auto_first, manual_ur]) is manual_ur
+    assert fetcher._pick_transcript([auto_first]) is auto_first
+    assert fetcher._pick_transcript([]) is None

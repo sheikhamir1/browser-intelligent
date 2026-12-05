@@ -23,7 +23,7 @@
  * failing later on some other screen.
  */
 import { useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
+import { toastSuccess } from "@/lib/toast.js";
 import { Cpu, Database, HardDriveDownload, RefreshCcw, Send, Server, Sparkles, TriangleAlert } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
@@ -421,7 +421,7 @@ export function ProviderMatrix() {
                 onClick={() =>
                   reindexMany.mutate(null, {
                     onSuccess: (result) => {
-                      if (result?.scheduled) toast.success(`Re-indexing all ${result.scheduled} documents`);
+                      if (result?.scheduled) toastSuccess(`Re-indexing all ${result.scheduled} documents`);
                     },
                   })
                 }

@@ -16,10 +16,13 @@ Guards:
 
 from __future__ import annotations
 
+import asyncio
+import html as _html
 import ipaddress
+import json
 import re
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -46,6 +49,250 @@ class FetchError(ValidationError):
     pass
 
 
+_SCRIPT_RE = re.compile(r"<script\b[^>]*>(.*?)</script>", re.I | re.S)
+_STYLE_RE = re.compile(r"<style\b[^>]*>(.*?)</style>", re.I | re.S)
+_TAG_RE = re.compile(r"<[^>]+>")
+_YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
+_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+_CAPTION_TRACKS_RE = re.compile(r'"captionTracks"\s*:\s*(\[.*?\])', re.S)
+
+
+def _visible_text_estimate(page_html: str) -> int:
+    """Rough visible-text length: scripts/styles/tags stripped, entities decoded."""
+    without_code = _STYLE_RE.sub(" ", _SCRIPT_RE.sub(" ", page_html or ""))
+    text = _html.unescape(_TAG_RE.sub(" ", without_code))
+    return len(" ".join(text.split()))
+
+
+def looks_js_shell(page_html: str) -> bool:
+    """
+    Heuristic for a JS app shell (U-ING-02): almost no static visible text but
+    script/root markers present. The threshold is deliberately tiny — a short
+    real page (a note, a redirect notice) still ingests normally; only shells
+    that would index as nearly-empty get the render/error path.
+    """
+    if _visible_text_estimate(page_html) >= 200:
+        return False
+    lowered = (page_html or "").lower()
+    return "<script" in lowered or 'id="root"' in lowered or 'id="app"' in lowered or "id='root'" in lowered
+
+
+async def _fetch_rendered_html(url: str) -> str:
+    """
+    Render ``url`` in headless Chromium and return the post-JS HTML.
+
+    Playwright is an optional install (see requirements.txt comment): importing
+    it here keeps the dependency out of the default install, and the failure
+    message says exactly how to enable it.
+    """
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError as exc:
+        raise FetchError(
+            "This page needs JavaScript rendering (INGEST_RENDER_JS is on) but Playwright is not installed. "
+            "Run: pip install playwright && playwright install chromium — or save the page with the browser extension."
+        ) from exc
+    try:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            try:
+                page = await browser.new_page(user_agent=BROWSER_UA)
+                # domcontentloaded + a settle wait, not networkidle: SPAs hold
+                # websockets/analytics beacons open indefinitely, so
+                # networkidle may never fire even though content is rendered.
+                await page.goto(
+                    url,
+                    wait_until="domcontentloaded",
+                    timeout=settings.ingest_render_timeout_seconds * 1000,
+                )
+                await page.wait_for_timeout(3000)
+                return await page.content()
+            finally:
+                await browser.close()
+    except FetchError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - browser failures become a clear ingest error
+        raise FetchError(f"Headless render of {url} failed: {exc}") from exc
+
+
+def youtube_video_id(url: str) -> str | None:
+    """Video id for watch/shorts/embed/live/youtu.be URLs, else None."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if host not in _YOUTUBE_HOSTS:
+        return None
+    parts = [part for part in parsed.path.split("/") if part]
+    candidate: str | None = None
+    if host == "youtu.be" and parts:
+        candidate = parts[0]
+    elif parts[:1] == ["watch"]:
+        candidate = (parse_qs(parsed.query).get("v") or [None])[0]
+    elif len(parts) >= 2 and parts[0] in {"shorts", "embed", "live", "v"}:
+        candidate = parts[1]
+    return candidate if candidate and _YOUTUBE_ID_RE.match(candidate) else None
+
+
+def extract_caption_url(page_html: str) -> str | None:
+    """
+    Best caption track URL from a watch page: manual English first, then any
+    English (incl. ASR), then the first track with a baseUrl.
+    """
+    match = _CAPTION_TRACKS_RE.search(page_html or "")
+    if not match:
+        return None
+    try:
+        tracks = json.loads(match.group(1))
+    except (ValueError, TypeError):
+        return None
+    usable = [t for t in tracks if isinstance(t, dict) and t.get("baseUrl")]
+    if not usable:
+        return None
+
+    def rank(track: dict[str, Any]) -> tuple[int, int]:
+        language = str(track.get("languageCode") or "")
+        is_asr = str(track.get("kind") or "") == "asr"
+        english = language.startswith("en")
+        return (0 if english and not is_asr else 1 if english else 2 if not is_asr else 3, 0)
+
+    best = min(usable, key=rank)
+    base_url = str(best["baseUrl"])
+    if "fmt=" not in base_url:
+        base_url += ("&" if "?" in base_url else "?") + "fmt=json3"
+    return base_url
+
+
+def transcript_text(payload: Any) -> str:
+    """Join a timedtext ``json3`` payload into lines of plain transcript text."""
+    lines: list[str] = []
+    for event in (payload or {}).get("events") or []:
+        segments = "".join(
+            str(seg.get("utf8") or "") for seg in (event.get("segs") or []) if isinstance(seg, dict)
+        )
+        cleaned = " ".join(segments.split())
+        if cleaned:
+            lines.append(cleaned)
+    return "\n".join(lines)
+
+
+def _segments_to_text(segments: Any) -> str:
+    """Join youtube-transcript-api segments (dicts or objects) into lines."""
+    lines: list[str] = []
+    for segment in segments or []:
+        text = segment.get("text") if isinstance(segment, dict) else getattr(segment, "text", "")
+        cleaned = " ".join(str(text or "").split())
+        if cleaned:
+            lines.append(cleaned)
+    return "\n".join(lines)
+
+
+def _pick_transcript(available: Any) -> Any:
+    """Prefer a manually created caption track, else the first available one."""
+    tracks = list(available or [])
+    if not tracks:
+        return None
+    return next((t for t in tracks if not getattr(t, "is_generated", False)), tracks[0])
+
+
+def _fetch_transcript_sync(video_id: str) -> Any:
+    """Library fetch (sync, run in a thread): English first, any track second."""
+    from youtube_transcript_api import YouTubeTranscriptApi
+
+    api = YouTubeTranscriptApi()
+    try:
+        return api.fetch(video_id, languages=["en", "en-US", "en-GB"])
+    except Exception:
+        listing = api.list(video_id)
+        chosen = _pick_transcript(list(listing))
+        if chosen is None:
+            raise
+        return chosen.fetch()
+
+
+async def _fetch_youtube_transcript(video_id: str) -> tuple[str, str | None]:
+    """
+    Transcript-as-HTML for a YouTube video (U-ING-03).
+
+    Prefers ``youtube-transcript-api`` (Innertube-based; the timedtext
+    endpoint returns empty bodies without its pot-token flow) and falls back
+    to the direct caption-track scrape when the library is unavailable.
+    """
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi
+    except ImportError:
+        return await _fetch_youtube_transcript_scrape(video_id)
+
+    try:
+        fetched = await asyncio.to_thread(_fetch_transcript_sync, video_id)
+    except Exception as exc:  # noqa: BLE001 - disabled/no-transcript/blocked all read the same to a user
+        raise FetchError(
+            f"No transcript available for YouTube video {video_id} ({exc}). "
+            "Only videos with captions can be saved as transcripts."
+        ) from exc
+
+    raw = fetched.to_raw_data() if hasattr(fetched, "to_raw_data") else fetched
+    text = _segments_to_text(raw)
+    if not text:
+        raise FetchError(f"Transcript for YouTube video {video_id} contained no text.")
+
+    title = f"YouTube video {video_id}"
+    try:
+        timeout = httpx.Timeout(settings.url_fetch_timeout_seconds, connect=10.0)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"user-agent": BROWSER_UA}) as client:
+            page_resp = await client.get(f"https://www.youtube.com/watch?v={video_id}")
+            title = _extract_title(page_resp.text) or title
+    except Exception:  # noqa: BLE001 - title is cosmetic; transcript already in hand
+        pass
+
+    paragraphs = "".join(f"<p>{_html.escape(line)}</p>" for line in text.splitlines())
+    built = (
+        f"<html><head><title>{_html.escape(title)}</title></head>"
+        f"<body><article><h1>{_html.escape(title)}</h1>{paragraphs}</article></body></html>"
+    )
+    logger.info("youtube transcript fetched", extra=log_data(video_id=video_id, chars=len(text), source="youtube-transcript-api"))
+    return built, title
+
+
+async def _fetch_youtube_transcript_scrape(video_id: str) -> tuple[str, str | None]:
+    """
+    Fallback transcript path (U-ING-03): watch page -> caption track ->
+    timedtext JSON -> a minimal article the normal cleaner ingests. Used when
+    ``youtube-transcript-api`` is not installed; YouTube's timedtext endpoint
+    increasingly answers empty without the library's Innertube flow.
+    """
+    watch_url = f"https://www.youtube.com/watch?v={video_id}"
+    timeout = httpx.Timeout(settings.url_fetch_timeout_seconds, connect=10.0)
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"user-agent": BROWSER_UA}) as client:
+        try:
+            page_resp = await client.get(watch_url)
+            await raise_for_status(page_resp)
+        except httpx.HTTPError as exc:
+            raise FetchError(f"Could not fetch YouTube watch page for video {video_id}: {exc}") from exc
+        page_html = page_resp.text
+        caption_url = extract_caption_url(page_html)
+        if not caption_url:
+            raise FetchError(
+                f"No captions available for YouTube video {video_id} - transcripts can only be saved when captions exist."
+            )
+        try:
+            caption_resp = await client.get(caption_url)
+            await raise_for_status(caption_resp)
+            payload = caption_resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise FetchError(f"Could not load captions for YouTube video {video_id}: {exc}") from exc
+
+    text = transcript_text(payload)
+    if not text:
+        raise FetchError(f"Caption track for YouTube video {video_id} contained no text.")
+    title = _extract_title(page_html) or f"YouTube video {video_id}"
+    paragraphs = "".join(f"<p>{_html.escape(line)}</p>" for line in text.splitlines())
+    built = (
+        f"<html><head><title>{_html.escape(title)}</title></head>"
+        f"<body><article><h1>{_html.escape(title)}</h1>{paragraphs}</article></body></html>"
+    )
+    logger.info("youtube transcript fetched", extra=log_data(video_id=video_id, chars=len(text)))
+    return built, title
+
+
 async def fetch_html(url: str) -> tuple[str, str | None]:
     """
     Fetch ``url`` and return ``(html, page_title)``.
@@ -62,6 +309,12 @@ async def fetch_html(url: str) -> tuple[str, str | None]:
             f"Refusing to fetch private/loopback host {parsed.hostname!r}. "
             "Set ALLOW_PRIVATE_URLS=true in .env if you intentionally want to index localhost pages."
         )
+
+    # YouTube (U-ING-03): transcripts ingest as articles; the watch page
+    # itself is a JS shell with nothing to clean.
+    video_id = youtube_video_id(target)
+    if video_id:
+        return await _fetch_youtube_transcript(video_id)
 
     client_kwargs: dict[str, Any] = {
         "timeout": httpx.Timeout(settings.url_fetch_timeout_seconds, connect=10.0),
@@ -120,6 +373,18 @@ async def fetch_html(url: str) -> tuple[str, str | None]:
     if not settings.allow_private_urls and response.url and is_private_host(str(response.url)):
         raise ValidationError(
             f"Redirected to a private host ({response.url}); blocked. Set ALLOW_PRIVATE_URLS=true to allow."
+        )
+
+    # JS-rendered shell (U-ING-02): static fetch got a bootstrap page, not the
+    # article. Render headlessly when enabled; otherwise fail clearly instead
+    # of indexing an empty shell.
+    if looks_js_shell(body):
+        if settings.ingest_render_js:
+            rendered = await _fetch_rendered_html(target)
+            return rendered, _extract_title(rendered)
+        raise FetchError(
+            f"{target} appears to be a JavaScript app shell with almost no static text. "
+            "Enable INGEST_RENDER_JS=true (needs Playwright) or save it with the browser extension."
         )
 
     return body, _extract_title(body)

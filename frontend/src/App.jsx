@@ -27,14 +27,12 @@ import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-re
 import { toast } from "sonner";
 
 import { Sidebar } from "@/components/layout/Sidebar.jsx";
+import { OfflineEmbeddingBanner } from "@/components/layout/OfflineEmbeddingBanner.jsx";
 import { CommandPalette } from "@/components/command/CommandPalette.jsx";
 import { OnboardingWizard } from "@/components/onboarding/OnboardingWizard.jsx";
 import { DocumentPreviewDrawer } from "@/components/documents/DocumentPreviewDrawer.jsx";
 import { IngestDialog } from "@/components/documents/IngestDialog.jsx";
 import { ErrorBoundary } from "@/components/common/HealthBadge.jsx";
-import { Compass } from "lucide-react";
-import { Button } from "@/components/ui/Button.jsx";
-import { EmptyState } from "@/components/ui/Surfaces.jsx";
 
 import ChatPage from "@/pages/ChatPage.jsx";
 import HomePage from "@/pages/HomePage.jsx";
@@ -44,8 +42,11 @@ import SearchPage from "@/pages/SearchPage.jsx";
 import SettingsPage from "@/pages/SettingsPage.jsx";
 import DocsPage from "@/pages/DocsPage.jsx";
 import DesignLabPage from "@/pages/DesignLabPage.jsx";
+import NotFoundPage from "@/pages/NotFoundPage.jsx";
+import OfflinePage from "@/pages/OfflinePage.jsx";
 
-import { useJobWatcher } from "@/hooks/queries.js";
+import { useHealth, useJobWatcher } from "@/hooks/queries.js";
+import { useI18n } from "@/lib/i18n.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import { useDrawerStore, useIngestStore, useSidebarStore } from "@/store/uiStore.js";
 
@@ -85,26 +86,15 @@ function writeRememberedWidth(width) {
   }
 }
 
-function NotFound() {
-  const navigate = useNavigate();
-  return (
-    <div className="grid min-h-0 flex-1 place-items-center p-6">
-      <EmptyState
-        icon={Compass}
-        title="That page does not exist"
-        description="The router knows /chat, /library, /search, /dashboard and /settings."
-        action={
-          <Button variant="primary" size="sm" onClick={() => navigate("/chat")}>
-            Go to chat
-          </Button>
-        }
-      />
-    </div>
-  );
-}
-
 export default function App() {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const { locale, dir, t } = useI18n();
+
+  // Language + text direction follow the persisted locale (U-UX-09).
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = dir;
+  }, [locale, dir]);
 
   const mobileOpen = useSidebarStore((state) => state.mobileOpen);
   const setMobileOpen = useSidebarStore((state) => state.setMobileOpen);
@@ -120,6 +110,9 @@ export default function App() {
 
   const [queued, setQueued] = useState({});
   const watcher = useJobWatcher(queued);
+  // Server-unreachable swap (U-UX-06): health probe failure replaces the
+  // routed page with the offline page instead of N partial error states.
+  const health = useHealth();
 
   const onQueued = useCallback(
     (jobs, response) => {
@@ -229,7 +222,7 @@ export default function App() {
               const target = mobileReturnFocusRef.current;
               if (target instanceof HTMLElement && document.contains(target)) target.focus();
             }}
-            className="fixed inset-y-0 left-0 z-50 flex w-[16.5rem] max-w-[85vw] flex-col shadow-panel lg:hidden"
+            className="fixed inset-y-0 left-0 z-50 flex w-[16.5rem] max-w-[85vw] flex-col shadow-panel rtl:left-auto rtl:right-0 lg:hidden"
             aria-describedby={undefined}
           >
             <DialogPrimitive.Title className="sr-only">Navigation</DialogPrimitive.Title>
@@ -239,26 +232,32 @@ export default function App() {
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
 
+      <OfflineEmbeddingBanner />
+
       {/* min-h-0 is load-bearing: without it the flex column refuses to shrink below
           its content height, the chat's panel group overflows the shell, and the
           composer ends up below the fold with a dead gap in the transcript. */}
       <main id="main-content" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" aria-live="polite">
         <ErrorBoundary>
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/chat" element={<ChatPage />} />
-            <Route path="/c/:id" element={<ChatPage />} />
-            <Route path="/library" element={<LibraryPage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/docs" element={<DocsPage />} />
-            {/* Design-direction comparison. A dev tool, not a product surface;
-                it costs one lazy-free import and is harmless in prod, but see
-                future.md U-UX-17 if it should be tree-shaken out of the build. */}
-            <Route path="/design-lab" element={<DesignLabPage />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          {health.isError ? (
+            <OfflinePage onRetry={() => health.refetch()} />
+          ) : (
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/chat" element={<ChatPage />} />
+              <Route path="/c/:id" element={<ChatPage />} />
+              <Route path="/library" element={<LibraryPage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/docs" element={<DocsPage />} />
+              {/* Design-direction comparison. A dev tool, not a product surface;
+                  it costs one lazy-free import and is harmless in prod, but see
+                  future.md U-UX-17 if it should be tree-shaken out of the build. */}
+              <Route path="/design-lab" element={<DesignLabPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          )}
         </ErrorBoundary>
       </main>
     </>
@@ -275,7 +274,7 @@ export default function App() {
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-[13px] focus:font-medium focus:text-ink focus:shadow-panel"
       >
-        Skip to content
+        {t("skipToContent")}
       </a>
       {isDesktop ? (
         <Group
