@@ -21,6 +21,7 @@ from pathlib import Path
 
 from app.core.config import settings
 from app.core.logging import get_logger, log_data
+from app.services.providers.llm import get_chat_model, supports_extras
 from app.services.retrieval.search import RetrievedChunk
 from app.utils.text import truncate
 
@@ -55,6 +56,34 @@ Include every candidate id exactly once."""
 _JSON_BLOCK = re.compile(r"\{.*\}", re.S)
 
 
+def _cross_encoder_device() -> str | None:
+    """Resolve ``RERANKER_DEVICE`` to a concrete torch device name.
+
+    ``auto`` picks CUDA when a CUDA-enabled torch build is installed and a GPU is
+    visible; with the default CPU-only torch wheel it resolves to CPU. An explicit
+    ``cuda`` request that cannot be honoured falls back to CPU with a warning, so a
+    misconfigured deployment degrades instead of failing every search.
+    """
+    requested = (settings.reranker_device or "auto").strip().lower()
+    if requested == "cpu":
+        return "cpu"
+    try:
+        import torch
+
+        cuda_available = torch.cuda.is_available()
+    except Exception:
+        return None
+    if requested == "auto":
+        return "cuda" if cuda_available else "cpu"
+    if requested == "cuda" and not cuda_available:
+        logger.warning(
+            "reranker cuda requested but unavailable; falling back to cpu",
+            extra=log_data(device=requested),
+        )
+        return "cpu"
+    return requested if requested in {"cuda", "cpu"} else None
+
+
 def _load_cross_encoder():
     """Lazy-load the local cross-encoder reranker from ``RERANKER_MODEL_PATH``."""
     global _CROSS_ENCODER, _CROSS_ENCODER_PATH
@@ -73,11 +102,15 @@ def _load_cross_encoder():
                 extra=log_data(path=str(model_path)),
             )
             return None
-        _CROSS_ENCODER = CrossEncoder(str(model_path))
+        device = _cross_encoder_device()
+        if device:
+            _CROSS_ENCODER = CrossEncoder(str(model_path), device=device)
+        else:
+            _CROSS_ENCODER = CrossEncoder(str(model_path))
         _CROSS_ENCODER_PATH = path
         logger.info(
             "local reranker loaded",
-            extra=log_data(path=str(model_path)),
+            extra=log_data(path=str(model_path), device=device or "default"),
         )
         return _CROSS_ENCODER
     except Exception as exc:  # noqa: BLE001 - optional arm

@@ -1,0 +1,14 @@
+# Optional GPU runtime for the local cross-encoder reranker.
+#
+# The default backend/requirements.txt pins the CPU-only torch wheel so a
+# laptop / Docker install stays small. On a machine with an NVIDIA GPU,
+# install the CUDA build instead (after requirements.txt) and the reranker
+# will use it automatically (RERANKER_DEVICE=auto):
+#
+#   pip install --index-url https://download.pytorch.org/whl/cu130 torch==2.14.1+cu130
+#
+# pgvector nearest-neighbour search itself is CPU-only by design (Postgres);
+# this only moves the cross-encoder scoring onto the GPU. Embeddings and the
+# chat model already run on the GPU through Ollama.
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130

@@ -10,7 +10,7 @@
  *   - one click from a hit to the chunk in context, or to a grounded question
  *     about that document (which hands the text to Chat and sends it).
  */
-import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, Braces, Check, FileText, Layers, MessageCircleQuestionMark, Search, Timer, WandSparkles, X } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
@@ -24,7 +24,6 @@ import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { useConfig, useDocumentList, errorMessage } from "@/hooks/queries.js";
-import { useDebouncedCallback } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import { useDrawerStore, useScopeStore } from "@/store/uiStore.js";
 import { useQuery } from "@tanstack/react-query";
@@ -76,27 +75,39 @@ export function SearchPage() {
   const [strategy, setStrategy] = useState("hybrid");
   const [topK, setTopK] = useState(config?.retrieval?.top_k ?? 6);
   const [minSimilarity, setMinSimilarity] = useState(0);
-  const [rerank, setRerank] = useState(false);
-  const [showPayload, setShowPayload] = useState(false);
-  const saved = useDebouncedCallback();
+  const [rerank, setRerank] = useState(true);
+  const rerankDefaultApplied = useRef(false);
 
-  const payload = useMemo(
+  // Default Re-rank from the backend setting once config loads (on by default).
+  useEffect(() => {
+    if (rerankDefaultApplied.current || !config?.retrieval) return;
+    rerankDefaultApplied.current = true;
+    setRerank(Boolean(config.retrieval.rerank_enabled));
+  }, [config]);
+
+  const [showPayload, setShowPayload] = useState(false);
+  const [submitted, setSubmitted] = useState(null);
+
+  const canSearch = query.trim().length >= 2;
+
+  const buildPayload = useCallback(
     () => ({
       query: query.trim() || " ",
       top_k: topK,
       hybrid: strategy === "hybrid",
-      ...(rerank ? { rerank: true } : {}),
+      rerank,
       ...(minSimilarity > 0 ? { min_similarity: minSimilarity } : {}),
       ...(scope.ids.length ? { documents: scope.ids } : {}),
     }),
     [query, topK, strategy, rerank, minSimilarity, scope.ids],
   );
 
-  const enabled = query.trim().length >= 2;
+  const previewPayload = buildPayload();
+
   const search = useQuery({
-    queryKey: queryKeys.search(payload),
-    queryFn: () => searchApi.hybrid(payload),
-    enabled,
+    queryKey: queryKeys.search(submitted),
+    queryFn: () => searchApi.hybrid(submitted),
+    enabled: Boolean(submitted),
     staleTime: 30_000,
     // Cached per payload: re-running the same query is instant, and the window
     // regaining focus must not silently re-spend an embedding + search round trip.
@@ -107,9 +118,13 @@ export function SearchPage() {
   const timing = search.data?.timing_ms ?? {};
 
   const runNow = () => {
-    if (!enabled) return;
-    saved.cancel();
-    void search.refetch();
+    if (!canSearch) return;
+    const next = buildPayload();
+    if (submitted && JSON.stringify(submitted) === JSON.stringify(next)) {
+      void search.refetch();
+      return;
+    }
+    setSubmitted(next);
   };
 
   /** A hit -> the descriptor `useScopeStore` keeps for chunk scope. */
@@ -273,27 +288,26 @@ export function SearchPage() {
                       autoFocus
                       value={query}
                       placeholder="how does the chunker decide boundaries"
-                      onChange={(event) => {
-                        setQuery(event.target.value);
-                        // Typing schedules one run; Enter or the button forces it now.
-                        if (event.target.value.trim().length >= 2) saved.run(() => void search.refetch());
-                        else saved.cancel();
+                      onChange={(event) => setQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter") return;
+                        event.preventDefault();
+                        runNow();
                       }}
-                      onKeyDown={(event) => event.key === "Enter" && runNow()}
                     />
                   </Field>
                 </div>
-                <Button variant="primary" size="md" icon={<Search className="size-4" />} onClick={runNow} disabled={!enabled} loading={enabled && search.isFetching}>
+                <Button variant="primary" size="md" icon={<Search className="size-4" />} onClick={runNow} disabled={!canSearch} loading={search.isFetching}>
                   Search
                 </Button>
               </div>
               <p className="text-[12px] leading-relaxed text-muted">
-                Empty query returns the newest chunks, so you can eyeball the index.
+                Typing does not search. Press Search or Enter to run this query.
               </p>
 
               {/* Four peer controls, so they must share one label style and one
                   vertical rhythm. The sliders already render their own label at
-                  12.5px/ink-soft, so the Strategy and LLM re-rank columns match
+                  12.5px/ink-soft, so the Strategy and Re-rank columns match
                   that exactly instead of each inventing its own heading size. */}
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-1.5">
@@ -316,9 +330,15 @@ export function SearchPage() {
                     that row 22px tall while its neighbours were 19px, so the
                     fourth heading sat 2px low and the row never lined up. */}
                 <div className="space-y-1.5">
-                  <p className="text-[12.5px] font-medium text-ink-soft">LLM re-rank</p>
+                  <p className="text-[12.5px] font-medium text-ink-soft">Re-rank</p>
                   <div className="flex h-5 items-center justify-between gap-2">
-                    <Switch bare label="LLM re-rank" checked={rerank} onCheckedChange={setRerank} />
+                    <Switch
+                      bare
+                      label="Re-rank"
+                      title="Use the configured local cross-encoder, or LLM listwise reranking when no local model is set"
+                      checked={rerank}
+                      onCheckedChange={setRerank}
+                    />
                     <button
                       type="button"
                       onClick={() => setShowPayload((value) => !value)}
@@ -332,7 +352,7 @@ export function SearchPage() {
 
               {showPayload ? (
                 <pre className="overflow-x-auto rounded-lg border border-line bg-surface-2 p-2.5 font-mono text-[11px] leading-relaxed text-ink-soft">
-                  POST /api/search {"->"} {JSON.stringify(payload)}
+                  POST /api/search {"->"} {JSON.stringify(submitted ?? previewPayload)}
                 </pre>
               ) : null}
             </CardBody>
@@ -417,11 +437,13 @@ export function SearchPage() {
 
           <Card>
             <CardHeader
-              title={enabled ? "Matches" : "Type a query"}
+              title={submitted ? "Matches" : "Search the index"}
               subtitle={
                 hits.length
                   ? `Ranked by fused score; the bar shows each arm's contribution.`
-                  : "Vector recall from pgvector, keyword recall from Postgres full-text, merged with reciprocal rank fusion."
+                  : submitted
+                    ? "Vector recall from pgvector, keyword recall from Postgres full-text, merged with reciprocal rank fusion."
+                    : "Type a query and press Search."
               }
               icon={<Search className="size-4" aria-hidden />}
               actions={
@@ -444,11 +466,11 @@ export function SearchPage() {
               }
             />
             <CardBody>
-              {!enabled ? (
+              {!submitted ? (
                 <EmptyState
                   icon={Search}
-                  title="No query yet"
-                  description="Two characters is enough. Searches are cached, so re-running the same one is instant."
+                  title="No search yet"
+                  description="Type at least two characters, then press Search or Enter. Results are cached per payload, so re-running the same one is instant."
                 />
               ) : search.isFetching && !hits.length ? (
                 <SkeletonRows rows={4} />

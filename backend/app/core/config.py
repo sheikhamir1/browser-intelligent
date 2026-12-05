@@ -228,6 +228,10 @@ class Settings(BaseSettings):
     #: a HuggingFace-format cross-encoder (config.json + model weights + tokenizer).
     #: This is the *current* choice; `reranker_models` below is the list the UI offers.
     reranker_model_path: str = ""
+    #: Device for the local cross-encoder: "auto" (CUDA when a CUDA-enabled torch
+    #: build is installed, otherwise CPU), "cuda", or "cpu". The default CPU torch
+    #: wheel cannot use the GPU; installing a CUDA torch build makes "auto" pick it up.
+    reranker_device: str = "auto"
     #: Cross-encoder rerankers offered in Settings (repo-root relative or absolute
     #: paths, comma-separated in the env). An empty entry means "no reranker".
     reranker_models: Annotated[list[str], NoDecode] = ["reranker_models/ms-marco-MiniLM-L12-v2", ""]

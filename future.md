@@ -89,6 +89,26 @@ chat header say "asking N chunk(s)", and the retrieval preview uses the same ids
 end-to-end through the Vite proxy: the outgoing `/api/chat/stream` body carried
 `chunk_ids` (one selected id) and no `document_ids`.
 
+**Completed 2026-12-05 (SEARCH-TRIGGER-01 + RERANK-GPU-01):** the retrieval lab no
+longer searches while you type. The query is held locally and submitted only by the
+Search button or Enter (changing strategy/top_k/scope/rerank also no longer refetches);
+two new `SearchPage` tests pin both the no-typing behaviour and the Enter path. The
+Re-rank switch is labelled "Re-rank" (it drives the configured local cross-encoder
+when `RERANKER_MODEL_PATH` is set, LLM listwise otherwise), defaults on from the backend
+setting, and now always sends an explicit boolean, so "off" in the lab no longer falls back to the backend's
+`ENABLE_RERANKING=true` default and rerank anyway - that hidden rerank was the ~0.7 s
+CPU spike (and ~10 s on the first, cold, cross-encoder load). LLM listwise reranking
+was implemented but broken (missing `get_chat_model`/`supports_extras` imports ->
+`NameError`, silently swallowed); imports fixed, and the retriever now reports
+"…returned no scores" instead of "applied" when a reranker yields nothing. GPU
+diagnosis: embeddings (`bge-m3`) and chat (`llama3.2:1b`) already run 100% GPU via
+Ollama; pgvector NN search is CPU-only by design but only ~12-55 ms on this corpus;
+the cross-encoder was CPU because the pinned torch wheel is CPU-only. `RERANKER_DEVICE`
+(`auto|cuda|cpu`) now selects a CUDA device when a CUDA torch build is installed, and
+`backend/requirements-gpu.txt` documents that optional install. Verified live on a
+third backend `:8003`: hybrid with rerank off = 77 ms total; vector with rerank on =
+779 ms (725 ms cross-encoder). Frontend 147 passed, lint/build green; backend suite green.
+
 **Completed 2026-12-04 (SEC-01):** security hardening. Central request-body/upload cap
 (`MAX_UPLOAD_MB` → 413) and hardening response headers (lock-down CSP, nosniff,
 X-Frame-Options, Referrer-Policy, Permissions-Policy, COOP/CORP); server-side

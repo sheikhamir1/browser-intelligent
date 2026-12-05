@@ -270,10 +270,16 @@ async def retrieve(
                 fused = kb_rerank.rerank_with_cross_encoder(
                     search_query, fused, top_n=top_k * 2
                 )
-                notes.append("local cross-encoder rerank applied")
+                if any(hit.rerank_score is not None for hit in fused):
+                    notes.append("local cross-encoder rerank applied")
+                else:
+                    notes.append("local cross-encoder rerank returned no scores")
             else:
                 fused = await kb_rerank.rerank_with_llm(search_query, fused, top_n=top_k * 2)
-                notes.append("LLM listwise rerank applied")
+                if any(hit.rerank_score is not None for hit in fused):
+                    notes.append("LLM listwise rerank applied")
+                else:
+                    notes.append("LLM rerank returned no scores")
         except Exception as exc:  # noqa: BLE001 - rerank is an optimisation, never fatal
             logger.warning("reranking failed; keeping fusion order", extra=log_data(error=str(exc)[:200]))
             notes.append(f"rerank skipped ({type(exc).__name__})")
