@@ -5,12 +5,15 @@
  * (mocked at the `conversationsApi` boundary), asserting the user-visible flow:
  * open, filter, and run a command that navigates.
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLocation } from "react-router-dom";
 
+import { useCommandPaletteStore, useDrawerStore } from "@/store/uiStore.js";
+
 import { CommandPalette } from "@/components/command/CommandPalette.jsx";
+import { SearchButton } from "@/components/command/SearchButton.jsx";
 import { renderWithProviders } from "@/test/utils.jsx";
 
 vi.mock("@/lib/api.js", async () => {
@@ -20,6 +23,13 @@ vi.mock("@/lib/api.js", async () => {
     conversationsApi: {
       ...actual.conversationsApi,
       list: vi.fn().mockResolvedValue({ items: [{ id: "c1", title: "Hello thread", preview: "hi" }], count: 1 }),
+    },
+    documentsApi: {
+      ...actual.documentsApi,
+      list: vi.fn().mockResolvedValue({
+        items: [{ id: "d1", title: "Immune system", url: "https://example.com/immune", description: "How immunity works" }],
+        total: 1,
+      }),
     },
   };
 });
@@ -39,6 +49,10 @@ const render = () =>
   );
 
 const openPalette = () => fireEvent.keyDown(document, { key: "k", code: "KeyK", ctrlKey: true });
+
+beforeEach(() => {
+  useCommandPaletteStore.setState({ open: false });
+});
 
 describe("CommandPalette", () => {
   it("opens on Ctrl+K and lists the Navigate commands", async () => {
@@ -61,5 +75,39 @@ describe("CommandPalette", () => {
     await userEvent.type(input, "{Enter}");
 
     await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("/docs"));
+  });
+
+  it("globally searches documents and conversations server-side (F-UX-02)", async () => {
+    const api = await import("@/lib/api.js");
+    render();
+    openPalette();
+
+    const input = await screen.findByPlaceholderText(/type a command/i);
+    await userEvent.type(input, "immune");
+
+    // Server results arrive grouped under Documents alongside the commands.
+    expect(await screen.findByRole("button", { name: /Immune system/ })).toBeInTheDocument();
+    expect(api.documentsApi.list).toHaveBeenCalledWith(expect.objectContaining({ q: "immune" }));
+    expect(screen.getByText("Documents")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Immune system/ }));
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("/library"));
+    expect(useDrawerStore.getState().documentId).toBe("d1");
+  });
+
+  it("opens from the top-bar Search button, which advertises its Ctrl+K shortcut", async () => {
+    renderWithProviders(
+      <>
+        <SearchButton />
+        <CommandPalette />
+      </>,
+      { route: "/chat" },
+    );
+
+    const button = screen.getByRole("button", { name: /Search \(Ctrl\+K\)/ });
+    expect(button).toHaveTextContent("Ctrl K");
+    await userEvent.click(button);
+
+    expect(await screen.findByPlaceholderText(/type a command/i)).toBeInTheDocument();
   });
 });

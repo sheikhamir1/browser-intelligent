@@ -136,10 +136,11 @@ still scoped RAG.
 2. **F-UX-01 — Command palette, Ctrl/⌘+K (DONE 2026-12-03).** `CommandPalette.jsx`
    (Radix Dialog, `mod+k`): grouped Navigate / Actions / Conversations, filter + ↑/↓/Enter,
    actions (new chat, save page, toggle theme, toggle sidebar). **Resume:** none — done.
-3. **U-DOC-05 — "Which models are supported" reference prompt (NOT STARTED).** A
-   copy-paste prompt the user can hand to any AI so it lists the models that actually work
-   with this codebase (LLM + embedding + reranker, with widths/caveats), so model choices stop
-   being guesswork. Plain Markdown doc + a link from the Settings Models card.
+3. **U-DOC-05 — "Which models are supported" reference prompt (DONE 2026-12-05).** Shipped as
+   root `MODELS.md` (copy-paste prompt + per-arm tables + hard constraints, sourced from
+   `config.py` defaults and `KNOWN_EMBEDDING_WIDTHS`), listed in the Docs dock, and linked
+   from the Settings Models card ("Supported models" → `/docs?doc=MODELS.md`).
+   **Resume:** none — done.
 4. **Model badge check (DONE 2026-12-04).** Resolved by CHAT-BADGE-01: the chat header now
    shows the engine/model that actually answered (from the streamed `meta`/`done` frames), not
    the conversation's stored default — verified live for gemini-3.5-flash-lite and llama3.2:1b.
@@ -159,8 +160,8 @@ still scoped RAG.
 6. **Finish U-SEC-01's Docker half (DONE 2026-12-03).** Compose published ports are now
    prefixed with `127.0.0.1:` (postgres/api/frontend in `docker-compose.yml`, web in
    `docker-compose.prod.yml`). **Resume:** none — done.
-5. **Then the roadmap below**, in this order: **F-UX-02 global search** (docs + conversations,
-   shares the palette), **U-UX-01 first-run onboarding**, **U-DATA-05 + U-ING-05 bulk re-index
+5. **Then the roadmap below**, in this order: ~~F-UX-02 global search~~ **(DONE 2026-12-05 — the
+   command palette server-searches documents + conversations in one box)**, **U-UX-01 first-run onboarding**, **U-DATA-05 + U-ING-05 bulk re-index
    with progress**, **U-DATA-03 + U-UX-07 soft-delete + undo toast**, **U-UX-03 + U-UX-04
    state/a11y audits**, then Phase 2 (U-RAG-02 multilingual FTS, U-ING-01 PDF ingestion,
    U-TEST-02 Playwright E2E).
@@ -461,11 +462,9 @@ Everything else is normal product improvement.
       **P1 · S · Phase 1.**
 - [ ] **U-DOC-04 — Architecture diagram + data-flow** (ingest → chunk → embed → retrieve →
       answer). **P2 · S · Phase 1.**
-- [ ] **U-DOC-05 — "Which models are supported" reference prompt.** A copy-paste prompt the
-      user can hand to any AI, containing the exact constraints of this codebase (provider
-      arms, embedding widths vs the pgvector column, reranker format, per-request override),
-      so it returns a list of models that actually work instead of plausible guesses. Plain
-      Markdown, linked from the Settings → Models card. **P1 · S · Phase 1.**
+- [x] **U-DOC-05 — "Which models are supported" reference prompt.** *Done 2026-12-05 — root
+      `MODELS.md` (from `config.py` defaults + `KNOWN_EMBEDDING_WIDTHS`), Docs-dock listed,
+      linked from Settings → Models.* **P1 · S · Phase 1.**
 
 ---
 
@@ -480,8 +479,10 @@ Everything else is normal product improvement.
       inside the app, so the full spec is readable without opening an editor. The user is
       a developer reading this repo before shipping it to GitHub; the doc surface should
       be in the product. Pattern to copy: the Library's tags facets rail. **P2 · M · Phase 1.**
-- [ ] **F-UX-02 — Global search** across documents **and** conversations in one box.
-      **P1 · M · Phase 1.**
+- [x] **F-UX-02 — Global search** across documents **and** conversations in one box. *Done
+      2026-12-05 — the Ctrl+K palette server-searches documents (title/URL/site/tags) and
+      conversations (`q` on the existing list endpoints) alongside Navigate/Actions;
+      document hits open the Library drawer at the document; top bars carry a Search button with the Ctrl+K hint.* **P1 · M · Phase 1.**
 - [ ] **F-UX-03 — Collections / folders** for saved pages (beyond tags). **P1 · M · Phase 2.**
 - [ ] **F-UX-04 — Saved views / saved filters.** **P2 · M · Phase 2.**
 - [ ] **F-UX-05 — Drag-and-drop file/PDF dropzone.** **P1 · M · Phase 2.**

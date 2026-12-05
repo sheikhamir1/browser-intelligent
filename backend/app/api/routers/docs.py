@@ -30,7 +30,7 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/docs", tags=["docs"])
 
 #: Preferred display order; anything else is appended alphabetically.
-_ORDER = ["README.md", "STARTUP.md", "future.md", "tracker.md", "SECURITY.md"]
+_ORDER = ["README.md", "MODELS.md", "STARTUP.md", "future.md", "tracker.md", "SECURITY.md"]
 
 
 def _docs_dir() -> Path:

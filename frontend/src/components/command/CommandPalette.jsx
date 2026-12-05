@@ -7,7 +7,9 @@
  * overlays, so focus trapping / Esc / scroll-lock come for free.
  *
  * The list is grouped (Navigate / Actions / Conversations) and filtered by the
- * typed text; ↑/↓ move the selection, Enter runs it, Esc closes.
+ * typed text; ↑/↓ move the selection, Enter runs it, Esc closes. Typing two or
+ * more characters also runs a global search (F-UX-02): saved documents and
+ * conversations are queried on the server and grouped into the same box.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -31,7 +33,10 @@ import {
 import { cn } from "@/lib/format.js";
 import { applyTheme, nextTheme, readStoredTheme } from "@/lib/theme.js";
 import { useConversations } from "@/hooks/queries.js";
-import { useIngestStore } from "@/store/uiStore.js";
+import { useCommandPaletteStore, useIngestStore, useDrawerStore } from "@/store/uiStore.js";
+import { useQuery } from "@tanstack/react-query";
+import { conversationsApi, documentsApi } from "@/lib/api.js";
+import { queryKeys } from "@/lib/queryClient.js";
 
 const NAV = [
   { to: "/", label: "Home", hint: "Overview and recent activity", icon: Home },
@@ -47,20 +52,45 @@ const NAV = [
  * @param {{onToggleSidebar?: ()=>void}} props
  */
 export function CommandPalette({ onToggleSidebar }) {
-  const [open, setOpen] = useState(false);
+  const open = useCommandPaletteStore((state) => state.open);
+  const setOpen = useCommandPaletteStore((state) => state.setOpen);
+  const togglePalette = useCommandPaletteStore((state) => state.toggle);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
   const navigate = useNavigate();
   const openIngest = useIngestStore((state) => state.openDialog);
+  const openAtChunk = useDrawerStore((state) => state.openAtChunk);
   const conversations = useConversations(8);
 
-  // Ctrl/⌘+K toggles the palette from anywhere (including inside inputs).
+  // Global search (F-UX-02): one box, two corpora. While the palette is open and
+  // the text is long enough to be worth a round trip, search saved documents
+  // (title/URL/site/tags) and conversations on the server - the same `q` the
+  // Library and the conversation rail already use - instead of only filtering
+  // the commands and recent threads already in memory.
+  const searchText = query.trim();
+  const searching = open && searchText.length >= 2;
+  const documentHits = useQuery({
+    queryKey: queryKeys.documents({ q: searchText, limit: 8 }),
+    queryFn: () => documentsApi.list({ q: searchText, limit: 8 }),
+    enabled: searching,
+    staleTime: 15_000,
+  });
+  const conversationHits = useQuery({
+    queryKey: queryKeys.conversations({ q: searchText, limit: 8 }),
+    queryFn: () => conversationsApi.list({ q: searchText, limit: 8, offset: 0, status: "active" }),
+    enabled: searching,
+    staleTime: 15_000,
+  });
+
+  // Ctrl/⌘+K toggles the palette from anywhere (including inside inputs). The
+  // top bars' Search button toggles the same store flag, so the shortcut and
+  // the button can never disagree about whether the palette is open.
   useHotkeys(
     "mod+k",
     (event) => {
       event.preventDefault();
-      setOpen((value) => !value);
+      togglePalette();
     },
     { enableOnFormTags: true },
   );
@@ -130,24 +160,57 @@ export function CommandPalette({ onToggleSidebar }) {
         run: go(item.to),
       })),
     ];
-    for (const conversation of conversations.data?.items ?? []) {
-      list.push({
-        id: `conv-${conversation.id}`,
-        group: "Conversations",
-        label: conversation.title || "Untitled conversation",
-        hint: conversation.preview || "",
-        icon: MessageSquare,
-        run: go(`/c/${conversation.id}`),
-      });
+    if (searching) {
+      for (const item of documentHits.data?.items ?? []) {
+        list.push({
+          id: `doc-${item.id}`,
+          group: "Documents",
+          label: item.title || item.url || "Untitled document",
+          hint: item.description || item.site_name || item.url || "",
+          icon: FileText,
+          server: true,
+          run: () => {
+            setOpen(false);
+            navigate("/library");
+            openAtChunk(item.id, 0);
+          },
+        });
+      }
+      for (const conversation of conversationHits.data?.items ?? []) {
+        list.push({
+          id: `conv-${conversation.id}`,
+          group: "Conversations",
+          label: conversation.title || "Untitled conversation",
+          hint: conversation.preview || "",
+          icon: MessageSquare,
+          server: true,
+          run: go(`/c/${conversation.id}`),
+        });
+      }
+    } else {
+      for (const conversation of conversations.data?.items ?? []) {
+        list.push({
+          id: `conv-${conversation.id}`,
+          group: "Conversations",
+          label: conversation.title || "Untitled conversation",
+          hint: conversation.preview || "",
+          icon: MessageSquare,
+          run: go(`/c/${conversation.id}`),
+        });
+      }
     }
     return list;
-  }, [navigate, openIngest, onToggleSidebar, conversations.data]);
+  }, [navigate, openIngest, onToggleSidebar, conversations.data, searching, documentHits.data, conversationHits.data, openAtChunk, setOpen]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return commands;
-    return commands.filter((command) =>
-      `${command.group} ${command.label} ${command.hint ?? ""}`.toLowerCase().includes(needle),
+    // Server hits already matched `q` on fields that may not be shown (tags,
+    // URL) - filtering them again on label/hint would hide valid results.
+    return commands.filter(
+      (command) =>
+        command.server ||
+        `${command.group} ${command.label} ${command.hint ?? ""}`.toLowerCase().includes(needle),
     );
   }, [commands, query]);
 
@@ -239,6 +302,9 @@ export function CommandPalette({ onToggleSidebar }) {
                 })}
               </div>
             ))}
+            {searching && (documentHits.isFetching || conversationHits.isFetching) ? (
+              <p className="px-3 py-2 text-[12px] text-muted">Searching documents and conversations…</p>
+            ) : null}
             {!filtered.length ? (
               <p className="px-3 py-6 text-center text-[13px] text-muted">No commands match “{query}”.</p>
             ) : null}

@@ -19,7 +19,8 @@
  *   - **Reranker** is a process-level path fixed by `RERANKER_MODEL_PATH`. It is shown
  *     read-only alongside the .env variable that selects it.
  */
-import { Cpu, Database, Layers, RefreshCcw, TriangleAlert } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { BookOpen, Cpu, Database, Layers, RefreshCcw, TriangleAlert } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
 import { Badge, Button } from "@/components/ui/Button.jsx";
@@ -77,6 +78,7 @@ function OptionRow({ selected, disabled, title, meta, badge, onSelect }) {
 
 export function ModelPicker() {
   const catalog = useModelCatalog({ probe: true });
+  const navigate = useNavigate();
   const chatModel = useSettings((state) => state.overrides.model ?? null);
   const setOverride = useSettings((state) => state.setOverride);
 
@@ -101,9 +103,14 @@ export function ModelPicker() {
         title="Models"
         subtitle="Pick the model that answers each question. The embedding and reranker models come from the backend's environment and are shown read-only."
         actions={
-          <Button size="sm" variant="ghost" icon={<RefreshCcw className={cn("size-3.5", catalog.isFetching && "animate-spin")} aria-hidden />} onClick={() => catalog.refetch()}>
-            Refresh
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button size="sm" variant="ghost" icon={<BookOpen className="size-3.5" aria-hidden />} onClick={() => navigate("/docs?doc=MODELS.md")}>
+              Supported models
+            </Button>
+            <Button size="sm" variant="ghost" icon={<RefreshCcw className={cn("size-3.5", catalog.isFetching && "animate-spin")} aria-hidden />} onClick={() => catalog.refetch()}>
+              Refresh
+            </Button>
+          </div>
         }
       />
       <CardBody className="space-y-5">

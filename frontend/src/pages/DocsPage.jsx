@@ -9,6 +9,7 @@
  * Data comes from `GET /api/docs` (list) and `GET /api/docs/{name}` (content),
  * served straight from the repo root by the backend - no data model change.
  */
+import { useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, ChevronRight, FileText, RefreshCcw } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
@@ -35,10 +36,14 @@ export function DocsPage() {
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
 
   const [selected, setSelected] = useState("");
-  // Default to the first file once the list arrives (README is first by design).
+  const [searchParams] = useSearchParams();
+  // Default to the first file once the list arrives (README is first by design),
+  // unless the URL names one (?doc=MODELS.md - the Settings Models card links here).
   useEffect(() => {
-    if (!selected && items.length) setSelected(items[0].name);
-  }, [items, selected]);
+    if (selected || !items.length) return;
+    const requested = searchParams.get("doc");
+    setSelected(items.some((item) => item.name === requested) ? requested : items[0].name);
+  }, [items, selected, searchParams]);
 
   const doc = useDoc(selected);
   const active = items.find((item) => item.name === selected) ?? null;
@@ -143,7 +148,7 @@ export function DocsPage() {
         <EmptyState
           icon={BookOpen}
           title="No Markdown documents found"
-          description="The Docs dock reads the repository's root .md files (README, STARTUP, tracker, future, SECURITY). None were found in this deployment's docs directory."
+          description="The Docs dock reads the repository's root .md files (README, MODELS, STARTUP, tracker, future, SECURITY). None were found in this deployment's docs directory."
         />
       );
     }

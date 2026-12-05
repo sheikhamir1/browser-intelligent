@@ -41,6 +41,7 @@ import { motion } from "framer-motion";
 import { cn, number as fmtNumber } from "@/lib/format.js";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
 import { HealthBadge } from "@/components/common/HealthBadge.jsx";
+import { SearchButton } from "@/components/command/SearchButton.jsx";
 import { Logo } from "@/components/ui/Logo.jsx";
 import { Card, SkeletonRows } from "@/components/ui/Surfaces.jsx";
 import { ThemeMenu } from "@/components/ui/ThemeMenu.jsx";
@@ -78,6 +79,7 @@ function HomeTopBar() {
       {/* Constant controls, in the same order as the app Header (page action →
           health → theme), so muscle memory transfers between routes. */}
       <div className="ms-auto flex shrink-0 items-center gap-1.5">
+        <SearchButton />
         <IconButton label="Dashboard" variant="ghost" onClick={() => navigate("/dashboard")}>
           <LayoutDashboard className="size-4" />
         </IconButton>

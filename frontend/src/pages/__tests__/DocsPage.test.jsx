@@ -69,6 +69,14 @@ describe("DocsPage", () => {
     expect(await screen.findByText(/Body of future\.md\./)).toBeInTheDocument();
   });
 
+  it("opens the file named by ?doc= instead of the first one (Settings Models card deep link)", async () => {
+    seed();
+    renderWithProviders(<DocsPage />, { route: "/docs?doc=future.md" });
+
+    await waitFor(() => expect(api.docsApi.get).toHaveBeenCalledWith("future.md"));
+    expect(await screen.findByText(/Body of future\.md\./)).toBeInTheDocument();
+  });
+
   it("shows a friendly empty state when no Markdown files are found", async () => {
     seed([]);
     render();

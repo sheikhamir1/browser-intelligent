@@ -21,6 +21,7 @@ import { PanelLeft, Plus } from "lucide-react";
 import { cn } from "@/lib/format.js";
 import { Button, IconButton } from "@/components/ui/Button.jsx";
 import { HealthBadge } from "@/components/common/HealthBadge.jsx";
+import { SearchButton } from "@/components/command/SearchButton.jsx";
 import { ThemeMenu } from "@/components/ui/ThemeMenu.jsx";
 import { useIngestStore, useSidebarStore } from "@/store/uiStore.js";
 
@@ -51,6 +52,7 @@ export function Header({ title, subtitle, actions, className, sticky = false, sh
 
       <div className="flex shrink-0 items-center gap-1.5">
         {actions}
+        <SearchButton />
         {/* HealthBadge is its own button with its own tooltip; wrapping it in
             another Tooltip would nest two triggers and break the a11y chain. */}
         <HealthBadge />

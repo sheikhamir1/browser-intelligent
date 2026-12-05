@@ -164,3 +164,14 @@ export const useSidebarStore = create((set) => ({
   mobileOpen: false,
   setMobileOpen: (mobileOpen) => set({ mobileOpen }),
 }));
+
+/**
+ * Command-palette visibility (F-UX-02). The palette itself lives in the app
+ * shell, but the top bar's Search button has to open it too, so the open flag is
+ * shared state rather than component-local useState.
+ */
+export const useCommandPaletteStore = create((set) => ({
+  open: false,
+  setOpen: (open) => set({ open }),
+  toggle: () => set((state) => ({ open: !state.open })),
+}));
