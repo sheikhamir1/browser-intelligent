@@ -29,9 +29,16 @@ async def search(payload: SearchRequest) -> dict[str, Any]:
     if not query:
         raise ValidationError("query must not be blank")
 
+    vector_query = query
+    if payload.hyde:
+        from app.services.rag.chains import hyde_query
+
+        vector_query = await hyde_query(query)
+
     outcome = await retrieve(
         query,
         effective_query=query,
+        vector_query=vector_query,
         top_k=payload.top_k,
         candidate_k=payload.top_k * 4,
         hybrid=settings.enable_hybrid_search if payload.hybrid is None else payload.hybrid,

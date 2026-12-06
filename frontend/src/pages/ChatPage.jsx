@@ -69,11 +69,11 @@ const CHAT_LAYOUT_ID = "browser-intelligence:chat-panels";
 const HISTORY_PANEL_ID = "conversations";
 const RAIL_PANEL_ID = "rail";
 const HISTORY_DEFAULT = "17rem";
-const HISTORY_MIN = "14rem";
+const HISTORY_MIN = "16rem";
 const HISTORY_MAX = "24rem";
 const THREAD_MIN = "24rem";
 const RAIL_DEFAULT = "21rem";
-const RAIL_MIN = "14rem";
+const RAIL_MIN = "16rem";
 /** Generous but bounded: a wider rail than this starves the transcript. */
 const RAIL_MAX = "48rem";
 

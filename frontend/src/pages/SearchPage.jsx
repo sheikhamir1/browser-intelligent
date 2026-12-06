@@ -33,7 +33,7 @@ import { queryKeys } from "@/lib/queryClient.js";
 const SEARCH_LAYOUT_ID = "browser-intelligence:search-layout";
 const SCOPE_PANEL_ID = "search-scope";
 const SCOPE_DEFAULT = "16rem";
-const SCOPE_MIN = "13rem";
+const SCOPE_MIN = "15rem";
 const SCOPE_MAX = "24rem";
 
 // The API exposes exactly two arms to choose between (`SearchRequest.hybrid`): the
@@ -77,12 +77,14 @@ export function SearchPage() {
   const [minSimilarity, setMinSimilarity] = useState(0);
   const [rerank, setRerank] = useState(true);
   const rerankDefaultApplied = useRef(false);
+  const [hyde, setHyde] = useState(false);
 
   // Default Re-rank from the backend setting once config loads (on by default).
   useEffect(() => {
     if (rerankDefaultApplied.current || !config?.retrieval) return;
     rerankDefaultApplied.current = true;
     setRerank(Boolean(config.retrieval.rerank_enabled));
+    setHyde(Boolean(config.retrieval.query_expansion_enabled));
   }, [config]);
 
   const [showPayload, setShowPayload] = useState(false);
@@ -96,10 +98,11 @@ export function SearchPage() {
       top_k: topK,
       hybrid: strategy === "hybrid",
       rerank,
+      hyde,
       ...(minSimilarity > 0 ? { min_similarity: minSimilarity } : {}),
       ...(scope.ids.length ? { documents: scope.ids } : {}),
     }),
-    [query, topK, strategy, rerank, minSimilarity, scope.ids],
+    [query, topK, strategy, rerank, hyde, minSimilarity, scope.ids],
   );
 
   const previewPayload = buildPayload();
@@ -350,6 +353,15 @@ export function SearchPage() {
                 </div>
               </div>
 
+              <div className="rounded-lg border border-line bg-surface-2/60 px-3 py-2">
+                <Switch
+                  label="HyDE expansion"
+                  description="Embed a hypothetical answer instead of the query (extra model call, opt-in)"
+                  checked={hyde}
+                  onCheckedChange={setHyde}
+                />
+              </div>
+
               {showPayload ? (
                 <pre className="overflow-x-auto rounded-lg border border-line bg-surface-2 p-2.5 font-mono text-[11px] leading-relaxed text-ink-soft">
                   POST /api/search {"->"} {JSON.stringify(submitted ?? previewPayload)}
@@ -537,22 +549,30 @@ export function SearchPage() {
                       </p>
 
                       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                        <span className="flex items-center gap-1.5 text-[11px] text-muted">
+                        <span className="flex items-center gap-1.5 text-[11px] text-muted" title="Cosine similarity between query and chunk (0–1; higher is closer)">
                           <span className="tracking-wide uppercase">vector</span>
                           <span className="relative h-1 w-16 overflow-hidden rounded-full bg-surface-3">
                             <span className="absolute inset-y-0 left-0 rounded-full bg-accent" style={{ width: `${Math.max(4, (hit.similarity ?? 0) * 100)}%` }} />
                           </span>
                           <span className="font-mono tabular-nums">{percent(hit.similarity)}</span>
                         </span>
-                        <span className="flex items-center gap-1.5 text-[11px] text-muted">
+                        <span className="flex items-center gap-1.5 text-[11px] text-muted" title="Keyword (full-text) match strength relative to the strongest keyword hit">
                           <span className="tracking-wide uppercase">keyword</span>
                           <span className="relative h-1 w-16 overflow-hidden rounded-full bg-surface-3">
                             <span className="absolute inset-y-0 left-0 rounded-full bg-[color:var(--info)]" style={{ width: `${Math.max(4, Math.min(100, (hit.keyword_score ?? 0) * 100))}%` }} />
                           </span>
                           <span className="font-mono tabular-nums">{Number(hit.keyword_score ?? 0).toFixed(3)}</span>
                         </span>
-                        {Number.isFinite(hit.fused_score) ? <span className="font-mono text-[11px] text-muted">fused {hit.fused_score.toFixed(4)}</span> : null}
-                        {Number.isFinite(hit.rerank_score) ? <Badge tone="warn">rerank {hit.rerank_score.toFixed(2)}</Badge> : null}
+                        {Number.isFinite(hit.fused_score) ? (
+                          <span className="font-mono text-[11px] text-muted" title="Reciprocal-rank fusion score — ranking only, not a probability">
+                            fused {hit.fused_score.toFixed(4)}
+                          </span>
+                        ) : null}
+                        {Number.isFinite(hit.rerank_score) ? (
+                          <Badge tone="warn" title="Cross-encoder rerank logit (higher ranks first; scale depends on the reranker)">
+                            rerank {hit.rerank_score.toFixed(2)}
+                          </Badge>
+                        ) : null}
                         <span className="ms-auto flex items-center gap-1">
                           <Tooltip content="Ask about only this chunk (the rest of the document is not sent)">
                             <IconButton label="Ask about this chunk" size="icon-sm" variant="ghost" onClick={() => askAboutChunk(hit)}>

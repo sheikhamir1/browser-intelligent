@@ -89,7 +89,7 @@ def list_documents(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Re-run cleaning, chunking and embedding for a document",
 )
-async def reindex_document(document_id: uuid.UUID) -> IngestResponse:
+async def reindex_document(document_id: uuid.UUID, session: SessionDep) -> IngestResponse:
     """
     Re-index from the *stored* chunk text (no re-fetch, so it works offline too).
 
@@ -123,6 +123,8 @@ async def reindex_document(document_id: uuid.UUID) -> IngestResponse:
         raise ConflictError("No stored text to re-index - re-save the page instead")
     if prepared.job_id:
         pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
+    document_repo.record_audit(session, "document.reindex", "document", document_id, {"scope": "single"})
+    session.commit()
     return IngestResponse(
         document_id=uuid.UUID(prepared.document_id),
         job_id=uuid.UUID(prepared.job_id) if prepared.job_id else None,
@@ -291,6 +293,13 @@ def delete_document(
         deleted = document_repo.soft_delete_document(session, document_id)
     if not deleted:
         raise NotFoundError(f"Document {document_id} not found")
+    document_repo.record_audit(
+        session,
+        "document.delete_permanent" if permanent else "document.soft_delete",
+        "document",
+        document_id,
+        {"permanent": permanent},
+    )
     # Commit now, not in get_db teardown: teardown runs after the response is
     # sent, so an immediate follow-up read (the UI refetch after Undo/delete)
     # would race the commit and briefly see the pre-delete state.
@@ -328,6 +337,14 @@ def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteR
         affected = document_repo.delete_many(session, ids)
     else:
         affected = document_repo.soft_delete_many(session, ids)
+    for affected_id in affected:
+        document_repo.record_audit(
+            session,
+            "document.delete_permanent" if payload.get("permanent") is True else "document.soft_delete",
+            "document",
+            affected_id,
+            {"permanent": payload.get("permanent") is True},
+        )
     session.commit()  # see delete_document: visibility must not race teardown
     return DocumentDeleteResponse(deleted=affected, count=len(affected), failed=failed)  # type: ignore[arg-type]
 
@@ -337,6 +354,8 @@ def restore_many(payload: dict[str, Any], session: SessionDep) -> DocumentRestor
     """Body: ``{"ids": [...]}``. Brings soft-deleted documents back to live."""
     ids, failed = _parse_id_list(payload)
     restored = document_repo.restore_many(session, ids)
+    for restored_id in restored:
+        document_repo.record_audit(session, "document.restore", "document", restored_id, {})
     session.commit()  # see delete_document: visibility must not race teardown
     return DocumentRestoreResponse(restored=restored, count=len(restored), failed=failed)  # type: ignore[arg-type]
 
@@ -374,6 +393,10 @@ async def import_corpus(payload: CorpusImportRequest) -> CorpusImportResponse:
             skipped.append({"url": item.url, "error": str(exc)[:200]})
             continue
         imported += 1
+        with session_scope() as audit_session:
+            document_repo.record_audit(
+                audit_session, "document.import", "document", prepared.document_id, {"url": item.url}
+            )
         if prepared.job_id:
             pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
             job_ids.append(uuid.UUID(prepared.job_id))
@@ -397,6 +420,13 @@ def delete_all(payload: DeleteAllRequest, session: SessionDep) -> DeleteAllRespo
             session.scalars(select(Document.id).where(Document.deleted_at.is_(None))).all()
         )
         affected = document_repo.soft_delete_many(session, live_ids)
+    document_repo.record_audit(
+        session,
+        "documents.delete_all",
+        "corpus",
+        "corpus",
+        {"affected": len(affected), "permanent": payload.permanent},
+    )
     session.commit()
     logger.warning(
         "delete-all executed",
@@ -446,10 +476,14 @@ async def reindex_corpus(session: SessionDep, payload: BulkReindexRequest | None
             if prepared.job_id:
                 pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
             scheduled.append(str(document_id))
+            document_repo.record_audit(
+                session, "document.reindex", "document", document_id, {"scope": "selected"}
+            )
         logger.info(
             "bulk reindex scheduled",
             extra=log_data(documents=len(scheduled), failed=len(failed)),
         )
+        session.commit()
         return {
             "scheduled": len(scheduled),
             "documents": scheduled,
@@ -462,6 +496,14 @@ async def reindex_corpus(session: SessionDep, payload: BulkReindexRequest | None
     if not doc_ids:
         return {"scheduled": 0, "documents": [], "failed": []}
     pipeline.schedule_reindex_corpus(doc_ids)
+    document_repo.record_audit(
+        session,
+        "corpus.reindex",
+        "corpus",
+        "corpus",
+        {"documents": len(doc_ids), "scope": "all"},
+    )
+    session.commit()
     logger.info("reindex scheduled", extra=log_data(documents=len(doc_ids)))
     return {
         "scheduled": len(doc_ids),

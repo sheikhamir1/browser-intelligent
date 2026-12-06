@@ -115,13 +115,13 @@ def test_migration_runner_adds_soft_delete_column_once():
         conn.execute(text("CREATE TABLE documents (id INTEGER PRIMARY KEY, title TEXT)"))
         conn.execute(text("INSERT INTO documents (id, title) VALUES (1, 'legacy')"))
 
-    assert run_migrations(engine) == [1]
+    assert run_migrations(engine) == [1, 2]
     columns = {col["name"] for col in inspect(engine).get_columns("documents")}
     assert "deleted_at" in columns
     with engine.connect() as conn:
         versions = [row[0] for row in conn.execute(text("SELECT version FROM schema_migrations"))]
         title = conn.execute(text("SELECT title FROM documents WHERE id = 1")).scalar()
-    assert versions == [1]
+    assert versions == [1, 2]
     assert title == "legacy"
     assert run_migrations(engine) == []  # idempotent
 
@@ -253,3 +253,20 @@ def test_provider_switch_lock_and_singleton_reset_safety():
         assert second is not first
 
     asyncio.run(scenario())
+
+
+def test_audit_feed_records_soft_delete(client, clean_tables):
+    doc_id, _ = _ingest(client, title="Audit Doc", body=BODY + " auditprobe")
+    assert client.request("DELETE", f"/api/documents/{doc_id}").status_code == 204
+    feed = client.get("/api/audit", params={"limit": 10}).json()
+    actions = [(row["action"], row["target_id"]) for row in feed["items"]]
+    assert ("document.soft_delete", doc_id) in actions
+
+
+def test_metrics_endpoint_exposition(client, clean_tables):
+    _ingest(client, title="Metrics Doc", body=BODY + " metricsprobe")
+    response = client.get("/api/metrics")
+    assert response.status_code == 200, response.text
+    assert "# HELP browser_intelligence_documents_total" in response.text
+    assert "browser_intelligence_documents_total 1" in response.text
+    assert "browser_intelligence_chunks_embedded" in response.text

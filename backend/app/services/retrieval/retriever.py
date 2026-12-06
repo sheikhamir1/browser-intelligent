@@ -176,6 +176,7 @@ async def retrieve(
     min_similarity: float | None = None,
     max_chunks_per_document: int | None = None,
     effective_query: str | None = None,
+    vector_query: str | None = None,
 ) -> RetrievalOutcome:
     """
     Retrieve the chunks that should ground an answer.
@@ -183,6 +184,8 @@ async def retrieve(
     ``effective_query`` is the (possibly history-rewritten) question used for
     embedding and search, while ``query`` stays the user's original wording - so
     source snippets are cut around what the user actually typed.
+    ``vector_query`` (HyDE, U-RAG-04) replaces only the embedding input; the
+    keyword arm and snippets keep using ``effective_query``.
     """
     engine = engine or get_engine()
 
@@ -228,7 +231,7 @@ async def retrieve(
 
     provider = await get_embedding_provider()
     try:
-        query_vector = await provider.embed_query(search_query)
+        query_vector = await provider.embed_query(vector_query or search_query)
     except Exception as exc:
         logger.error("query embedding failed", extra=log_data(error=str(exc)[:300]))
         raise

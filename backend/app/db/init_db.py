@@ -32,6 +32,7 @@ from app.core.logging import get_logger, log_data
 from app.db.database import get_engine
 
 # Import models so their tables are registered on Base.metadata.
+from app.models import audit as _audit_models  # noqa: F401
 from app.models import conversation as _conversation_models  # noqa: F401
 from app.models import document as _document_models  # noqa: F401
 from app.models import ingestion_job as _job_models  # noqa: F401
@@ -110,7 +111,12 @@ def run_migrations(engine: Engine) -> list[int]:
     the column from the models directly, so step 1 is a recorded no-op there.
     Returns the versions applied by this call.
     """
-    steps = [(1, "documents.deleted_at (soft-delete)", ensure_soft_delete_column)]
+    steps = [
+        (1, "documents.deleted_at (soft-delete)", ensure_soft_delete_column),
+        # audit_events arrives via create_all (new table); recorded here so the
+        # version history stays truthful on upgraded databases.
+        (2, "audit_events table", lambda engine: False),
+    ]
     ts_type = "TIMESTAMPTZ" if engine.dialect.name == "postgresql" else "DATETIME"
     with engine.begin() as conn:
         conn.execute(

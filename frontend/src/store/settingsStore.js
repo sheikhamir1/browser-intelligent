@@ -23,6 +23,7 @@ export const OVERRIDE_KEYS = [
   "min_similarity",
   "max_chunks_per_document",
   "rewrite_query",
+  "hyde",
   "temperature",
   "max_tokens",
   "top_p",

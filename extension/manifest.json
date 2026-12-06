@@ -34,8 +34,7 @@
   ],
   "host_permissions": [
     "http://*/*",
-    "https://*/*",
-    "file:///*"
+    "https://*/*"
   ],
   "short_name": "Knowledge Base"
 }

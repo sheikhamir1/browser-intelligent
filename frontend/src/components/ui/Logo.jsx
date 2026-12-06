@@ -27,14 +27,14 @@ export function Logo({ className, size = 36, title = "Browser Intelligence" }) {
           <stop offset="1" stopColor="#020617" />
         </linearGradient>
         <linearGradient id={markId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#5eead4" />
-          <stop offset="1" stopColor="#22d3ee" />
+          <stop offset="0" style={{ stopColor: "var(--brand)" }} />
+          <stop offset="1" style={{ stopColor: "var(--accent)" }} />
         </linearGradient>
       </defs>
 
       {/* App-icon badge */}
       <rect x="2.5" y="2.5" width="43" height="43" rx="13" fill={`url(#${badgeId})`} />
-      <rect x="2.5" y="2.5" width="43" height="43" rx="13" fill="none" stroke="#22d3ee" strokeOpacity="0.35" strokeWidth="1.5" />
+      <rect x="2.5" y="2.5" width="43" height="43" rx="13" fill="none" style={{ stroke: "var(--brand)" }} strokeOpacity="0.35" strokeWidth="1.5" />
 
       {/* Browser window */}
       <rect x="12" y="11.5" width="24" height="25" rx="4.5" fill="none" stroke={`url(#${markId})`} strokeWidth="2.4" />
@@ -43,13 +43,13 @@ export function Logo({ className, size = 36, title = "Browser Intelligence" }) {
       {/* Knowledge graph, with the grounded passage filled */}
       <path
         d="M18.6 25.2 28.4 23.2M18.6 25.2 22.6 30.8M28.4 23.2 22.6 30.8"
-        stroke="#5eead4"
+        style={{ stroke: "var(--accent)" }}
         strokeWidth="1.5"
         strokeOpacity="0.75"
         strokeLinecap="round"
       />
-      <circle cx="18.6" cy="25.2" r="1.9" fill="#5eead4" />
-      <circle cx="28.4" cy="23.2" r="1.9" fill="#5eead4" />
+      <circle cx="18.6" cy="25.2" r="1.9" style={{ fill: "var(--accent)" }} />
+      <circle cx="28.4" cy="23.2" r="1.9" style={{ fill: "var(--accent)" }} />
       <circle cx="22.6" cy="30.8" r="2.8" fill={`url(#${markId})`} />
     </svg>
   );

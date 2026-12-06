@@ -26,6 +26,8 @@ export const DEFAULT_SETTINGS = {
   confirmBulk: true,
   /** Popup and options theme: "light", "dark", or "system" (follows OS). */
   theme: "light",
+  /** Hosts that must never be saved (U-EXT-03): comma/newline list, supports *.example.com. */
+  neverSaveHosts: "",
 };
 
 const HISTORY_LIMIT = 30;
@@ -82,6 +84,31 @@ export function hostOf(url) {
   } catch {
     return "";
   }
+}
+
+/** Normalise a never-save setting (string or list) into lowercase patterns. */
+export function neverSavePatterns(value) {
+  const parts = Array.isArray(value) ? value : String(value ?? "").split(/[,\n]/);
+  return parts
+    .map((part) => String(part).trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0].replace(/^www\./, ""))
+    .filter(Boolean);
+}
+
+/**
+ * True when the URL's host is on the never-save list (U-EXT-03).
+ * Patterns: exact host (`example.com`) or wildcard subdomain (`*.example.com`,
+ * which also matches the bare host). Empty/invalid URLs never match.
+ */
+export function isNeverSaveHost(url, patterns) {
+  const host = hostOf(url).toLowerCase();
+  if (!host) return false;
+  return neverSavePatterns(patterns).some((pattern) => {
+    if (pattern.startsWith("*.")) {
+      const suffix = pattern.slice(1); // ".example.com"
+      return host.endsWith(suffix) || host === pattern.slice(2);
+    }
+    return host === pattern;
+  });
 }
 
 export function truncate(value, max) {

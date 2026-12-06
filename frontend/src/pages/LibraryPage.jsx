@@ -51,7 +51,7 @@ const PAGE_SIZES = [15, 25, 50, 100];
 const LIBRARY_LAYOUT_ID = "browser-intelligence:library-layout";
 const FACETS_PANEL_ID = "library-facets";
 const FACETS_DEFAULT = "15rem";
-const FACETS_MIN = "12rem";
+const FACETS_MIN = "14rem";
 const FACETS_MAX = "22rem";
 
 export function LibraryPage() {

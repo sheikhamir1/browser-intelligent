@@ -136,6 +136,23 @@ CONDENSE_PROMPT = ChatPromptTemplate.from_messages(
     ]
 )
 
+#: HyDE (U-RAG-04): a hypothetical answer passage embeds closer to real
+#: answer passages than a vague question does. Opt-in only - the expansion
+#: can also drift, so it never runs unless explicitly enabled.
+HYDE_SYSTEM = """You write a short hypothetical passage that would ANSWER the question, as if copied from a reference document.
+Rules:
+- 2-4 sentences of plausible, generic reference prose in the domain of the question.
+- No preamble, no quotes, no "Here is...". Output only the passage.
+- Do not invent specific names, numbers, or citations you cannot know; stay generic where unsure.
+- Never refuse and never ask a clarifying question."""
+
+HYDE_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        ("system", HYDE_SYSTEM),
+        ("human", "Question: {question}\n\nHypothetical passage:"),
+    ]
+)
+
 #: "Where to go next" chips in the UI. Optional, cheap, and it makes an empty
 #: knowledge base actionable instead of dead-ended.
 SUGGEST_SYSTEM = """You suggest the next questions a user should ask, given the answer and the sources used.

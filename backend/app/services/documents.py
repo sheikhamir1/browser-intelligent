@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.core.logging import get_logger, log_data
-from app.models import Document, DocumentChunk, IngestionJob, IngestionStatus, JobStatus
+from app.models import AuditEvent, Document, DocumentChunk, IngestionJob, IngestionStatus, JobStatus
 from app.utils.text import clean_text, count_words, reading_time_minutes
 from app.utils.url import normalize_url
 
@@ -372,6 +372,25 @@ def finalize(session: Session, document_id: uuid.UUID | str) -> str:
         extra=log_data(document_id=str(document_id), status=status, embedded=embedded, total=total),
     )
     return status
+
+
+def record_audit(
+    session: Session,
+    action: str,
+    target_type: str = "document",
+    target_id: str | uuid.UUID | None = None,
+    detail: dict[str, Any] | None = None,
+) -> AuditEvent:
+    """Append one audit row in the caller's transaction (U-OPS-02)."""
+    event = AuditEvent(
+        action=action,
+        target_type=target_type,
+        target_id=str(target_id) if target_id is not None else None,
+        detail=detail or {},
+    )
+    session.add(event)
+    session.flush()
+    return event
 
 
 def delete_document(session: Session, document_id: uuid.UUID | str) -> bool:

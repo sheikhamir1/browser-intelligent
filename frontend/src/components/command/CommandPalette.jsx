@@ -16,6 +16,7 @@ import { useNavigate } from "react-router-dom";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useHotkeys } from "react-hotkeys-hook";
 import {
+  Activity,
   BookmarkPlus,
   Boxes,
   CornerDownLeft,
@@ -46,6 +47,7 @@ const NAV = [
   { to: "/dashboard", label: "Dashboard", hint: "Corpus and pipeline health", icon: LayoutDashboard },
   { to: "/settings", label: "Settings", hint: "Interface and retrieval defaults", icon: SettingsIcon },
   { to: "/docs", label: "Docs", hint: "The repo's own spec", icon: FileText },
+  { to: "/status", label: "Status", hint: "Backend health and recent actions", icon: Activity },
 ];
 
 /**

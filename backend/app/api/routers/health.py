@@ -36,6 +36,7 @@ router = APIRouter(tags=["health"])
 #: Probe cache: /health is scraped, and a live Gemini call costs money.
 _PROBE_TTL_SECONDS = 20.0
 _probe_cache: dict[str, tuple[float, dict]] = {}
+_PROCESS_STARTED = time.monotonic()
 
 
 async def cached_probe(key: str, factory) -> dict:
@@ -233,6 +234,7 @@ def config() -> dict:
             "hybrid_enabled": settings.enable_hybrid_search,
             "rerank_enabled": settings.enable_reranking,
             "query_rewrite_enabled": settings.enable_query_rewrite,
+            "query_expansion_enabled": settings.query_expansion_enabled,
             "min_similarity": settings.min_similarity,
             "max_chunks_per_document": settings.max_chunks_per_document,
             "context_token_budget": settings.context_token_budget,
@@ -294,3 +296,33 @@ def stats(session: SessionDep) -> dict:
         "llm_model": active_model_name(),
         "unembedded_chunks": int(data.get("chunks", 0) - data.get("chunks_embedded", 0)),
     }
+
+
+@router.get("/metrics", summary="Prometheus-style counters (text)")
+def metrics(session: SessionDep):
+    """Plain-text Prometheus exposition of corpus counters (U-OPS-03)."""
+    from fastapi.responses import PlainTextResponse
+
+    data = document_repo.stats(session)
+    gauges = [
+        ("browser_intelligence_documents_total", "Live documents in the corpus.", data.get("documents", 0)),
+        ("browser_intelligence_documents_trashed", "Soft-deleted documents in Trash.", data.get("trashed", 0)),
+        ("browser_intelligence_chunks_total", "Indexed chunks (live documents).", data.get("chunks", 0)),
+        (
+            "browser_intelligence_chunks_embedded",
+            "Chunks with embeddings.",
+            data.get("chunks_embedded", 0),
+        ),
+        ("browser_intelligence_jobs_total", "Ingestion jobs ever recorded (retention-pruned).", data.get("jobs_total", 0)),
+        ("browser_intelligence_jobs_failed", "Ingestion jobs that failed.", data.get("jobs_failed", 0)),
+        ("browser_intelligence_words_total", "Extracted words in live documents.", data.get("words_total", 0)),
+    ]
+    lines: list[str] = []
+    for name, help_text, value in gauges:
+        lines.append(f"# HELP {name} {help_text}")
+        lines.append(f"# TYPE {name} gauge")
+        lines.append(f"{name} {int(value or 0)}")
+    lines.append("# HELP browser_intelligence_uptime_seconds Seconds since this process module loaded.")
+    lines.append("# TYPE browser_intelligence_uptime_seconds gauge")
+    lines.append(f"browser_intelligence_uptime_seconds {int(time.monotonic() - _PROCESS_STARTED)}")
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")

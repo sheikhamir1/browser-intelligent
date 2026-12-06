@@ -428,6 +428,36 @@ async def condense_query(
     return rewritten
 
 
+def build_hyde_chain(model: BaseChatModel | None = None) -> Runnable[dict[str, Any], str]:
+    """Question -> hypothetical answer passage for embedding (U-RAG-04)."""
+    chat = model or get_chat_model(temperature=0.0, max_tokens=192, fast=True)
+    return (
+        prompts.HYDE_PROMPT
+        | chat
+        | StrOutputParser()
+        | RunnableLambda(lambda text: _one_line(text, limit=600))
+    )
+
+
+async def hyde_query(question: str, *, provider: str | None = None) -> str:
+    """
+    Expand a question into a hypothetical passage to embed (HyDE).
+
+    Returns the original question on any failure or implausible output -
+    expansion is an optional quality step, never a hard dependency.
+    """
+    try:
+        chat = get_chat_model(provider=provider, temperature=0.0, max_tokens=192, fast=True)
+        passage = await build_hyde_chain(model=chat).ainvoke({"question": question})
+    except Exception as exc:  # noqa: BLE001 - optional quality step
+        logger.debug("hyde expansion skipped", extra=log_data(error=str(exc)[:160]))
+        return question
+    if not passage or len(passage.split()) < 4:
+        return question
+    logger.debug("hyde expansion generated", extra=log_data(question=question[:80], passage=passage[:80]))
+    return passage
+
+
 async def suggest_followups(question: str, answer: str, sources: Sequence[dict[str, Any]], *, provider: str | None = None) -> list[str]:
     """Best-effort follow-up chips (empty list when not available)."""
     if not answer or answer.startswith("I could not find anything"):

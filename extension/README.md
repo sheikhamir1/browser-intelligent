@@ -42,6 +42,33 @@ icons/                         16/32/48/128 PNGs
 | Bulk tab save | `scrape` | `fetch` lets the server download the URLs (loses logged-in pages, no JS rendering) |
 | Default tags / auto tags | `""` / on | everything you save gets these, and the site host as a tag |
 
+## Permissions (why each one exists)
+
+| Permission | Why |
+|---|---|
+| `storage` | Settings (sync) + recent-save log (local) |
+| `tabs` | Read the active tab's title/URL and enumerate tabs for bulk save |
+| `scripting` | Inject the extractor into the tab you explicitly save |
+| `contextMenus` | "Save this page/selection/link" right-click entries |
+| `alarms` | Periodic badge refresh while saves are indexing |
+| hosts `http://*/*`, `https://*/*` | Script injection + API calls for pages **you choose to save**. No `file://` or `<all_urls>` broader grant (U-EXT-01); file pages save via paste-text instead |
+
+## Never-save list
+
+Options → **Never save these sites**: one host per line (`example.com` or
+`*.example.com`). Matching pages are refused by the worker for popup saves,
+context-menu saves, URL saves, and bulk saves (bulk reports them as skipped).
+Selection notes saved from a blocked host are refused too.
+
+## Packaging (U-EXT-04)
+
+```powershell
+./scripts/package-extension.ps1   # writes dist/browser-intelligence-extension.zip
+```
+
+The zip is the upload artifact for the Chrome Web Store; see `PRIVACY.md`
+in this folder for the store listing privacy disclosures.
+
 ## Verify without Chrome
 
 ```bash

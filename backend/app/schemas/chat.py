@@ -28,6 +28,9 @@ class RetrievalOverrides(ApiModel):
     min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
     max_chunks_per_document: int | None = Field(default=None, ge=1, le=10)
     rewrite_query: bool | None = Field(default=None, description="Rewrite follow-ups into standalone queries")
+    hyde: bool | None = Field(
+        default=None, description="Embed a hypothetical answer passage instead of the question (HyDE)"
+    )
     adaptive_routing: bool | None = Field(
         default=None,
         description="Let the model decide whether to retrieve, answer directly, or ask for clarification",

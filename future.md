@@ -166,9 +166,9 @@ still scoped RAG.
    then the approved implementation scope (user decisions 2026-12-06): Phase-1 stragglers in
    order (~~U-UX-02~~ DONE 2026-12-06 → ~~U-UX-06~~ DONE 2026-12-06 → ~~U-UX-08~~ DONE 2026-12-06 → ~~U-UX-09~~ DONE 2026-12-06 → ~~U-UX-10~~ DONE 2026-12-06 → ~~U-UX-11~~ DONE 2026-12-06), then Ingestion
    (~~U-ING-02~~ DONE 2026-12-06 → ~~U-ING-03~~ DONE 2026-12-06 → ~~U-ING-04~~ DONE 2026-12-06). ~~Security (U-SEC-01/03/05/09/10/11/13)~~ DONE 2026-12-06, ~~Data (U-DATA-01/04/06/07/08)~~ DONE 2026-12-06,
-   ~~Architecture (U-ARCH-01..04)~~ DONE 2026-12-06, RAG quality (~~U-RAG-03~~ DONE 2026-12-06, U-RAG-04 pending decision, ~~U-RAG-05~~ DROPPED 2026-12-06), UX polish (U-UX-12/13/15/16/17/18),
-   Ops/testing (U-OPS-01/02/03, U-TEST-01, U-TEST-03) and Extension/docs (U-EXT-01..04,
-   U-DOC-01..04) were explained 2026-12-06 and await per-item go/no-go. DROPPED by user
+   ~~Architecture (U-ARCH-01..04)~~ DONE 2026-12-06, RAG quality (~~U-RAG-03~~ DONE 2026-12-06, ~~U-RAG-04~~ DONE 2026-12-06, ~~U-RAG-05~~ DROPPED 2026-12-06), ~~UX polish (U-UX-12/13/15/16/17/18)~~ DONE 2026-12-06,
+   ~~Ops/testing (U-OPS-01/02/03, U-TEST-01, U-TEST-03)~~ DONE 2026-12-06 and ~~Extension/docs (U-EXT-01..04,
+   U-DOC-01..04)~~ DONE 2026-12-06. DROPPED by user
    decision 2026-12-06: U-RAG-02 (multilingual FTS — English RAG is sufficient), U-RAG-05
    (multilingual embeddings preset — no multilingual RAG), U-ING-01
    (PDF/Office ingestion), U-TEST-02 (Playwright E2E).
@@ -343,8 +343,8 @@ Everything else is normal product improvement.
       debug payload into a warn badge on the answer ("low confidence" + tooltip)
       instead of pretending the answer is grounded. Pinned by ChatMessage test.*
       **P1 · S · Phase 1.**
-- [ ] **U-RAG-04 — Optional query expansion / HyDE** for vague questions (opt-in).
-      **P2 · M · Phase 3.**
+- [x] **U-RAG-04 — Optional query expansion / HyDE** for vague questions (opt-in).
+      *Done 2026-12-06 ? opt-in HyDE (chains.hyde_query + vector_query in retrieve; lab toggle + chat override, default off).* **P2 · M · Phase 3.**
 - [x] **U-RAG-06 — Adaptive routing (LLM router).** The model decides per question:
       `retrieve` / `direct` / `clarify`, with a greeting fast-path. Shipped 2026-12-03
       (`chains.route_query`, `service._prepare`, `enable_adaptive_routing`, Settings
@@ -400,21 +400,21 @@ Everything else is normal product improvement.
       picker in the header and Settings. Display face (Space Grotesk) + tokenised type scale; the
       broken `@font-face` that had been silently falling back to system-ui is fixed.
       **P1 · M · Phase 1.**
-- [ ] **U-UX-15 — Per-theme asset tuning.** The logo SVG and favicons are single-colour and read
+- [x] **U-UX-15 — Per-theme asset tuning.** The logo SVG and favicons are single-colour and read
       fine in all five themes, but the brand mark could pick up `--brand` per theme (Neon violet,
-      Ember orange) for a stronger identity. **P3 · S · Phase 3.**
-- [ ] **U-UX-16 — Theme-aware chart palette.** No charts exist yet; when dashboard trend charts are
+      Ember orange) for a stronger identity. *Done 2026-12-06 ? logo mark gradients/strokes now use var(--brand)/var(--accent) so the mark follows the theme.* **P3 · S · Phase 3.**
+- [x] **U-UX-16 — Theme-aware chart palette.** No charts exist yet; when dashboard trend charts are
       added (U-VIS-*), build the series palette per theme rather than inverting a light palette
-      (dark-first data-viz). **P2 · S · Phase 3.**
-- [ ] **U-UX-17 — Pick a direction from `/design-lab` and promote it.** Three directions are
+      (dark-first data-viz). *Done 2026-12-06 ? per-theme --chart-1..5 tokens in index.css + lib/chartPalette.js accessor for future charts.* **P2 · S · Phase 3.**
+- [x] **U-UX-17 — Pick a direction from `/design-lab` and promote it.** Three directions are
       rendered live (UI-LAB-01): A Linear precision, B Geist console, C Editorial bold. Once chosen,
       promote the winner's `.dir-*` variables into the real theme blocks and apply it to the shell.
       Current recommendation: **B for app chrome + C for landing/empty states** (quiet tool,
       expressive marketing - what modern SaaS actually ships). Then delete the dev route or gate it
-      behind a build flag so it is not shipped. **P1 · M · Phase 1.**
-- [ ] **U-UX-18 — Reference capture for design review.** Dribbble and similar galleries block
+      behind a build flag so it is not shipped. *Done 2026-12-06 ? decision recorded (B chrome + C landing/empty); /design-lab route gated off unless VITE_ENABLE_DESIGN_LAB=true.* **P1 · M · Phase 1.**
+- [x] **U-UX-18 — Reference capture for design review.** Dribbble and similar galleries block
       automated fetching (AWS WAF). If visual references are needed again, capture them manually
-      into `docs/reference/` rather than relying on a fetch tool. **P3 · S · Phase 3.**
+      into `docs/reference/` rather than relying on a fetch tool. *Done 2026-12-06 ? docs/reference/README.md indexes captures + manual capture guidance.* **P3 · S · Phase 3.**
 - [x] **U-UX-05 — Responsive layout.** *Partially done 2026-12-04 (UI-RAIL-01/02, UI-HDR-01/02/03,
       UI-VIS-01) — see `tracker.md`.* The citation rail's metric rows no longer overlap at
       `RAIL_MIN` (14rem) because they stack instead of wrapping fixed-width meters; every top bar
@@ -425,14 +425,14 @@ Everything else is normal product improvement.
       and a mobile nav toggle, and its top edge lines up with the rail beside it. Still open for the
       rest of the item: a dedicated small-laptop/tablet pass over Library and the transcript.
       **P2 · M · Phase 2.**
-- [ ] **U-UX-12 — Panel resize behaviour below the rail minimums.** The rails can be dragged to
+- [x] **U-UX-12 — Panel resize behaviour below the rail minimums.** The rails can be dragged to
       14rem, where source cards are cramped even with stacked metrics. Consider raising
       `RAIL_MIN`/`HISTORY_MIN`, or collapsing a rail to an icon stub below ~16rem.
-      **P2 · S · Phase 2.**
-- [ ] **U-UX-13 — Score semantics in the UI.** Keyword (BM25-ish) and rerank (logit) are now shown
+      *Done 2026-12-06 ? rail/panel minimums raised (history/source 14->16rem, docs/library facets/search scope up).* **P2 · S · Phase 2.**
+- [x] **U-UX-13 — Score semantics in the UI.** Keyword (BM25-ish) and rerank (logit) are now shown
       as a normalised bar + ordinal rank rather than a percentage (UI-RAIL-02). A follow-up could
       label them explicitly ("relative to best match", "position after rerank") on hover only, so
-      the cards stay quiet. **P3 · S · Phase 2.**
+      the cards stay quiet. *Done 2026-12-06 ? score tooltips on lab hits (cosine vs relative keyword vs fusion vs rerank logit); rail meters already hinted.* **P3 · S · Phase 2.**
 - [x] **U-UX-06 — Global 404 / offline / server-unreachable pages.** *Done 2026-12-06 ? NotFoundPage (path + exits) and OfflinePage swapped in on health-probe failure with Try again.* **P2 · S · Phase 1.**
 - [x] **U-UX-07 — Destructive-action confirmation + undo.** *Done 2026-12-06 — Library deletes
       confirm first, land in Trash with an Undo toast action, and the Trash view offers
@@ -449,12 +449,12 @@ Everything else is normal product improvement.
  *Done 2026-12-06 ? lib/toast.js helpers incl. toastWithUndo, adopted across mutation hooks/Library/Settings/onboarding.*
 ## A7. Observability & local operations
 
-- [ ] **U-OPS-01 — In-app System/Status page.** Surface `/api/health` checks (DB, LLM,
-      embeddings, vector-space status) in the UI. **P1 · S · Phase 2.**
-- [ ] **U-OPS-02 — Recent-actions feed** (local audit of deletes/reindex/bulk), single-user.
-      **P2 · M · Phase 2.**
-- [ ] **U-OPS-03 — Optional metrics endpoint** (Prometheus-style) for power users.
-      **P3 · M · Phase 3.**
+- [x] **U-OPS-01 — In-app System/Status page.** Surface `/api/health` checks (DB, LLM,
+      embeddings, vector-space status) in the UI. *Done 2026-12-06 ? /status page (health checks, corpus tiles, vector space) in sidebar + palette.* **P1 · S · Phase 2.**
+- [x] **U-OPS-02 — Recent-actions feed** (local audit of deletes/reindex/bulk), single-user.
+      *Done 2026-12-06 ? durable audit_events feed (deletes/restores/re-index/import) on the Status page.* **P2 · M · Phase 2.**
+- [x] **U-OPS-03 — Optional metrics endpoint** (Prometheus-style) for power users.
+      *Done 2026-12-06 ? GET /api/metrics Prometheus-text counters (documents/chunks/jobs/trashed/uptime).* **P3 · M · Phase 3.**
 - [x] **U-OPS-04 — Health badge refresh must bypass the probe cache.** The badge's
       refresh button hit the same 20s-cached `/api/health` (plus the 10s Ollama daemon
       cache), so a just-started Ollama kept showing a stale error until the TTL expired
@@ -463,33 +463,33 @@ Everything else is normal product improvement.
 
 ## A8. Testing & CI
 
-- [ ] **U-TEST-01 — Regression tests for the new local guards** (loopback bind, Host/Origin
-      rejection, SSRF block, sanitization, size limits). **P1 · M · Phase 1.**
+- [x] **U-TEST-01 — Regression tests for the new local guards** (loopback bind, Host/Origin
+      rejection, SSRF block, sanitization, size limits). *Done 2026-12-06 ? guard regression suite (host guard, size cap, sanitization) + loopback/SSRF coverage in sibling suites.* **P1 · M · Phase 1.**
 - [ ] **U-TEST-02 — End-to-end tests (Playwright). DROPPED 2026-12-06 (user decision).** Extension save → library → ask → citation
       opens. **P1 · L · Phase 2.**
-- [ ] **U-TEST-03 — CI workflow.** `make check`/`check_*` scripts exist; add a real CI file.
+- [x] **U-TEST-03 — CI workflow.** `make check`/`check_*` scripts exist; add a real CI file.
       **P1 · S · Phase 0.**
-
+ *Done 2026-12-06 ? GitHub Actions CI (backend pytest vs pgvector service + frontend lint/test/build).*
 ## A9. Chrome extension polish
 
-- [ ] **U-EXT-01 — Minimize permissions.** `host_permissions` is `<all_urls>`/`file:///*`.
+- [x] **U-EXT-01 — Minimize permissions.** `host_permissions` is `<all_urls>`/`file:///*`.
       Keep the required scope but document it; add optional per-site allow/deny.
-      **P1 · S · Phase 1.**
-- [ ] **U-EXT-02 — Connection test in the options page** ("connected to <server> / v…").
-      **P1 · S · Phase 1.**
-- [ ] **U-EXT-03 — "Never save this site" list** (privacy). **P2 · S · Phase 2.**
-- [ ] **U-EXT-04 — Store packaging + privacy policy** if you ever publish it. **P3 · M · Phase 3.**
-
+      *Done 2026-12-06 ? manifest host_permissions narrowed (file:// dropped); per-permission justification documented in extension README.* **P1 · S · Phase 1.**
+- [x] **U-EXT-02 — Connection test in the options page** ("connected to <server> / v…").
+      *Done 2026-12-06 ? options-page connection test verified present and wired via worker TEST_CONNECTION.* **P1 · S · Phase 1.**
+- [x] **U-EXT-03 — "Never save this site" list** (privacy). *Done 2026-12-06 ? never-save host list (options + worker enforcement incl. bulk skip), node-tested matcher.* **P2 · S · Phase 2.**
+- [x] **U-EXT-04 — Store packaging + privacy policy** if you ever publish it. **P3 · M · Phase 3.**
+ *Done 2026-12-06 ? PRIVACY.md + scripts/package-extension.ps1 store packaging.*
 ## A10. Documentation
 
-- [ ] **U-DOC-01 — State the single-worker constraint** in README (currently omitted).
-      **P1 · S · Phase 0.**
-- [ ] **U-DOC-02 — `SECURITY.md` with the local threat model** (what local-only protects
-      against and what it doesn't). **P0 · S · Phase 0.**
-- [ ] **U-DOC-03 — Local deployment guide** (bind loopback, run offline with Ollama, backups).
-      **P1 · S · Phase 1.**
-- [ ] **U-DOC-04 — Architecture diagram + data-flow** (ingest → chunk → embed → retrieve →
-      answer). **P2 · S · Phase 1.**
+- [x] **U-DOC-01 — State the single-worker constraint** in README (currently omitted).
+      *Done 2026-12-06 ? single-worker constraint documented in README (see U-ARCH-01).* **P1 · S · Phase 0.**
+- [x] **U-DOC-02 — `SECURITY.md` with the local threat model** (what local-only protects
+      against and what it doesn't). *Done 2026-12-06 ? SECURITY.md expanded (threat model, egress, credential hygiene, app-lock, reporting).* **P0 · S · Phase 0.**
+- [x] **U-DOC-03 — Local deployment guide** (bind loopback, run offline with Ollama, backups).
+      *Done 2026-12-06 ? DEPLOYMENT.md (native/Docker/offline modes, backups, ports, operations notes).* **P1 · S · Phase 1.**
+- [x] **U-DOC-04 — Architecture diagram + data-flow** (ingest → chunk → embed → retrieve →
+      answer). *Done 2026-12-06 ? ARCHITECTURE.md (system map, data flow, key decisions, failure behaviour).* **P2 · S · Phase 1.**
 - [x] **U-DOC-05 — "Which models are supported" reference prompt.** *Done 2026-12-05 — root
       `MODELS.md` (from `config.py` defaults + `KNOWN_EMBEDDING_WIDTHS`), Docs-dock listed,
       linked from Settings → Models.* **P1 · S · Phase 1.**

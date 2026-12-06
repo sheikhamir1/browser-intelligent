@@ -28,7 +28,7 @@ import { useDoc, useDocsList } from "@/hooks/queries.js";
 const DOCS_LAYOUT_ID = "browser-intelligence:docs-layout";
 const RAIL_PANEL_ID = "docs-rail";
 const RAIL_DEFAULT = "16rem";
-const RAIL_MIN = "13rem";
+const RAIL_MIN = "15rem";
 const RAIL_MAX = "26rem";
 
 export function DocsPage() {

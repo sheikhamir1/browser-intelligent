@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from app.api.routers import (
+    audit,
     chat,
     conversations,
     documents,
@@ -234,6 +235,7 @@ def create_app() -> FastAPI:
     # Everything user-facing lives under /api so nginx can proxy /api only.
     api_prefix = "/api"
     app.include_router(health.router, prefix=api_prefix)
+    app.include_router(audit.router, prefix=api_prefix)
     app.include_router(providers.router, prefix=api_prefix)
     app.include_router(ingest.router, prefix=api_prefix)
     app.include_router(documents.router, prefix=api_prefix)

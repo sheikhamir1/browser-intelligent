@@ -108,6 +108,7 @@ legend {
 input[type="text"],
 input[type="number"],
 input[type="url"],
+textarea,
 select {
   width: 100%;
   padding: 8px 10px;
@@ -117,10 +118,14 @@ select {
   color: var(--ink);
   font: inherit;
 }
+textarea {
+  resize: vertical;
+}
 input[type="number"] {
   width: 160px;
 }
 input:focus-visible,
+textarea:focus-visible,
 select:focus-visible,
 button:focus-visible {
   outline: 2px solid var(--accent);

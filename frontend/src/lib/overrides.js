@@ -25,6 +25,7 @@ export const CHAT_RETRIEVAL_KEYS = [
   "min_similarity",
   "max_chunks_per_document",
   "rewrite_query",
+  "hyde",
 ];
 
 /** Generation keys that only exist on the conversation object. */
@@ -34,6 +35,7 @@ export const CONVERSATION_GENERATION_KEYS = ["model", "temperature", "max_tokens
 const RETRIEVAL_TO_OVERRIDE = {
   hybrid: "enable_hybrid_search",
   rerank: "enable_reranking",
+  hyde: "enable_query_expansion",
   top_k: "top_k",
   candidate_k: "candidate_k",
   min_similarity: "min_similarity",
@@ -50,6 +52,7 @@ export function serverDefaults(config) {
     hybrid: retrieval.hybrid_enabled ?? true,
     rerank: retrieval.rerank_enabled ?? false,
     rewrite_query: retrieval.query_rewrite_enabled ?? true,
+    hyde: retrieval.query_expansion_enabled ?? false,
     min_similarity: retrieval.min_similarity ?? 0.2,
     max_chunks_per_document: retrieval.max_chunks_per_document ?? 2,
     context_token_budget: retrieval.context_token_budget ?? 12000,
@@ -139,7 +142,7 @@ export function overridesFromConversation(conversation) {
 export function describeOverrides(overrides = {}, config) {
   const base = serverDefaults(config);
   const parts = [];
-  const order = ["top_k", "candidate_k", "min_similarity", "max_chunks_per_document", "hybrid", "rerank", "rewrite_query", "temperature", "max_tokens", "top_p"];
+  const order = ["top_k", "candidate_k", "min_similarity", "max_chunks_per_document", "hybrid", "rerank", "rewrite_query", "hyde", "temperature", "max_tokens", "top_p"];
   for (const key of order) {
     const value = overrides[key];
     if (value === undefined || value === base[key]) continue;

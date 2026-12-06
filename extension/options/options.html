@@ -83,6 +83,11 @@
             <input name="defaultTags" type="text" spellcheck="false" placeholder="read-later, work" />
             <span class="help">Comma separated. Applied to every save, alongside the tags you type in the popup (12 total maximum).</span>
           </label>
+          <label class="field">
+            <span class="label">Never save these sites</span>
+            <textarea name="neverSaveHosts" rows="3" spellcheck="false" placeholder="bank.example.com&#10;*.internal.example.com"></textarea>
+            <span class="help">One host per line (or comma-separated). Supports <code>*.example.com</code> wildcards. Matching pages are refused in the popup, context menu, and bulk saves.</span>
+          </label>
           <p class="note">
             The extension sends the page's text (or its cleaned HTML) plus the URL, title, byline and language. It never sends cookies,
             form values, passwords, or anything from other tabs. Page content is held in memory only for the length of the save request.

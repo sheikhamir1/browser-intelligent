@@ -13,7 +13,7 @@
  *      a save never gets stuck at "queued" because the worker blinked.
  */
 import { api } from "../shared/api.js";
-import { buildTags, getHistory, getSettings, hostOf, saveSettings, truncate, upsertHistory } from "../shared/defaults.js";
+import { buildTags, getHistory, getSettings, hostOf, isNeverSaveHost, saveSettings, truncate, upsertHistory } from "../shared/defaults.js";
 import { extractPage } from "../shared/extract.js";
 
 const POLL_MS = 1_200;
@@ -186,10 +186,20 @@ function toIngestPayload(scraped, { tags, settings, extraMetadata = {} }) {
 
 /* -------------------------------------------------------------------- actions */
 
+/** Refuse saves from never-save hosts (U-EXT-03) with an actionable message. */
+function assertSaveable(url, settings) {
+  if (url && isNeverSaveHost(url, settings.neverSaveHosts)) {
+    throw new Error(
+      `This site (${hostOf(url)}) is on your never-save list. Remove it in extension options to save it.`,
+    );
+  }
+}
+
 /** Save whatever is in a tab (default: the active one). */
 async function saveTab({ tabId, tags = [], capture }) {
   const settings = await getSettings();
-  await chrome.tabs.get(tabId); // fail fast with a clear error if the tab is gone
+  const tab = await chrome.tabs.get(tabId); // fail fast with a clear error if the tab is gone
+  assertSaveable(tab.url, settings);
 
   const scraped = await scrape(tabId, { capture: capture ?? settings.capture, maxChars: settings.maxHtmlChars });
   if (!scraped.ok) throw new Error("That page has no readable article text (it may be a JS app shell or a search results page).");
@@ -224,6 +234,7 @@ async function saveNote({ text, title, url, tags = [] }) {
   const settings = await getSettings();
   const body = String(text ?? "").trim();
   if (body.length < 20) throw new Error("Nothing to save - select at least a sentence on the page first.");
+  assertSaveable(url, settings);
 
   const payload = {
     text: body,
@@ -255,6 +266,10 @@ async function saveTabs({ tabIds, tags = [] }) {
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab?.url || !/^https?:\/\//.test(tab.url)) {
       skipped.push({ title: tab?.title ?? `tab ${tabId}`, reason: "not an http(s) page" });
+      continue;
+    }
+    if (isNeverSaveHost(tab.url, settings.neverSaveHosts)) {
+      skipped.push({ title: tab.title, reason: "never-save list" });
       continue;
     }
     if (!scrapeFirst) {
@@ -292,6 +307,7 @@ async function saveTabs({ tabIds, tags = [] }) {
 /** Index a URL the browser could not read (server-side fetch). */
 async function saveUrl({ url, tags = [] }) {
   const settings = await getSettings();
+  assertSaveable(url, settings);
   const response = await api.saveUrl(settings.apiBase, { url, tags: buildTags({ manual: tags, defaults: settings.defaultTags, auto: settings.autoTags ? [hostOf(url)] : [] }) });
   await trackJob(response.job_id, { url, title: response.title ?? url, kind: "url" });
   await upsertHistory({ jobId: response.job_id, documentId: response.document_id, url, title: response.title ?? url, kind: "url", status: response.status });

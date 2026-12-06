@@ -46,6 +46,11 @@
   --ok-soft: #dcfae6;
   --info: #175cd3;
   --info-soft: #d1e9ff;
+  --chart-1: #0d9488;
+  --chart-2: #175cd3;
+  --chart-3: #b54708;
+  --chart-4: #067647;
+  --chart-5: #6941c6;
   /* Layered rather than single: a hairline contact shadow plus a wide, very
      low-alpha ambient one is what reads as "raised" instead of "outlined". */
   --shadow: 0 1px 1px rgb(15 23 42 / 0.04), 0 2px 4px -2px rgb(15 23 42 / 0.06),
@@ -86,6 +91,11 @@
   --ok-soft: #052e1c;
   --info: #6ba6ff;
   --info-soft: #10254a;
+  --chart-1: #2dd4bf;
+  --chart-2: #6ba6ff;
+  --chart-3: #fdb022;
+  --chart-4: #47cd89;
+  --chart-5: #a78bfa;
   --shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 2px 8px -2px rgb(0 0 0 / 0.55),
     0 20px 40px -24px rgb(0 0 0 / 0.75);
   --shadow-xl: 0 1px 2px rgb(0 0 0 / 0.6), 0 32px 64px -32px rgb(0 0 0 / 0.85);
@@ -122,6 +132,11 @@
   --ok-soft: #002015;
   --info: #7ab8ff;
   --info-soft: #00182e;
+  --chart-1: #00e5ff;
+  --chart-2: #ffe500;
+  --chart-3: #00ff8c;
+  --chart-4: #ff5555;
+  --chart-5: #ffffff;
   /* Contrast mode is deliberately flat: elevation would read as blur. */
   --shadow: none;
   --shadow-xl: none;
@@ -159,6 +174,11 @@
   --ok-soft: #00301c;
   --info: #4dd2ff;
   --info-soft: #00293a;
+  --chart-1: #00f0ff;
+  --chart-2: #b026ff;
+  --chart-3: #ffd166;
+  --chart-4: #39ff9e;
+  --chart-5: #ff3d8b;
   --shadow: 0 1px 1px rgb(0 0 0 / 0.6), 0 2px 10px -2px rgb(176 38 255 / 0.18),
     0 24px 48px -24px rgb(0 0 0 / 0.9);
   --shadow-xl: 0 1px 2px rgb(0 0 0 / 0.7), 0 36px 72px -36px rgb(176 38 255 / 0.35);
@@ -195,6 +215,11 @@
   --ok-soft: #0d2a10;
   --info: #ffb86b;
   --info-soft: #33200a;
+  --chart-1: #ff4d1a;
+  --chart-2: #ffa62b;
+  --chart-3: #ffc02e;
+  --chart-4: #7ee081;
+  --chart-5: #ff2d2d;
   --shadow: 0 1px 1px rgb(0 0 0 / 0.6), 0 2px 10px -2px rgb(255 77 26 / 0.16),
     0 24px 48px -24px rgb(0 0 0 / 0.9);
   --shadow-xl: 0 1px 2px rgb(0 0 0 / 0.7), 0 36px 72px -36px rgb(255 77 26 / 0.3);

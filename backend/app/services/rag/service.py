@@ -366,6 +366,7 @@ _OVERRIDE_KEY_ALIASES = {
     "hybrid": "enable_hybrid_search",
     "rerank": "enable_reranking",
     "rewrite_query": "enable_query_rewrite",
+    "hyde": "enable_query_expansion",
 }
 
 
@@ -515,6 +516,20 @@ async def _prepare(
         ctx.outcome = None
         return ctx
 
+    # HyDE expansion (U-RAG-04, opt-in): embed a hypothetical answer passage
+    # instead of the question for the vector arm only; keyword search and
+    # snippets keep the user's wording. Skipped for exact chunk selections
+    # (ranking already bypassed) and whole-corpus summaries (broad recall).
+    vector_query = effective_query
+    if (
+        ctx.overrides.get("enable_query_expansion", settings.query_expansion_enabled)
+        and not selected_chunks
+        and not ctx.summary
+    ):
+        hypothetical = await chains.hyde_query(effective_query, provider=ctx.provider)
+        if hypothetical and hypothetical != effective_query:
+            vector_query = hypothetical
+
     outcome = await retrieve(
         question,
         effective_query=effective_query,
@@ -541,6 +556,7 @@ async def _prepare(
         ),
         document_ids=document_ids or ctx.overrides.get("document_ids"),
         chunk_ids=selected_chunks,
+        vector_query=vector_query,
     )
     outcome.rewritten = rewritten
     if not outcome.rewritten and effective_query != question:

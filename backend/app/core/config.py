@@ -257,6 +257,9 @@ class Settings(BaseSettings):
     transcribe_language: str = ""
     #: Rewrite follow-up questions into standalone queries using chat history.
     enable_query_rewrite: bool = True
+    #: HyDE query expansion (U-RAG-04): embed a hypothetical answer passage
+    #: instead of the raw question. Opt-in; can drift on precise questions.
+    query_expansion_enabled: bool = False
     #: Context token budget for the prompt (chars are estimated as 4 chars/token).
     context_token_budget: int = 12000
 

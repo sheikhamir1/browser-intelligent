@@ -183,6 +183,7 @@ class SearchRequest(ApiModel):
     documents: list[uuid.UUID] | None = Field(default=None, max_length=200)
     hybrid: bool | None = None
     rerank: bool | None = None
+    hyde: bool | None = Field(default=None, description="Embed a hypothetical answer passage instead of the query (HyDE)")
     min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
 
 

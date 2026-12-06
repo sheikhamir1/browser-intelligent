@@ -250,6 +250,11 @@ export const statsApi = {
   overview: () => apiFetch("/api/stats"),
 };
 
+export const auditApi = {
+  /** Recent corpus actions (deletes, restores, re-indexes...), newest first. */
+  list: (params) => apiFetch("/api/audit", { params }),
+};
+
 export const providersApi = {
   /**
    * Which provider each arm uses, whether it is reachable, which Ollama models are

@@ -184,7 +184,7 @@ describe("extension helpers", () => {
     // A setting added to the form but not to DEFAULT_SETTINGS reads back as
     // undefined on a fresh install, which is a class of bug worth a cheap test.
     expect(Object.keys(DEFAULT_SETTINGS).sort()).toEqual(
-      ["apiBase", "autoTags", "bulkMode", "capture", "confirmBulk", "dashboardUrl", "defaultTags", "maxHtmlChars", "theme"].sort(),
+      ["apiBase", "autoTags", "bulkMode", "capture", "confirmBulk", "dashboardUrl", "defaultTags", "maxHtmlChars", "neverSaveHosts", "theme"].sort(),
     );
     expect(DEFAULT_SETTINGS.apiBase).toMatch(/^https?:\/\/127\.0\.0\.1:8001$/);
   });

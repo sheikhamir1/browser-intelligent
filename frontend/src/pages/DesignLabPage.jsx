@@ -16,6 +16,11 @@
  *   A. Linear  - monochrome, hairline borders, tonal elevation, no shadows.
  *   B. Geist   - two-background architecture, mono for data, status dots.
  *   C. Editorial - display type, gradient mesh, bento grid, saturated accent.
+ *
+ * Decision (U-UX-17, 2026-12-06): B for app chrome + C for landing/empty
+ * states - the shipped themes already embody that split (quiet surfaces in
+ * the shell, expressive hero on Home). The route is gated off by default
+ * (VITE_ENABLE_DESIGN_LAB=true to enable) so dev comparisons don't ship.
  */
 import { ArrowRight, Check, Quote, Search, Sparkles } from "lucide-react";
 

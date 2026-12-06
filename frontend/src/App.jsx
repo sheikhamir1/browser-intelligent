@@ -41,6 +41,7 @@ import LibraryPage from "@/pages/LibraryPage.jsx";
 import DashboardPage from "@/pages/DashboardPage.jsx";
 import SearchPage from "@/pages/SearchPage.jsx";
 import SettingsPage from "@/pages/SettingsPage.jsx";
+import StatusPage from "@/pages/StatusPage.jsx";
 import DocsPage from "@/pages/DocsPage.jsx";
 import DesignLabPage from "@/pages/DesignLabPage.jsx";
 import NotFoundPage from "@/pages/NotFoundPage.jsx";
@@ -257,11 +258,14 @@ export default function App() {
               <Route path="/search" element={<SearchPage />} />
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/status" element={<StatusPage />} />
               <Route path="/docs" element={<DocsPage />} />
-              {/* Design-direction comparison. A dev tool, not a product surface;
-                  it costs one lazy-free import and is harmless in prod, but see
-                  future.md U-UX-17 if it should be tree-shaken out of the build. */}
-              <Route path="/design-lab" element={<DesignLabPage />} />
+              {/* Design-direction comparison. Dev-only: gated off unless
+                  VITE_ENABLE_DESIGN_LAB=true (U-UX-17 decision recorded on
+                  the page itself). */}
+              {import.meta.env.VITE_ENABLE_DESIGN_LAB === "true" ? (
+                <Route path="/design-lab" element={<DesignLabPage />} />
+              ) : null}
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           )}
