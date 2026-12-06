@@ -65,7 +65,7 @@ function rankLabel(source, index) {
   return Number.isFinite(rank) && rank > 0 ? `#${rank}` : `#${index + 1}`;
 }
 
-function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayout, scrollOnActive = false, maxKeyword = 0, total = 0 }) {
+function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayout, scrollOnActive = false, maxKeyword = 0, total = 0, onHover }) {
   const [expanded, setExpanded] = useState(false);
   const cardRef = useRef(null);
 
@@ -91,6 +91,13 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
     <li
       ref={cardRef}
       data-citation={number}
+      onMouseEnter={() => onHover?.(number)}
+      onMouseLeave={() => onHover?.(null)}
+      onFocus={() => onHover?.(number)}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && cardRef.current?.contains(event.relatedTarget)) return;
+        onHover?.(null);
+      }}
       className={cn(
         "group rounded-xl border p-3 transition-colors",
         active
@@ -220,6 +227,7 @@ export function SourceList({
   activeCitation = null,
   onSelect,
   onOpenChunk,
+  onHover,
   variant = "rail",
   title = "Sources",
   emptyHint,
@@ -245,6 +253,7 @@ export function SourceList({
           active={activeCitation === (source.citation ?? index + 1)}
           onSelect={onSelect}
           onOpenChunk={onOpenChunk}
+          onHover={onHover}
           compactLayout
           scrollOnActive={variant === "rail"}
           maxKeyword={maxKeyword}

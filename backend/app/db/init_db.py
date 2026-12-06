@@ -194,6 +194,40 @@ def ensure_document_collections(engine: Engine) -> bool:
     return changed
 
 
+def ensure_never_save_table(engine: Engine) -> bool:
+    """Create ``never_save_rules`` on databases that predate it (F-SAFE-02)."""
+    inspector = sa_inspect(engine)
+    if "never_save_rules" in inspector.get_table_names():
+        return False
+    is_pg = engine.dialect.name == "postgresql"
+    ts_type = "TIMESTAMPTZ" if is_pg else "DATETIME"
+    now_default = "now()" if is_pg else "CURRENT_TIMESTAMP"
+    with engine.begin() as conn:
+        if is_pg:
+            conn.execute(
+                text(
+                    "CREATE TABLE never_save_rules ("
+                    "id UUID PRIMARY KEY DEFAULT gen_random_uuid(), "
+                    "pattern VARCHAR(255) NOT NULL, "
+                    f"created_at {ts_type} NOT NULL DEFAULT {now_default}, "
+                    f"updated_at {ts_type} NOT NULL DEFAULT {now_default})"
+                )
+            )
+        else:
+            conn.execute(
+                text(
+                    "CREATE TABLE never_save_rules ("
+                    "id CHAR(36) PRIMARY KEY, "
+                    "pattern VARCHAR(255) NOT NULL, "
+                    f"created_at {ts_type} NOT NULL DEFAULT {now_default}, "
+                    f"updated_at {ts_type} NOT NULL DEFAULT {now_default})"
+                )
+            )
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_never_save_rules_pattern ON never_save_rules (pattern)"))
+    logger.info("created never_save_rules table")
+    return True
+
+
 def run_migrations(engine: Engine) -> list[int]:
     """
     Versioned schema migrations (U-DATA-01), recorded in ``schema_migrations``.
@@ -211,6 +245,7 @@ def run_migrations(engine: Engine) -> list[int]:
         (2, "audit_events table", lambda engine: False),
         (3, "F-UX starred/collection/feedback columns", ensure_fux_columns),
         (4, "document_collections memberships (move/copy)", ensure_document_collections),
+        (5, "never_save_rules table (F-SAFE-02)", ensure_never_save_table),
     ]
     ts_type = "TIMESTAMPTZ" if engine.dialect.name == "postgresql" else "DATETIME"
     with engine.begin() as conn:

@@ -105,6 +105,14 @@ class PreparedDocument:
 # --------------------------------------------------------------------------- #
 
 
+def _never_save_reason(url: str) -> str | None:
+    """F-SAFE-02: the refusal reason when ``url``'s host is do-not-save, else None."""
+    from app.services import never_save as never_save_service
+
+    with session_scope() as session:
+        return never_save_service.blocked_reason(url, never_save_service.load_patterns(session))
+
+
 def prepare_document(
     *,
     url: str,
@@ -114,14 +122,21 @@ def prepare_document(
     source: str = "extension",
     tags: Sequence[str] | None = None,
     metadata: dict[str, Any] | None = None,
+    enforce_never_save: bool = True,
 ) -> PreparedDocument:
     """
     Clean, extract, chunk and persist a document (embeddings still pending).
 
     Provide either ``html`` (a page) or ``text`` (a note/markdown paste).
+    ``enforce_never_save=False`` is for corpus import/restore, which must be
+    able to bring back pages the user saved before adding them to the list.
     """
     if not (html or text):
         raise ValidationError("Either html_content or text is required")
+    if enforce_never_save:
+        reason = _never_save_reason(url)
+        if reason:
+            raise ValidationError(reason)
     if html and len(html) > settings.max_html_chars:
         raise ValidationError(
             f"html_content is {len(html)} chars, above MAX_HTML_CHARS={settings.max_html_chars}"
@@ -598,6 +613,11 @@ def schedule_reindex_corpus(document_ids: Sequence[str]) -> asyncio.Task:
 
 async def ingest_url(url: str, *, tags: Sequence[str] | None = None) -> PreparedDocument:
     """Server-side fetch + prepare (``POST /api/ingest/url``)."""
+    # Refuse before fetching: a blocked host should cost no network trip and
+    # must fail with the never-save reason, not a DNS/fetch error.
+    reason = _never_save_reason(url)
+    if reason:
+        raise ValidationError(reason)
     html, fetched_title = await fetcher.fetch_html(url)
     prepared = prepare_document(url=url, title=fetched_title, html=html, source="url_fetch", tags=tags)
     if prepared.job_id:

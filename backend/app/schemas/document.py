@@ -181,6 +181,19 @@ class CorpusImportResponse(ResponseModel):
     skipped: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class EncryptedExportRequest(ApiModel):
+    """Passphrase for F-SAFE-04 encrypted export (min length enforced in service)."""
+
+    passphrase: str = Field(min_length=8, max_length=256)
+
+
+class EncryptedImportRequest(ApiModel):
+    """An encrypted-export envelope file plus its passphrase."""
+
+    passphrase: str = Field(min_length=1, max_length=256)
+    envelope: dict[str, Any]
+
+
 class DeleteAllRequest(ApiModel):
     """Guarded delete-everything (U-DATA-07): requires explicit confirm."""
 

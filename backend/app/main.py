@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from app.api.routers import (
+    activity,
     audit,
     chat,
     conversations,
@@ -101,6 +102,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
         logger.warning(
             "chrome-extension CORS wildcard enabled (CORS_ALLOW_CHROME_EXTENSIONS=true) - "
             "any installed extension may call this API; disable it if you do not use the extension"
+        )
+
+    # F-SAFE-05: secrets sanity at startup — same findings the Settings
+    # "Local security check" card shows, so a risky .env is visible in logs too.
+    for finding in settings.env_security_findings():
+        logger.warning(
+            "env check: %s — %s (fix: %s)",
+            finding["title"],
+            finding["detail"],
+            finding["fix"],
+            extra=log_data(finding=finding["id"], severity=finding["severity"]),
         )
 
     app.state.started_at = time.time()
@@ -237,6 +249,7 @@ def create_app() -> FastAPI:
     api_prefix = "/api"
     app.include_router(health.router, prefix=api_prefix)
     app.include_router(audit.router, prefix=api_prefix)
+    app.include_router(activity.router, prefix=api_prefix)
     app.include_router(providers.router, prefix=api_prefix)
     app.include_router(ingest.router, prefix=api_prefix)
     app.include_router(documents.router, prefix=api_prefix)

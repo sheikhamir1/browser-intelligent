@@ -9,7 +9,7 @@
  *   3. recovery affordances (copy, retry, inspect sources) that stay available
  *      when the request errored half-way.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -172,6 +172,8 @@ export function ChatMessage({
   onExportAnswer,
   suggestions = [],
   onSuggestion,
+  activeCitation = null,
+  hoverCitation = null,
 }) {
   const isUser = message.role === "user";
   const streaming = message.status === "streaming" && !message.content;
@@ -202,6 +204,37 @@ export function ChatMessage({
     const rect = target.getBoundingClientRect();
     setPreview({ source, number, x: rect.left - boxRect.left, y: rect.bottom - boxRect.top });
   };
+
+  // F-UX-07: highlight the focused/hovered citation marker IN the answer text.
+  // Hover (rail card) wins over the click-selected citation; both clear cleanly.
+  const highlightedCitation = hoverCitation ?? activeCitation;
+  useEffect(() => {
+    const box = contentRef.current;
+    if (!box) return;
+    box.querySelectorAll(".cite-highlighted").forEach((el) => {
+      el.classList.remove("cite-highlighted");
+      el.removeAttribute("aria-current");
+    });
+    if (highlightedCitation == null) return;
+    box.querySelectorAll(`[data-cite="${highlightedCitation}"]`).forEach((el) => {
+      el.classList.add("cite-highlighted");
+      el.setAttribute("aria-current", "true");
+    });
+  }, [highlightedCitation, message.content]);
+
+  // Opening a citation (click in answer or rail) scrolls the answer so the
+  // marker itself is in view — hover-highlighting alone never scrolls.
+  const prevActiveCitation = useRef(null);
+  useEffect(() => {
+    if (activeCitation == null || activeCitation === prevActiveCitation.current) {
+      prevActiveCitation.current = activeCitation;
+      return;
+    }
+    prevActiveCitation.current = activeCitation;
+    contentRef.current
+      ?.querySelector(`[data-cite="${activeCitation}"]`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [activeCitation]);
 
   if (isUser) {
     return (

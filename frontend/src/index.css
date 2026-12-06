@@ -682,6 +682,15 @@
   .cite:hover {
     background: color-mix(in oklab, var(--brand) 30%, var(--surface));
   }
+  /* F-UX-07: the marker for the citation currently focused in the rail (or
+     hovered there) — persistent while focused, unlike the :hover tint. */
+  .cite.cite-highlighted {
+    background: var(--brand);
+    color: var(--surface);
+    border-color: var(--brand);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand) 35%, transparent);
+    transform: scale(1.18);
+  }
 
   .scroll-ease { scroll-behavior: smooth; }
 }

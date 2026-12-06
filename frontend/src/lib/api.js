@@ -255,6 +255,24 @@ export const auditApi = {
   list: (params) => apiFetch("/api/audit", { params }),
 };
 
+export const activityApi = {
+  /** Unified timeline (F-UX-15): saves, imports, questions, answers, jobs, actions. */
+  list: (params) => apiFetch("/api/activity", { params }),
+};
+
+export const neverSaveApi = {
+  /** Do-not-save host patterns (F-SAFE-02), enforced server-side on every save. */
+  list: () => apiFetch("/api/never-save"),
+  create: (pattern) => apiFetch("/api/never-save", { method: "POST", body: { pattern } }),
+  remove: (id) => apiFetch(`/api/never-save/${id}`, { method: "DELETE" }),
+  check: (url) => apiFetch("/api/never-save/check", { method: "POST", body: { url } }),
+};
+
+export const securityApi = {
+  /** Secrets sanity findings for the .env in use (F-SAFE-05). */
+  envCheck: () => apiFetch("/api/security/env-check"),
+};
+
 export const providersApi = {
   /**
    * Which provider each arm uses, whether it is reachable, which Ollama models are
@@ -318,6 +336,11 @@ export const documentsApi = {
   /** Whole-corpus export/import (U-DATA-04): JSON with chunk text, no embeddings. */
   exportCorpus: () => apiFetch("/api/documents/export", { timeout: 0 }),
   importCorpus: (payload) => apiFetch("/api/documents/import", { method: "POST", body: payload, timeout: 0 }),
+  /** Passphrase-encrypted corpus export/import (F-SAFE-04). */
+  exportCorpusEncrypted: (passphrase) =>
+    apiFetch("/api/documents/export/encrypted", { method: "POST", body: { passphrase }, timeout: 0 }),
+  importCorpusEncrypted: (payload) =>
+    apiFetch("/api/documents/import/encrypted", { method: "POST", body: payload, timeout: 0 }),
   /** Guarded delete-everything (U-DATA-07): soft (Trash) unless permanent. */
   deleteAll: (permanent = false) =>
     apiFetch("/api/documents/delete-all", { method: "POST", body: { confirm: true, permanent } }),

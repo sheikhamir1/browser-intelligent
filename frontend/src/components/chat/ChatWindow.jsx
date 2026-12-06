@@ -48,6 +48,9 @@ export function ChatWindow({
   showDebug,
   onToggleDebug,
   onPreviewRetrieval,
+  activeCitation = null,
+  activeMessageId = null,
+  hoverCitation = null,
   loading = false,
   emptyTitle = "Ask your browser history a question",
   emptyDescription = "Every page you save from the extension is cleaned, chunked and embedded, then answered with citations.",
@@ -164,6 +167,8 @@ export function ChatWindow({
               onExportAnswer={onExportAnswer}
               suggestions={index === lastAssistantIndex && !isBusy ? followUps : []}
               onSuggestion={onFollowUp}
+              activeCitation={message.id === activeMessageId ? activeCitation : null}
+              hoverCitation={message.id === activeMessageId ? hoverCitation : null}
             />
           ))}
 

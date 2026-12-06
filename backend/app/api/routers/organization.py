@@ -18,8 +18,9 @@ from sqlalchemy import func, select
 from app.api.deps import SessionDep
 from app.api.serializers import collection_payload, saved_view_payload
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
-from app.models import Collection, Document, DocumentCollection, SavedView
+from app.models import Collection, Document, DocumentCollection, NeverSaveRule, SavedView
 from app.schemas.common import ApiModel
+from app.services import never_save as never_save_service
 
 router = APIRouter(tags=["organisation"])
 
@@ -154,3 +155,69 @@ def delete_saved_view(view_id: uuid.UUID, session: SessionDep, response: Respons
     session.delete(view)
     session.commit()
     response.status_code = status.HTTP_204_NO_CONTENT
+
+
+# --------------------------------------------------------------------------- #
+# do-not-save list (F-SAFE-02)
+# --------------------------------------------------------------------------- #
+
+
+class NeverSaveCreate(ApiModel):
+    pattern: str = Field(min_length=1, max_length=512)
+
+
+class NeverSaveCheck(ApiModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
+def _never_save_payload(rule: NeverSaveRule) -> dict[str, Any]:
+    return {"id": rule.id, "pattern": rule.pattern, "created_at": rule.created_at}
+
+
+@router.get("/never-save", summary="List do-not-save host patterns")
+def list_never_save(session: SessionDep) -> dict[str, Any]:
+    rules = list(session.scalars(select(NeverSaveRule).order_by(NeverSaveRule.pattern.asc())).all())
+    return {"items": [_never_save_payload(r) for r in rules], "count": len(rules)}
+
+
+@router.post("/never-save", status_code=status.HTTP_201_CREATED, summary="Add a do-not-save pattern")
+def create_never_save(payload: NeverSaveCreate, session: SessionDep) -> dict[str, Any]:
+    pattern = never_save_service.normalize_pattern(payload.pattern)
+    if not pattern:
+        raise ValidationError("That does not look like a host pattern (try bank.example.com or *.internal.example.com)")
+    existing = session.scalar(select(NeverSaveRule).where(NeverSaveRule.pattern == pattern))
+    if existing is not None:
+        raise ConflictError(f"“{pattern}” is already on your do-not-save list")
+    rule = NeverSaveRule(pattern=pattern)
+    session.add(rule)
+    session.flush()
+    session.commit()
+    session.refresh(rule)
+    return _never_save_payload(rule)
+
+
+@router.delete(
+    "/never-save/{rule_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a do-not-save pattern",
+)
+def delete_never_save(rule_id: uuid.UUID, session: SessionDep, response: Response) -> None:
+    rule = session.get(NeverSaveRule, rule_id)
+    if rule is None:
+        raise NotFoundError(f"Do-not-save rule {rule_id} not found")
+    session.delete(rule)
+    session.commit()
+    response.status_code = status.HTTP_204_NO_CONTENT
+
+
+@router.post("/never-save/check", summary="Test whether a URL would be blocked")
+def check_never_save(payload: NeverSaveCheck, session: SessionDep) -> dict[str, Any]:
+    patterns = never_save_service.load_patterns(session)
+    pattern = never_save_service.matching_pattern(payload.url, patterns)
+    return {
+        "url": payload.url,
+        "host": never_save_service.host_of_url(payload.url),
+        "blocked": pattern is not None,
+        "pattern": pattern,
+        "reason": never_save_service.blocked_reason(payload.url, patterns),
+    }

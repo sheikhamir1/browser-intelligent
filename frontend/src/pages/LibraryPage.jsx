@@ -21,6 +21,7 @@ import {
   Folder,
   FolderPlus,
   Layers,
+  Lock,
   MessageSquare,
   Plus,
   RefreshCcw,
@@ -41,8 +42,8 @@ import { documentsApi } from "@/lib/api.js";
 import { cn, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { Button, IconButton, TagChip } from "@/components/ui/Button.jsx";
 import { Card, CardHeader, EmptyState, ErrorState, SkeletonRows, StatTile } from "@/components/ui/Surfaces.jsx";
-import { ConfirmDialog, Tooltip } from "@/components/ui/Overlays.jsx";
-import { Select } from "@/components/ui/Forms.jsx";
+import { ConfirmDialog, Modal, Tooltip } from "@/components/ui/Overlays.jsx";
+import { Field, Input, Select } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
@@ -219,12 +220,68 @@ export function LibraryPage() {
     if (!file) return;
     try {
       const payload = JSON.parse(await file.text());
+      if (payload?.format === "birag-encrypted") {
+        // F-SAFE-04: encrypted exports need the passphrase before importing.
+        setEncryptedImport(payload);
+        setEncryptedImportPass("");
+        return;
+      }
       const result = await documentsApi.importCorpus(payload);
       toastSuccess(`Importing ${result.imported} document${result.imported === 1 ? "" : "s"}`);
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
       void queryClient.invalidateQueries({ queryKey: ["ingest"] });
     } catch (error) {
       toastError(`Import failed: ${errorMessage(error)}`);
+    }
+  };
+
+  // --- Encrypted export/import (F-SAFE-04) ------------------------------------
+  const [encryptedExportOpen, setEncryptedExportOpen] = useState(false);
+  const [encPass, setEncPass] = useState("");
+  const [encPassConfirm, setEncPassConfirm] = useState("");
+  const [encExportBusy, setEncExportBusy] = useState(false);
+  const [encryptedImport, setEncryptedImport] = useState(null);
+  const [encryptedImportPass, setEncryptedImportPass] = useState("");
+  const [encImportBusy, setEncImportBusy] = useState(false);
+
+  const onEncryptedExport = async () => {
+    setEncExportBusy(true);
+    try {
+      const envelope = await documentsApi.exportCorpusEncrypted(encPass);
+      const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "browser-intelligence-export-encrypted.json";
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toastSuccess(`Encrypted export downloaded (${envelope.documents ?? 0} documents) — keep the passphrase safe`);
+      setEncryptedExportOpen(false);
+      setEncPass("");
+      setEncPassConfirm("");
+    } catch (error) {
+      toastError(`Encrypted export failed: ${errorMessage(error)}`);
+    } finally {
+      setEncExportBusy(false);
+    }
+  };
+
+  const onEncryptedImport = async () => {
+    setEncImportBusy(true);
+    try {
+      const result = await documentsApi.importCorpusEncrypted({
+        passphrase: encryptedImportPass,
+        envelope: encryptedImport,
+      });
+      toastSuccess(`Importing ${result.imported} document${result.imported === 1 ? "" : "s"}`);
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+      void queryClient.invalidateQueries({ queryKey: ["ingest"] });
+      setEncryptedImport(null);
+      setEncryptedImportPass("");
+    } catch (error) {
+      toastError(`Import failed: ${errorMessage(error)}`);
+    } finally {
+      setEncImportBusy(false);
     }
   };
   const inTrash = store.status === "trash";
@@ -566,6 +623,16 @@ export function LibraryPage() {
                         title="Download the whole library (with chunk text) as JSON"
                       >
                         Export
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<Lock className="size-3.5" />}
+                        disabled={!summary.data?.documents}
+                        onClick={() => setEncryptedExportOpen(true)}
+                        title="Download the whole library encrypted with a passphrase (AES-256-GCM)"
+                      >
+                        Encrypted…
                       </Button>
                       <Button
                         size="sm"
@@ -933,6 +1000,110 @@ export function LibraryPage() {
           {body}
         </>
       )}
+
+      <Modal
+        open={encryptedExportOpen}
+        onOpenChange={setEncryptedExportOpen}
+        title="Export encrypted backup"
+        description="The whole library (with chunk text) encrypted with your passphrase (AES-256-GCM). Anyone with this file AND the passphrase can read it — there is no recovery if you lose the passphrase."
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEncryptedExportOpen(false)} disabled={encExportBusy}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              icon={<Lock className="size-3.5" />}
+              loading={encExportBusy}
+              disabled={encPass.length < 8 || encPass !== encPassConfirm}
+              onClick={() => void onEncryptedExport()}
+            >
+              Encrypt &amp; download
+            </Button>
+          </>
+        }
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (encPass.length >= 8 && encPass === encPassConfirm) void onEncryptedExport();
+          }}
+        >
+          <Field label="Passphrase" hint="At least 8 characters. You will need exactly this to import the file.">
+            <Input
+              type="password"
+              value={encPass}
+              onChange={(event) => setEncPass(event.target.value)}
+              autoComplete="new-password"
+              aria-label="Export passphrase"
+            />
+          </Field>
+          <Field label="Repeat passphrase" error={encPassConfirm && encPass !== encPassConfirm ? "Passphrases do not match" : undefined}>
+            <Input
+              type="password"
+              value={encPassConfirm}
+              onChange={(event) => setEncPassConfirm(event.target.value)}
+              autoComplete="new-password"
+              aria-label="Repeat export passphrase"
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      <Modal
+        open={encryptedImport !== null}
+        onOpenChange={(value) => {
+          if (!value) {
+            setEncryptedImport(null);
+            setEncryptedImportPass("");
+          }
+        }}
+        title="Import encrypted backup"
+        description={`This file is a passphrase-encrypted export (${encryptedImport?.documents ?? "?"} documents, created ${encryptedImport?.exported_at ? String(encryptedImport.exported_at).slice(0, 19).replace("T", " ") : "?"}). Enter its passphrase to decrypt and import.`}
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setEncryptedImport(null);
+                setEncryptedImportPass("");
+              }}
+              disabled={encImportBusy}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              icon={<Lock className="size-3.5" />}
+              loading={encImportBusy}
+              disabled={!encryptedImportPass}
+              onClick={() => void onEncryptedImport()}
+            >
+              Decrypt &amp; import
+            </Button>
+          </>
+        }
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (encryptedImportPass) void onEncryptedImport();
+          }}
+        >
+          <Field label="Passphrase">
+            <Input
+              type="password"
+              value={encryptedImportPass}
+              onChange={(event) => setEncryptedImportPass(event.target.value)}
+              autoComplete="current-password"
+              aria-label="Import passphrase"
+            />
+          </Field>
+        </form>
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(confirm)}

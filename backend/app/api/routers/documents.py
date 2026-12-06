@@ -28,6 +28,8 @@ from app.schemas.document import (
     CorpusImportResponse,
     DeleteAllRequest,
     DeleteAllResponse,
+    EncryptedExportRequest,
+    EncryptedImportRequest,
     DocumentCollectionRequest,
     DocumentDeleteResponse,
     DocumentExportChunk,
@@ -38,6 +40,7 @@ from app.schemas.document import (
     DocumentUpdateRequest,
 )
 from app.schemas.ingest import IngestResponse
+from app.services import corpus_crypto
 from app.services import documents as document_repo
 from app.services.ingestion import pipeline
 
@@ -197,6 +200,10 @@ def export_corpus(session: SessionDep) -> CorpusExportResponse:
     Embeddings are deliberately excluded — import re-embeds under the current
     model, so an export survives provider/dimension changes.
     """
+    return _build_corpus_export(session)
+
+
+def _build_corpus_export(session: Any) -> CorpusExportResponse:
     from datetime import UTC, datetime
 
     documents = session.scalars(
@@ -234,6 +241,26 @@ def export_corpus(session: SessionDep) -> CorpusExportResponse:
             )
         )
     return CorpusExportResponse(exported_at=datetime.now(UTC), documents=items)
+
+
+@router.post("/export/encrypted", summary="Export the corpus encrypted with a passphrase (F-SAFE-04)")
+def export_corpus_encrypted(payload: EncryptedExportRequest, session: SessionDep) -> dict[str, Any]:
+    """Same corpus as GET /export, wrapped in an AES-256-GCM envelope (PBKDF2 key)."""
+    import json
+
+    exported = _build_corpus_export(session)
+    plaintext = json.dumps(exported.model_dump(mode="json"), ensure_ascii=False).encode("utf-8")
+    try:
+        envelope = corpus_crypto.encrypt_export(
+            payload.passphrase, plaintext, document_count=len(exported.documents)
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+    logger.info(
+        "encrypted corpus export created",
+        extra=log_data(documents=len(exported.documents)),
+    )
+    return envelope
 
 
 
@@ -473,14 +500,37 @@ def restore_many(payload: dict[str, Any], session: SessionDep) -> DocumentRestor
 @router.post("/import", summary="Import a corpus export (re-chunk + re-embed in background)")
 async def import_corpus(payload: CorpusImportRequest) -> CorpusImportResponse:
     """Restore an export from GET /export; duplicate URLs refresh in place."""
-    from starlette.concurrency import run_in_threadpool
-
     if payload.version != 1:
         raise ValidationError(f"Unsupported export version {payload.version} (expected 1)")
+    return await _run_corpus_import(payload.documents)
+
+
+@router.post("/import/encrypted", summary="Import a passphrase-encrypted corpus export (F-SAFE-04)")
+async def import_corpus_encrypted(payload: EncryptedImportRequest) -> CorpusImportResponse:
+    """Decrypt an /export/encrypted envelope, then run the normal import."""
+    import json
+
+    try:
+        plaintext = corpus_crypto.decrypt_export(payload.passphrase, payload.envelope)
+    except corpus_crypto.DecryptError as exc:
+        raise ValidationError(str(exc)) from exc
+    try:
+        data = json.loads(plaintext.decode("utf-8"))
+        parsed = CorpusImportRequest.model_validate(data)
+    except Exception as exc:  # noqa: BLE001 - corrupted/unexpected plaintext
+        raise ValidationError("Decrypted file is not a valid corpus export") from exc
+    if parsed.version != 1:
+        raise ValidationError(f"Unsupported export version {parsed.version} (expected 1)")
+    return await _run_corpus_import(parsed.documents)
+
+
+async def _run_corpus_import(items: list[DocumentExportItem]) -> CorpusImportResponse:
+    from starlette.concurrency import run_in_threadpool
+
     job_ids: list[uuid.UUID] = []
     skipped: list[dict[str, Any]] = []
     imported = 0
-    for item in payload.documents:
+    for item in items:
         text = "\n\n".join(
             chunk.content
             for chunk in sorted(item.chunks, key=lambda c: c.chunk_index)
@@ -497,6 +547,9 @@ async def import_corpus(payload: CorpusImportRequest) -> CorpusImportResponse:
                 text=text,
                 source="import",
                 tags=item.tags or None,
+                # Restoring your own backup must not be refused by the
+                # do-not-save list (F-SAFE-02) — those pages were saved on purpose.
+                enforce_never_save=False,
             )
         except Exception as exc:  # noqa: BLE001 - one bad item must not sink the import
             logger.exception("corpus import item failed", extra=log_data(url=item.url, error=str(exc)[:200]))

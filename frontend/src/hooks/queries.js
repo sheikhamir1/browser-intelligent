@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toastError, toastInfo, toastSuccess, toastWarning, toastWithUndo } from "@/lib/toast.js";
 
-import { ApiError, apiUrl, collectionsApi, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, providersApi, savedViewsApi, statsApi } from "@/lib/api.js";
+import { ApiError, activityApi, apiUrl, collectionsApi, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, neverSaveApi, providersApi, savedViewsApi, securityApi, statsApi } from "@/lib/api.js";
 import { STALE, queryKeys } from "@/lib/queryClient.js";
 import { useSettings } from "@/store/settingsStore.js";
 
@@ -536,6 +536,66 @@ export function useUploadFiles() {
       else if (rejected) toastError(`Nothing was added: ${result.rejected[0]?.error ?? "all files were rejected"}`);
     },
     onError: (error) => toastError(`Upload failed: ${errorMessage(error)}`),
+  });
+}
+
+// --------------------------------------------------------------------------- //
+// activity timeline (F-UX-15), do-not-save list (F-SAFE-02), env check (F-SAFE-05)
+// --------------------------------------------------------------------------- //
+
+export function useActivity(kind = null) {
+  return useQuery({
+    queryKey: queryKeys.activity(kind),
+    queryFn: () => activityApi.list(kind ? { kind, limit: 50 } : { limit: 50 }),
+    staleTime: STALE.list,
+  });
+}
+
+export function useNeverSaveRules() {
+  return useQuery({
+    queryKey: queryKeys.neverSave,
+    queryFn: () => neverSaveApi.list(),
+    staleTime: STALE.list,
+  });
+}
+
+export function useAddNeverSaveRule() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (pattern) => neverSaveApi.create(pattern),
+    onSuccess: (data, pattern) => {
+      client.invalidateQueries({ queryKey: queryKeys.neverSave });
+      toastSuccess(`“${data?.pattern ?? pattern}” will never be saved`);
+    },
+    onError: (error) => toastError(`Could not add the rule: ${errorMessage(error)}`),
+  });
+}
+
+export function useRemoveNeverSaveRule() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => neverSaveApi.remove(id),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: queryKeys.neverSave });
+      toastSuccess("Rule removed — that site can be saved again");
+    },
+    onError: (error) => toastError(`Could not remove the rule: ${errorMessage(error)}`),
+  });
+}
+
+/** One-off would-this-be-blocked probe for the Settings test box. */
+export function useCheckNeverSave() {
+  return useMutation({
+    mutationFn: (url) => neverSaveApi.check(url),
+    onError: (error) => toastError(`Could not test that URL: ${errorMessage(error)}`),
+  });
+}
+
+export function useEnvCheck() {
+  return useQuery({
+    queryKey: queryKeys.envCheck,
+    queryFn: () => securityApi.envCheck(),
+    staleTime: 30_000,
   });
 }
 

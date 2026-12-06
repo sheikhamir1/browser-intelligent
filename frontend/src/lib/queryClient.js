@@ -40,6 +40,11 @@ export const queryKeys = {
   savedViews: ["saved-views"],
   /** F-UX-09 suggested follow-ups for one persisted answer. */
   messageSuggestions: (conversationId, messageId) => ["conversations", "suggestions", conversationId, messageId],
+  /** F-UX-15 unified activity timeline (per kind filter). */
+  activity: (kind) => ["activity", kind ?? "all"],
+  /** F-SAFE-02 do-not-save rules + F-SAFE-05 env findings. */
+  neverSave: ["never-save"],
+  envCheck: ["security", "env-check"],
   conversations: (params) => ["conversations", "list", params ?? {}],
   conversation: (id) => ["conversations", "detail", id],
   messages: (id) => ["conversations", "messages", id],

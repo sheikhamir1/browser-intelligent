@@ -261,6 +261,13 @@ def config() -> dict:
             # when the operator set APP_LOCK_PASSPHRASE.
             "app_lock": bool(settings.app_lock_passphrase),
         },
+        # Local-only posture (F-SAFE-01): the header badge reads this. The
+        # backend is loopback-only unless BACKEND_HOST says otherwise.
+        "security": {
+            "backend_host": settings.backend_host,
+            "local_only": settings.local_only,
+            "env_findings": len(settings.env_security_findings()),
+        },
     }
 
 
@@ -279,6 +286,21 @@ def unlock(payload: dict) -> dict:
     if not hmac.compare_digest(supplied, settings.app_lock_passphrase):
         raise HTTPException(status_code=401, detail="Incorrect passphrase")
     return {"unlocked": True, "token": app_lock_token(supplied)}
+
+
+@router.get("/security/env-check", summary="Secrets sanity findings for the .env in use (F-SAFE-05)")
+def env_security_check() -> dict:
+    findings = settings.env_security_findings()
+    return {
+        "findings": findings,
+        "summary": {
+            "error": sum(1 for f in findings if f["severity"] == "error"),
+            "warn": sum(1 for f in findings if f["severity"] == "warn"),
+            "total": len(findings),
+        },
+        "local_only": settings.local_only,
+        "backend_host": settings.backend_host,
+    }
 
 
 @router.get("/stats", summary="Corpus + job statistics")

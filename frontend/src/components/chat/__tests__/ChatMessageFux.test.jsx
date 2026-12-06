@@ -8,6 +8,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ChatMessage, buildAnswerMarkdown, sourceForCitation } from "@/components/chat/ChatMessage.jsx";
+import { SourceList } from "@/components/chat/SourceList.jsx";
 import { renderWithProviders, makeMessage } from "@/test/utils.jsx";
 
 const SOURCE = {
@@ -82,5 +83,31 @@ describe("ChatMessage F-UX affordances", () => {
     expect(sourceForCitation([SOURCE], 1)).toBe(SOURCE);
     expect(sourceForCitation([{ title: "positional" }], 1)?.title).toBe("positional");
     expect(sourceForCitation([SOURCE], 9)).toBeNull();
+  });
+
+  it("highlights the active citation marker in the answer (F-UX-07)", () => {
+    render({}, { activeCitation: 1 });
+    const marker = screen.getByRole("button", { name: /^1$/ });
+    expect(marker.className).toMatch(/cite-highlighted/);
+    expect(marker).toHaveAttribute("aria-current", "true");
+  });
+
+  it("hover highlight from the rail overrides the active marker (F-UX-07)", () => {
+    render(
+      { content: "First claim [1] and second claim [2].", sources: [SOURCE, { ...SOURCE, citation: 2, title: "Second source" }] },
+      { activeCitation: 1, hoverCitation: 2 },
+    );
+    expect(screen.getByRole("button", { name: /^2$/ }).className).toMatch(/cite-highlighted/);
+    expect(screen.getByRole("button", { name: /^1$/ }).className).not.toMatch(/cite-highlighted/);
+  });
+
+  it("reports rail-card hover so the matching marker can light up (F-UX-07)", async () => {
+    const onHover = vi.fn();
+    renderWithProviders(<SourceList sources={[SOURCE]} onHover={onHover} onSelect={vi.fn()} />);
+    const card = screen.getByText(/Chunking strategies/).closest("li");
+    await userEvent.hover(card);
+    expect(onHover).toHaveBeenCalledWith(1);
+    await userEvent.unhover(card);
+    expect(onHover).toHaveBeenLastCalledWith(null);
   });
 });

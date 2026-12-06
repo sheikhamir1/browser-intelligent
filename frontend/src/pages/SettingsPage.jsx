@@ -36,6 +36,7 @@ import { Kbd } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { OverrideControls } from "@/components/settings/OverrideControls.jsx";
 import { ModelPicker } from "@/components/settings/ModelPicker.jsx";
+import { EnvSecurityCard, NeverSaveCard } from "@/components/settings/SecurityCards.jsx";
 import { ProviderMatrix } from "@/components/settings/ProviderMatrix.jsx";
 import { WhereSettingsLive } from "@/components/settings/WhereSettingsLive.jsx";
 import { useConfig, errorMessage } from "@/hooks/queries.js";
@@ -433,6 +434,10 @@ export function SettingsPage() {
                 )}
               </CardBody>
             </Card>
+
+            <EnvSecurityCard />
+
+            <NeverSaveCard />
 
             <Card>
               <CardHeader

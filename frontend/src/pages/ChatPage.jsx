@@ -126,6 +126,9 @@ export function ChatPage() {
 
   const [input, setInput] = useState(() => (location.state?.draft ? String(location.state.draft) : ""));
   const [activeCitation, setActiveCitation] = useState(null);
+  // F-UX-07: transient rail-card hover, highlights the matching marker in the
+  // answer without changing the click-selected citation (or scrolling).
+  const [hoverCitation, setHoverCitation] = useState(null);
   const [panelOpen, setPanelOpen] = useState(false);
 
   const starters = useStarterQuestions();
@@ -436,6 +439,9 @@ export function ChatPage() {
           showDebug={showDebug}
           onToggleDebug={() => setShowDebug(!showDebug)}
           onSelectCitation={setActiveCitation}
+          activeCitation={activeCitation}
+          activeMessageId={railMessage?.id ?? null}
+          hoverCitation={hoverCitation}
           onShowSources={showMessageSources}
           onOpenChunk={(documentId, chunkIndex) => openAtChunk(documentId, chunkIndex)}
           onPreviewRetrieval={() => setPanelOpen(true)}
@@ -518,6 +524,7 @@ export function ChatPage() {
                 sources={railSources}
                 activeCitation={activeCitation}
                 onSelect={setActiveCitation}
+                onHover={setHoverCitation}
                 onOpenChunk={(documentId, chunkIndex) => openAtChunk(documentId, chunkIndex)}
                 title={railTitle}
               />

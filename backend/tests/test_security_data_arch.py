@@ -115,7 +115,7 @@ def test_migration_runner_adds_soft_delete_column_once():
         conn.execute(text("CREATE TABLE documents (id INTEGER PRIMARY KEY, title TEXT)"))
         conn.execute(text("INSERT INTO documents (id, title) VALUES (1, 'legacy')"))
 
-    assert run_migrations(engine) == [1, 2, 3, 4]
+    assert run_migrations(engine) == [1, 2, 3, 4, 5]
     columns = {col["name"] for col in inspect(engine).get_columns("documents")}
     assert "deleted_at" in columns
     # Step 3 (F-UX-03/08/10): organisation columns ride along on the same upgrade.
@@ -123,7 +123,7 @@ def test_migration_runner_adds_soft_delete_column_once():
     with engine.connect() as conn:
         versions = [row[0] for row in conn.execute(text("SELECT version FROM schema_migrations"))]
         title = conn.execute(text("SELECT title FROM documents WHERE id = 1")).scalar()
-    assert versions == [1, 2, 3, 4]
+    assert versions == [1, 2, 3, 4, 5]
     assert title == "legacy"
     assert run_migrations(engine) == []  # idempotent
 

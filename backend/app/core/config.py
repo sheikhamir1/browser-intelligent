@@ -447,6 +447,111 @@ class Settings(BaseSettings):
         value = self.postgres_password or ""
         return value in {"", "postgres", "password"} or len(value) < 12
 
+    @property
+    def local_only(self) -> bool:
+        """True when the API binds loopback only (F-SAFE-01 badge source)."""
+        return is_loopback_host(self.backend_host)
+
+    def env_security_findings(self) -> list[dict[str, str]]:
+        """Secrets sanity findings for the .env in use (F-SAFE-05).
+
+        Returns problems only (``severity`` error|warn), each with a concrete
+        fix. Evaluated live so the Settings UI can re-run it on demand; the
+        startup path logs the same findings (see ``main.py``).
+        """
+        findings: list[dict[str, str]] = []
+
+        def add(fid: str, severity: str, title: str, detail: str, fix: str) -> None:
+            findings.append({"id": fid, "severity": severity, "title": title, "detail": detail, "fix": fix})
+
+        env_values = _parse_env_file(ENV_FILE)
+        if ENV_FILE.exists():
+            # World/group-readable .env (POSIX only; Windows ACLs aren't mode bits).
+            import os
+
+            if os.name == "posix":
+                mode = ENV_FILE.stat().st_mode
+                if mode & 0o044:  # group/other read
+                    add(
+                        "env_world_readable",
+                        "warn",
+                        ".env is readable by other users",
+                        f"{ENV_FILE} has group/world-readable permissions ({oct(mode & 0o777)}).",
+                        "Run: chmod 600 .env",
+                    )
+        else:
+            add(
+                "env_missing",
+                "warn",
+                "No .env file found",
+                "Running entirely on built-in defaults, including the well-known database password.",
+                "Copy .env.example to .env and set your own secrets, then restart.",
+            )
+
+        if (self.postgres_password or "") in {"", "postgres", "password"}:
+            add(
+                "postgres_password_default",
+                "error",
+                "Database password is the well-known default",
+                "POSTGRES_PASSWORD is unset or set to a public default anyone can guess.",
+                "Set a random 12+ character POSTGRES_PASSWORD in .env (rotate with ALTER USER on the live DB).",
+            )
+        elif self.postgres_password_is_weak:
+            add(
+                "postgres_password_short",
+                "warn",
+                "Database password is short",
+                "POSTGRES_PASSWORD is under 12 characters.",
+                "Lengthen POSTGRES_PASSWORD to 12+ random characters in .env.",
+            )
+
+        example_values = _parse_env_file(REPO_ROOT / ".env.example")
+        secret_keys = [
+            key
+            for key, value in env_values.items()
+            if value
+            and any(marker in key.upper() for marker in ("PASSWORD", "SECRET", "API_KEY", "TOKEN"))
+            and example_values.get(key) == value
+            and value not in {"", "changeme"}
+        ]
+        if secret_keys:
+            add(
+                "example_secret_values",
+                "warn",
+                "Secrets still carry the .env.example values",
+                f"{', '.join(sorted(secret_keys))} still hold the placeholder values shipped in .env.example.",
+                "Replace those values in .env with your own secrets.",
+            )
+
+        if not is_loopback_host(self.backend_host):
+            add(
+                "backend_host_exposed",
+                "error",
+                "API binds beyond loopback",
+                f"BACKEND_HOST={self.backend_host} makes the API and corpus reachable from your network.",
+                "Set BACKEND_HOST=127.0.0.1 in .env unless you deliberately expose this app.",
+            )
+
+        if "*" in self.cors_origins_list:
+            add(
+                "cors_wildcard",
+                "warn",
+                "CORS allows any origin",
+                "CORS_ORIGINS contains '*': any website can call this API from your browser.",
+                "Restrict CORS_ORIGINS to your frontend origins, e.g. http://localhost:5173.",
+            )
+
+        if self.environment == "production" and self.enable_api_docs:
+            add(
+                "api_docs_in_production",
+                "warn",
+                "API docs exposed in production",
+                "ENABLE_API_DOCS is on while ENVIRONMENT=production: /docs publishes the full API schema.",
+                "Set ENABLE_API_DOCS=false, or keep ENVIRONMENT=development for local-only use.",
+            )
+
+        return findings
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def chunk_size_chars(self) -> int:
@@ -563,3 +668,30 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def is_loopback_host(host: str | None) -> bool:
+    """True when a bind host keeps the API on this machine only (F-SAFE-01)."""
+    return (host or "").strip().lower() in LOOPBACK_HOSTS
+
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    """Minimal KEY=VALUE parser for the repo .env/.env.example (no interpolation)."""
+    values: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, _, value = stripped.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key:
+            values[key.upper()] = value
+    return values

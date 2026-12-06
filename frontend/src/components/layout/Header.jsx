@@ -16,14 +16,39 @@
  * its own column, so sticking it to the viewport would leave it floating over
  * the neighbouring panel.
  */
-import { PanelLeft, Plus } from "lucide-react";
+import { PanelLeft, Plus, ShieldAlert, ShieldCheck } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
-import { Button, IconButton } from "@/components/ui/Button.jsx";
+import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
+import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { HealthBadge } from "@/components/common/HealthBadge.jsx";
 import { SearchButton } from "@/components/command/SearchButton.jsx";
 import { ThemeMenu } from "@/components/ui/ThemeMenu.jsx";
+import { useConfig } from "@/hooks/queries.js";
 import { useIngestStore, useSidebarStore } from "@/store/uiStore.js";
+
+/** F-SAFE-01: the header's local-only posture, straight from /api/config. */
+function LocalOnlyBadge() {
+  const config = useConfig();
+  const security = config.data?.security;
+  if (!security) return null;
+  const local = Boolean(security.local_only);
+  const host = security.backend_host || "127.0.0.1";
+  return (
+    <Tooltip
+      content={
+        local
+          ? `Local only — the backend binds to ${host} on this machine. Your pages, questions and keys never leave it unless you export them.`
+          : `Heads up — the backend binds to ${host}, reachable from your network. Set BACKEND_HOST=127.0.0.1 in .env to keep it local-only.`
+      }
+    >
+      <Badge tone={local ? "ok" : "warn"} className="hidden gap-1 md:inline-flex" aria-label={local ? "Secure local only" : "Backend exposed to network"}>
+        {local ? <ShieldCheck className="size-3" aria-hidden /> : <ShieldAlert className="size-3" aria-hidden />}
+        <span className="hidden lg:inline">{local ? "Secure local only" : "Network-exposed"}</span>
+      </Badge>
+    </Tooltip>
+  );
+}
 
 export function Header({ title, subtitle, actions, className, sticky = false, showAddPage = true }) {
   const setMobileOpen = useSidebarStore((state) => state.setMobileOpen);
@@ -52,6 +77,7 @@ export function Header({ title, subtitle, actions, className, sticky = false, sh
 
       <div className="flex shrink-0 items-center gap-1.5">
         {actions}
+        <LocalOnlyBadge />
         <SearchButton />
         {/* HealthBadge is its own button with its own tooltip; wrapping it in
             another Tooltip would nest two triggers and break the a11y chain. */}

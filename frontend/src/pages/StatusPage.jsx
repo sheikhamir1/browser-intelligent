@@ -6,15 +6,15 @@
  * checks, corpus counters, the active vector space, and the durable audit
  * feed (deletes/restores/re-indexes/imports from /api/audit).
  */
-import { useQuery } from "@tanstack/react-query";
-import { Activity, Boxes, Database, Layers, RefreshCw, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Activity, Bookmark, Boxes, Database, HelpCircle, Layers, MessageSquare, RefreshCw, Trash2, Upload, Zap } from "lucide-react";
 
 import { number as fmtNumber, relativeTime } from "@/lib/format.js";
-import { auditApi } from "@/lib/api.js";
+import { cn } from "@/lib/format.js";
 import { Badge, Button } from "@/components/ui/Button.jsx";
 import { Card, CardBody, CardHeader, EmptyState, ErrorState, SkeletonRows, StatTile } from "@/components/ui/Surfaces.jsx";
 import { Header } from "@/components/layout/Header.jsx";
-import { errorMessage, useConfig, useDocumentSummary, useHealth } from "@/hooks/queries.js";
+import { errorMessage, useActivity, useConfig, useDocumentSummary, useHealth } from "@/hooks/queries.js";
 
 function CheckRow({ label, check, meta }) {
   const ok = check?.ok === true;
@@ -44,11 +44,21 @@ function actionLabel(action) {
   return ACTION_LABELS[action] ?? action.replaceAll(".", " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
+const KIND_META = {
+  save: { label: "Saves", icon: Bookmark },
+  import: { label: "Imports", icon: Upload },
+  question: { label: "Questions", icon: HelpCircle },
+  answer: { label: "Answers", icon: MessageSquare },
+  job: { label: "Jobs", icon: Zap },
+  action: { label: "Actions", icon: Activity },
+};
+
 export function StatusPage() {
   const health = useHealth();
   const config = useConfig().data;
   const summary = useDocumentSummary();
-  const audit = useQuery({ queryKey: ["audit"], queryFn: () => auditApi.list({ limit: 25 }) });
+  const [kind, setKind] = useState(null);
+  const activity = useActivity(kind);
 
   const checks = health.data?.checks ?? {};
   const embedding = checks.embeddings ?? {};
@@ -67,7 +77,7 @@ export function StatusPage() {
             icon={<RefreshCw className="size-3.5" aria-hidden />}
             onClick={() => {
               void health.refetch();
-              void audit.refetch();
+              void activity.refetch();
             }}
           >
             Refresh
@@ -160,31 +170,75 @@ export function StatusPage() {
           <Card>
             <CardHeader
               icon={<Activity className="size-4" aria-hidden />}
-              title="Recent actions"
-              subtitle="Deletes, restores, re-indexes and imports — newest first (audit feed)"
+              title="Activity"
+              subtitle="Saves, imports, questions, answers, embedding jobs and corpus actions — one timeline, newest first"
+              actions={
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter activity by kind">
+                  <button
+                    type="button"
+                    onClick={() => setKind(null)}
+                    aria-pressed={kind === null}
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                      kind === null ? "border-[color:var(--brand)] bg-[color:var(--accent-soft)] text-ink" : "border-line text-muted hover:text-ink",
+                    )}
+                  >
+                    All
+                  </button>
+                  {Object.entries(KIND_META).map(([value, meta]) => {
+                    const Icon = meta.icon;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setKind(kind === value ? null : value)}
+                        aria-pressed={kind === value}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                          kind === value ? "border-[color:var(--brand)] bg-[color:var(--accent-soft)] text-ink" : "border-line text-muted hover:text-ink",
+                        )}
+                      >
+                        <Icon className="size-3" aria-hidden /> {meta.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              }
             />
             <CardBody>
-              {audit.isLoading ? (
+              {activity.isLoading ? (
                 <SkeletonRows rows={4} />
-              ) : audit.isError ? (
-                <ErrorState title="Could not load recent actions" error={errorMessage(audit.error)} onRetry={() => audit.refetch()} />
-              ) : !audit.data?.items?.length ? (
+              ) : activity.isError ? (
+                <ErrorState title="Could not load activity" error={errorMessage(activity.error)} onRetry={() => activity.refetch()} />
+              ) : !activity.data?.items?.length ? (
                 <EmptyState
                   icon={Activity}
-                  title="No actions recorded yet"
-                  description="Deletes, restores, re-indexes and imports will appear here."
+                  title="No activity recorded yet"
+                  description={
+                    kind
+                      ? `No ${KIND_META[kind]?.label.toLowerCase() ?? kind} yet. Saves, questions and answers will appear here as you use the app.`
+                      : "Save a page, ask a question, or import a file and it will appear here."
+                  }
                 />
               ) : (
                 <ul className="divide-y divide-line">
-                  {audit.data.items.map((row) => (
-                    <li key={row.id} className="flex items-center gap-2.5 py-2 text-[12.5px]">
-                      <span className="font-medium text-ink">{actionLabel(row.action)}</span>
-                      {row.target_id && row.target_type === "document" ? (
-                        <span className="truncate font-mono text-[11px] text-muted">{String(row.target_id).slice(0, 8)}…</span>
-                      ) : null}
-                      <span className="ms-auto shrink-0 text-muted">{relativeTime(row.created_at)}</span>
-                    </li>
-                  ))}
+                  {activity.data.items.map((row) => {
+                    const meta = KIND_META[row.kind] ?? KIND_META.action;
+                    const Icon = meta.icon;
+                    const detail = row.kind === "action" ? actionLabel(row.detail) : row.detail;
+                    return (
+                      <li key={row.id} className="flex items-center gap-2.5 py-2 text-[12.5px]">
+                        <span className="grid size-6 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-muted">
+                          <Icon className="size-3.5" aria-hidden />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium text-ink" title={row.title}>{row.title}</span>
+                          {detail ? <span className="block truncate text-[11px] text-muted">{detail}</span> : null}
+                        </span>
+                        <span className="shrink-0 text-muted">{relativeTime(row.at)}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </CardBody>

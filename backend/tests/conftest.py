@@ -296,7 +296,7 @@ def clean_tables(engine):
     """
     from sqlalchemy import text
 
-    tables = ("messages", "ingestion_jobs", "document_chunks", "document_collections", "documents", "collections", "saved_views", "conversations")
+    tables = ("messages", "ingestion_jobs", "document_chunks", "document_collections", "never_save_rules", "audit_events", "documents", "collections", "saved_views", "conversations")
     with engine.begin() as conn:
         conn.execute(text("SET LOCAL lock_timeout = '5000'"))
         for attempt in range(6):

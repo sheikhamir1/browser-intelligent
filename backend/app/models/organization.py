@@ -76,3 +76,23 @@ class SavedView(TimestampMixin, Base):
 
     def __repr__(self) -> str:  # debugging aid
         return f"<SavedView id={self.id} name={self.name!r}>"
+
+
+class NeverSaveRule(TimestampMixin, Base):
+    """One do-not-save host pattern (F-SAFE-02), mirroring the extension list.
+
+    ``pattern`` is a normalized host pattern: ``example.com`` or
+    ``*.example.com`` (wildcard also matches the bare host). Enforced server
+    side in ``pipeline.prepare_document`` so web saves, bulk saves and the
+    extension are all covered by the same list.
+    """
+
+    __tablename__ = "never_save_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()")
+    )
+    pattern: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+
+    def __repr__(self) -> str:  # debugging aid
+        return f"<NeverSaveRule pattern={self.pattern!r}>"

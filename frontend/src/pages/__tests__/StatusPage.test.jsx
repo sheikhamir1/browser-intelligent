@@ -1,6 +1,7 @@
 /**
- * StatusPage tests (U-OPS-01/02): health rows + audit feed render when the
- * backend answers; a failed probe shows the shared error state with retry.
+ * StatusPage tests (U-OPS-01/02 + F-UX-15): health rows + the unified
+ * activity timeline render when the backend answers; a failed probe shows
+ * the shared error state with retry.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
@@ -15,7 +16,7 @@ vi.mock("@/lib/api.js", async () => {
     ...actual,
     healthApi: { ...actual.healthApi, check: vi.fn(), config: vi.fn() },
     documentsApi: { ...actual.documentsApi, summary: vi.fn() },
-    auditApi: { list: vi.fn() },
+    activityApi: { list: vi.fn() },
   };
 });
 
@@ -31,23 +32,29 @@ beforeEach(() => {
     trashed: 1,
     jobs_failed: 0,
   });
-  vi.mocked(api.auditApi.list).mockResolvedValue({
+  vi.mocked(api.activityApi.list).mockResolvedValue({
     items: [
       {
-        id: "a1",
-        action: "document.soft_delete",
-        target_type: "document",
-        target_id: "11111111-1111-4111-8111-111111111111",
-        detail: { permanent: false },
-        created_at: new Date().toISOString(),
+        id: "audit:a1",
+        kind: "action",
+        at: new Date().toISOString(),
+        title: "document.soft_delete",
+        detail: "document.soft_delete",
+      },
+      {
+        id: "save:d1",
+        kind: "save",
+        at: new Date().toISOString(),
+        title: "Saved “Example post”",
+        detail: "12 chunks · 3400 words",
       },
     ],
-    count: 1,
+    count: 2,
   });
 });
 
 describe("StatusPage", () => {
-  it("renders health checks, vector space, and recent actions", async () => {
+  it("renders health checks, vector space, and the unified activity feed", async () => {
     vi.mocked(api.healthApi.check).mockResolvedValue({
       status: "ok",
       version: "2.0.0",
@@ -63,6 +70,8 @@ describe("StatusPage", () => {
     expect(screen.getByText(/pgvector 0.8.6/)).toBeInTheDocument();
     expect(screen.getByText(/ollama:bge-m3@1024d/)).toBeInTheDocument();
     expect(await screen.findByText("Moved to Trash")).toBeInTheDocument();
+    expect(screen.getByText(/Saved “Example post”/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Saves/ })).toBeInTheDocument();
   });
 
   it("shows an error state with retry when the backend is unreachable", async () => {

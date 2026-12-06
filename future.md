@@ -516,7 +516,7 @@ Everything else is normal product improvement.
 - [x] **F-UX-05 — Drag-and-drop file/PDF dropzone.** **P1 · M · Phase 2.**
 - [x] **F-UX-06 — Citation hover-preview** (peek the passage without leaving chat).
       **P1 · S · Phase 1.**
-- [ ] **F-UX-07 — Highlight the matched passage** when a citation opens (scroll to text).
+- [x] **F-UX-07 — Highlight the matched passage** when a citation opens (scroll to text).
       **P1 · M · Phase 1.**
 - [x] **F-UX-08 — Answer feedback (👍/👎 + "wrong citation").** Feeds a local quality loop.
       **P1 · M · Phase 2.**
@@ -526,19 +526,19 @@ Everything else is normal product improvement.
 - [x] **F-UX-12 — Reading mode** (clean, distraction-free view of a saved page). **P2 · M · Phase 3.**
 - [ ] **F-UX-13 — Dark / light / system theme toggle** (verify + persist). **P2 · S · Phase 1.**
 - [x] **F-UX-14 — Keyboard shortcut cheat-sheet (press `?`).** **P2 · S · Phase 1.**
-- [ ] **F-UX-15 — Activity/timeline feed** of recent saves/imports/answers. **P2 · M · Phase 2.**
+- [x] **F-UX-15 — Activity/timeline feed** of recent saves/imports/answers. **P2 · M · Phase 2.**
 - [ ] **F-UX-16 — Installable PWA** (offline app shell + add-to-homescreen). **P2 · M · Phase 3.**
 
 ## B2. Safety & privacy for a local user (no auth)
 
-- [ ] **F-SAFE-01 — Clear local-only status badge** in the header ("Local • offline • not
+- [x] **F-SAFE-01 — Clear local-only status badge** in the header ("Local • offline • not
       exposed"). **P1 · S · Phase 1.**
-- [ ] **F-SAFE-02 — "Incognito" / do-not-save site list** (also in the extension).
+- [x] **F-SAFE-02 — "Incognito" / do-not-save site list** (also in the extension).
       **P2 · S · Phase 2.**
 - [ ] **F-SAFE-03 — One-click data export-all + delete-all.** **P1 · M · Phase 2.**
-- [ ] **F-SAFE-04 — Optional encrypted local export** (passphrase-protected zip).
+- [x] **F-SAFE-04 — Optional encrypted local export** (passphrase-protected zip).
       **P2 · M · Phase 3.**
-- [ ] **F-SAFE-05 — Secrets sanity check at startup** (warn if `.env` is world-readable or still
+- [x] **F-SAFE-05 — Secrets sanity check at startup** (warn if `.env` is world-readable or still
       has the example key). **P2 · S · Phase 1.**
 - [ ] **F-SAFE-06 — Connection/health self-check screen** ("DB ok, embeddings ok, LLM ok").
       Ties to `U-OPS-01`. **P1 · S · Phase 2.**
