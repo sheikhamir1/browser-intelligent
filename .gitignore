@@ -4,6 +4,9 @@
 *.pem
 *.key
 
+# --- Kilo scratch/temp (per-project, see global AGENTS.md) ---
+.kilo-temp/
+
 # --- Python ---
 __pycache__/
 *.py[cod]

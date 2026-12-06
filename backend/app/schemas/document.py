@@ -32,6 +32,10 @@ class DocumentResponse(ResponseModel):
     char_count: int = 0
     reading_minutes: int = 0
     tags: list[str] = Field(default_factory=list)
+    #: F-UX-10 star/favorite + F-UX-03 collection membership(s).
+    starred: bool = False
+    collection_id: uuid.UUID | None = None
+    collection_ids: list[uuid.UUID] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
     #: Soft-delete marker (U-DATA-03): set only on Trash rows.
@@ -94,11 +98,25 @@ class DocumentPreviewResponse(ResponseModel):
 
 class DocumentUpdateRequest(ApiModel):
     tags: list[str] | None = Field(default=None, max_length=12)
+    #: F-UX-10: set/clear the star. ``null`` (omitted) leaves it unchanged.
+    starred: bool | None = None
+    #: F-UX-03: move into a collection; explicit ``null`` clears it (the router
+    #: reads ``model_fields_set`` so a clear is distinguishable from "omitted").
+    collection_id: uuid.UUID | None = None
+    #: F-UX-03 move/copy: the full membership set (``[]`` unfiles). Takes
+    #: precedence over ``collection_id`` when both are sent.
+    collection_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)
 
     @field_validator("tags")
     @classmethod
     def _tags(cls, value: Any) -> list[str] | None:
         return clean_tags(value) if value is not None else None
+
+
+class DocumentCollectionRequest(ApiModel):
+    """Body for copy/move endpoints: the target collection."""
+
+    collection_id: uuid.UUID
 
 
 class DocumentDeleteResponse(ResponseModel):

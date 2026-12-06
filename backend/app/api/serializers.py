@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from app.models import Conversation, Document, DocumentChunk, IngestionJob, Message
+from app.models import Collection, Conversation, Document, DocumentChunk, IngestionJob, Message, SavedView
 from app.utils.text import truncate
 
 
@@ -24,6 +24,7 @@ def document_payload(
     *,
     job: IngestionJob | None = None,
     include_stats: bool = False,
+    collection_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     metadata = dict(document.extra_metadata or {})
     return {
@@ -43,6 +44,15 @@ def document_payload(
         "char_count": document.char_count,
         "reading_minutes": document.reading_minutes,
         "tags": [str(t) for t in (metadata.get("tags") or [])],
+        "starred": bool(getattr(document, "starred", False)),
+        "collection_id": str(document.collection_id) if getattr(document, "collection_id", None) else None,
+        # All memberships (move/copy): explicit batch value wins; else the
+        # legacy primary pointer is the only membership we know about.
+        "collection_ids": (
+            list(collection_ids)
+            if collection_ids is not None
+            else ([str(document.collection_id)] if getattr(document, "collection_id", None) else [])
+        ),
         "created_at": document.created_at,
         "updated_at": document.updated_at,
         "deleted_at": document.deleted_at,
@@ -171,6 +181,30 @@ def message_payload(message: Message) -> dict[str, Any]:
         "sources": message.sources or [],
         "retrieval_meta": message.retrieval_meta or {},
         "error_message": message.error_message,
+        "feedback": getattr(message, "feedback", None),
+        "feedback_note": getattr(message, "feedback_note", None),
+        "feedback_at": getattr(message, "feedback_at", None),
+    }
+
+
+def collection_payload(collection: Collection, *, document_count: int = 0) -> dict[str, Any]:
+    return {
+        "id": collection.id,
+        "name": collection.name,
+        "color": collection.color,
+        "document_count": int(document_count or 0),
+        "created_at": collection.created_at,
+        "updated_at": collection.updated_at,
+    }
+
+
+def saved_view_payload(view: SavedView) -> dict[str, Any]:
+    return {
+        "id": view.id,
+        "name": view.name,
+        "params": view.params or {},
+        "created_at": view.created_at,
+        "updated_at": view.updated_at,
     }
 
 

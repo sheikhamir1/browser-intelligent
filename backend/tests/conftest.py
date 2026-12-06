@@ -230,7 +230,7 @@ def engine(test_database: str):
     """SQLAlchemy engine for the test database, with schema created once."""
     from sqlalchemy import create_engine, text
 
-    from app.models import conversation, document, ingestion_job  # noqa: F401  (register tables)
+    from app.models import conversation, document, ingestion_job, organization  # noqa: F401  (register tables)
     from app.models.base import Base
 
     url = (
@@ -296,7 +296,7 @@ def clean_tables(engine):
     """
     from sqlalchemy import text
 
-    tables = ("messages", "ingestion_jobs", "document_chunks", "documents", "conversations")
+    tables = ("messages", "ingestion_jobs", "document_chunks", "document_collections", "documents", "collections", "saved_views", "conversations")
     with engine.begin() as conn:
         conn.execute(text("SET LOCAL lock_timeout = '5000'"))
         for attempt in range(6):

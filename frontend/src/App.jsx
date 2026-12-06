@@ -30,6 +30,7 @@ import { Sidebar } from "@/components/layout/Sidebar.jsx";
 import { OfflineEmbeddingBanner } from "@/components/layout/OfflineEmbeddingBanner.jsx";
 import { AppLockScreen } from "@/components/layout/AppLockScreen.jsx";
 import { CommandPalette } from "@/components/command/CommandPalette.jsx";
+import { ShortcutsDialog } from "@/components/layout/ShortcutsDialog.jsx";
 import { OnboardingWizard } from "@/components/onboarding/OnboardingWizard.jsx";
 import { DocumentPreviewDrawer } from "@/components/documents/DocumentPreviewDrawer.jsx";
 import { IngestDialog } from "@/components/documents/IngestDialog.jsx";
@@ -198,6 +199,29 @@ export default function App() {
   }, [isDesktop, toggleSidebar, setMobileOpen, mobileOpen]);
 
   useHotkeys("n", () => navigate("/chat"), { description: "New chat", enableOnFormTags: false, preventDefault: true }, [navigate]);
+
+  // F-UX-14: "?" opens the shortcuts cheat-sheet (never while typing in a field).
+  // Deliberately a plain listener, not useHotkeys: react-hotkeys-hook parses "?"
+  // to a literal key but matches against e.code plus a shift-less modifier set,
+  // so neither "?" nor "shift+?" with useKey fires for a real Shift+/ press
+  // (verified live in Chromium; b/n bindings are unaffected and stay on the hook).
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== "?") return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setShortcutsOpen(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   useHotkeys(
     "b",
     toggleNav,
@@ -339,7 +363,9 @@ export default function App() {
 
       <IngestDialog open={ingest.open} onOpenChange={(value) => (value ? ingest.openDialog() : ingest.closeDialog())} seed={ingest.seed} onQueued={onQueued} />
 
-      <CommandPalette onToggleSidebar={toggleNav} />
+      <CommandPalette onToggleSidebar={toggleNav} onShowShortcuts={() => setShortcutsOpen(true)} />
+
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
 
       <OnboardingWizard />
 

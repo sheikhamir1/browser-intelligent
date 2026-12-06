@@ -41,6 +41,11 @@ export function normaliseMessage(row) {
     sources: row.sources ?? [],
     retrieval: row.retrieval_meta ?? row.retrieval ?? {},
     error_message: row.error_message ?? row.error ?? null,
+    // Answer feedback (F-UX-08): must survive normalisation or the pressed
+    // state can never render after a reload.
+    feedback: row.feedback ?? null,
+    feedback_note: row.feedback_note ?? null,
+    feedback_at: row.feedback_at ?? null,
     pending: Boolean(row.pending),
   };
 }
@@ -213,7 +218,11 @@ export function useChatStream({
           case "meta":
             draft.threadId = event.conversation_id ?? draft.threadId;
             draft.model = event.model ?? draft.model;
-            draft.meta = { ...draft.meta, assistant_message_id: event.assistant_message_id, user_message_id: event.user_message_id };
+            // The early meta frame is sent BEFORE the answer persists, so its
+            // assistant_message_id is null; the real id rides the done frame.
+            // Never overwrite a known id with that null (or vice versa).
+            if (event.assistant_message_id) draft.meta.assistant_message_id = event.assistant_message_id;
+            if (event.user_message_id) draft.meta.user_message_id = event.user_message_id;
             flush({ model: draft.model });
             break;
           case "error":
@@ -225,6 +234,11 @@ export function useChatStream({
             draft.content = event.answer || draft.content;
             draft.error = event.error ?? draft.error;
             draft.threadId = event.conversation_id ?? draft.threadId;
+            // The persisted ids arrive here (meta was sent pre-persist with nulls).
+            // Adopting them keeps the committed bubble addressable by the API -
+            // feedback, suggestions and export all key off the real message id.
+            if (event.assistant_message_id) draft.meta.assistant_message_id = event.assistant_message_id;
+            if (event.user_message_id) draft.meta.user_message_id = event.user_message_id;
             // The engine/model that answered, confirmed on completion (the bubble
             // header and the persisted row both read it, so it matches the body).
             draft.model = event.model ?? draft.model;
@@ -296,6 +310,9 @@ export function useChatStream({
         }
 
         const finishedAt = Date.now();
+        // Adopt the persisted user id too, so both committed rows carry real
+        // server ids (the optimistic rows start out with local-* placeholders).
+        if (draft.meta.user_message_id) userRow.id = draft.meta.user_message_id;
         const assistantRow = {
           id: draft.meta.assistant_message_id ?? `${localId}-assistant`,
           conversation_id: draft.threadId,

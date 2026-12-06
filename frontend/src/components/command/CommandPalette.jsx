@@ -23,6 +23,7 @@ import {
   FileText,
   Home,
   LayoutDashboard,
+  Keyboard,
   MessageSquare,
   PanelLeft,
   Plus,
@@ -51,9 +52,9 @@ const NAV = [
 ];
 
 /**
- * @param {{onToggleSidebar?: ()=>void}} props
+ * @param {{onToggleSidebar?: ()=>void, onShowShortcuts?: ()=>void}} props
  */
-export function CommandPalette({ onToggleSidebar }) {
+export function CommandPalette({ onToggleSidebar, onShowShortcuts }) {
   const open = useCommandPaletteStore((state) => state.open);
   const setOpen = useCommandPaletteStore((state) => state.setOpen);
   const togglePalette = useCommandPaletteStore((state) => state.toggle);
@@ -156,6 +157,17 @@ export function CommandPalette({ onToggleSidebar }) {
           setOpen(false);
         },
       },
+      {
+        id: "action-shortcuts",
+        group: "Actions",
+        label: "Keyboard shortcuts",
+        hint: "Shortcut cheat-sheet (press ? anywhere)",
+        icon: Keyboard,
+        run: () => {
+          setOpen(false);
+          onShowShortcuts?.();
+        },
+      },
       ...NAV.map((item) => ({
         id: `nav-${item.to}`,
         group: "Navigate",
@@ -205,7 +217,7 @@ export function CommandPalette({ onToggleSidebar }) {
       }
     }
     return list;
-  }, [navigate, openIngest, onToggleSidebar, conversations.data, searching, documentHits.data, conversationHits.data, openAtChunk, setOpen]);
+  }, [navigate, openIngest, onToggleSidebar, onShowShortcuts, conversations.data, searching, documentHits.data, conversationHits.data, openAtChunk, setOpen]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();

@@ -38,6 +38,7 @@ from app.api.routers import (
     docs,
     health,
     ingest,
+    organization,
     providers,
     search,
     transcribe,
@@ -239,6 +240,7 @@ def create_app() -> FastAPI:
     app.include_router(providers.router, prefix=api_prefix)
     app.include_router(ingest.router, prefix=api_prefix)
     app.include_router(documents.router, prefix=api_prefix)
+    app.include_router(organization.router, prefix=api_prefix)
     app.include_router(search.router, prefix=api_prefix)
     app.include_router(chat.router, prefix=api_prefix)
     app.include_router(transcribe.router, prefix=api_prefix)

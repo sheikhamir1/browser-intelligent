@@ -28,6 +28,7 @@ from app.schemas.document import (
     CorpusImportResponse,
     DeleteAllRequest,
     DeleteAllResponse,
+    DocumentCollectionRequest,
     DocumentDeleteResponse,
     DocumentExportChunk,
     DocumentExportItem,
@@ -54,11 +55,14 @@ def list_documents(
     status_filter: str | None = Query(
         None, alias="status", description="queued|processing|completed|partial|failed"
     ),
-    sort: str = Query("newest", pattern="^(newest|oldest|title|chunks|words)$"),
+    sort: str = Query("newest", pattern="^(newest|oldest|title|chunks|words|starred)$"),
     tags: list[str] | None = Query(
         None, description="Filter by tag; repeatable, and commas are accepted too (?tags=a,b)"
     ),
     deleted: bool = Query(False, description="List Trash (soft-deleted) documents instead of live ones"),
+    starred: bool | None = Query(None, description="Only starred (true) or unstarred (false) documents (F-UX-10)"),
+    collection_id: uuid.UUID | None = Query(None, description="Only documents in this collection (F-UX-03)"),
+    unfiled: bool = Query(False, description="Only documents with no collection"),
 ) -> DocumentListResponse:
     page = document_repo.list_documents(
         session,
@@ -69,9 +73,17 @@ def list_documents(
         sort=sort,
         tags=[t.strip() for raw in (tags or []) for t in raw.split(",") if t.strip()],
         deleted=deleted,
+        starred=starred,
+        collection_id=collection_id,
+        unfiled=unfiled,
     )
+    memberships = document_repo.collection_ids_for(session, [d.id for d in page.items])
     items = [
-        document_payload(document, job=document_repo.latest_job_for_document(session, document.id))
+        document_payload(
+            document,
+            job=document_repo.latest_job_for_document(session, document.id),
+            collection_ids=memberships.get(str(document.id), []),
+        )
         for document in page.items
     ]
     return DocumentListResponse(
@@ -234,8 +246,12 @@ def get_document(
     document = document_repo.get(session, document_id, include_deleted=deleted)
     if document is None:
         raise NotFoundError(f"Document {document_id} not found")
+    memberships = document_repo.collection_ids_for(session, [document.id])
     return document_payload(
-        document, job=document_repo.latest_job_for_document(session, document_id), include_stats=True
+        document,
+        job=document_repo.latest_job_for_document(session, document_id),
+        include_stats=True,
+        collection_ids=memberships.get(str(document.id), []),
     )
 
 
@@ -254,8 +270,11 @@ def preview_document(
     if document is None:
         raise NotFoundError(f"Document {document_id} not found")
     chunks, total = document_repo.list_chunks(session, document_id, limit=limit, offset=offset)
+    memberships = document_repo.collection_ids_for(session, [document.id])
     return DocumentPreviewResponse(
-        document=document_payload(document, include_stats=True),  # type: ignore[arg-type]
+        document=document_payload(
+            document, include_stats=True, collection_ids=memberships.get(str(document.id), [])
+        ),  # type: ignore[arg-type]
         chunks=[chunk_payload(chunk) for chunk in chunks],  # type: ignore[arg-type]
         total_chunks=total,
         limit=limit,
@@ -264,16 +283,107 @@ def preview_document(
     )
 
 
-@router.patch("/{document_id}", response_model=dict, summary="Update document tags")
+@router.patch("/{document_id}", response_model=dict, summary="Update tags, star, or collections")
 def update_document(document_id: uuid.UUID, payload: DocumentUpdateRequest, session: SessionDep) -> dict:
+    from app.models import Collection
+
     document = document_repo.get(session, document_id)
     if document is None:
         raise NotFoundError(f"Document {document_id} not found")
+    changed = False
     if payload.tags is not None:
         document_repo.replace_tags(session, document_id, payload.tags)
+        changed = True
+    # model_fields_set distinguishes "set starred/collection" from "omitted":
+    # an explicit collection_id=null means *clear* the collection (F-UX-03).
+    if "starred" in payload.model_fields_set and payload.starred is not None:
+        document.starred = payload.starred
+        changed = True
+    # Memberships (move/copy): collection_ids wins over the legacy single
+    # collection_id when both are sent; either replaces the full set.
+    if "collection_ids" in payload.model_fields_set and payload.collection_ids is not None:
+        for cid in payload.collection_ids:
+            if session.get(Collection, cid) is None:
+                raise NotFoundError(f"Collection {cid} not found")
+        document_repo.set_document_collections(session, document, payload.collection_ids)
+        changed = True
+    elif "collection_id" in payload.model_fields_set:
+        if payload.collection_id is not None and session.get(Collection, payload.collection_id) is None:
+            raise NotFoundError(f"Collection {payload.collection_id} not found")
+        document_repo.set_document_collections(
+            session, document, [payload.collection_id] if payload.collection_id else []
+        )
+        changed = True
+    if changed:
         session.commit()
         document = document_repo.get(session, document_id)
-    return document_payload(document, include_stats=True)  # type: ignore[arg-type]
+    memberships = document_repo.collection_ids_for(session, [document.id])
+    return document_payload(
+        document, include_stats=True, collection_ids=memberships.get(str(document.id), [])
+    )  # type: ignore[arg-type]
+
+
+def _get_document_or_404(session: Any, document_id: uuid.UUID) -> Any:
+    document = document_repo.get(session, document_id)
+    if document is None:
+        raise NotFoundError(f"Document {document_id} not found")
+    return document
+
+
+def _get_collection_or_404(session: Any, collection_id: uuid.UUID) -> Any:
+    from app.models import Collection
+
+    collection = session.get(Collection, collection_id)
+    if collection is None:
+        raise NotFoundError(f"Collection {collection_id} not found")
+    return collection
+
+
+@router.post(
+    "/{document_id}/collections/{collection_id}",
+    response_model=dict,
+    summary="Copy a document into a collection (keeps its other collections)",
+)
+def copy_document_to_collection(
+    document_id: uuid.UUID, collection_id: uuid.UUID, session: SessionDep
+) -> dict:
+    document = _get_document_or_404(session, document_id)
+    _get_collection_or_404(session, collection_id)
+    memberships = document_repo.add_document_collection(session, document, collection_id)
+    session.commit()
+    document = document_repo.get(session, document_id)
+    return document_payload(document, include_stats=True, collection_ids=memberships)  # type: ignore[arg-type]
+
+
+@router.delete(
+    "/{document_id}/collections/{collection_id}",
+    response_model=dict,
+    summary="Remove a document from one collection (keeps its other collections)",
+)
+def remove_document_from_collection(
+    document_id: uuid.UUID, collection_id: uuid.UUID, session: SessionDep
+) -> dict:
+    document = _get_document_or_404(session, document_id)
+    memberships = document_repo.remove_document_collection(session, document, collection_id)
+    session.commit()
+    document = document_repo.get(session, document_id)
+    return document_payload(document, include_stats=True, collection_ids=memberships)  # type: ignore[arg-type]
+
+
+@router.post(
+    "/{document_id}/move-collection",
+    response_model=dict,
+    summary="Move a document into a collection (it leaves every other collection)",
+)
+def move_document_to_collection(
+    document_id: uuid.UUID, payload: DocumentCollectionRequest, session: SessionDep
+) -> dict:
+    document = _get_document_or_404(session, document_id)
+    _get_collection_or_404(session, payload.collection_id)
+    memberships = document_repo.set_document_collections(session, document, [payload.collection_id])
+    session.commit()
+    document = document_repo.get(session, document_id)
+    return document_payload(document, include_stats=True, collection_ids=memberships)  # type: ignore[arg-type]
 
 
 @router.delete(

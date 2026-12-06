@@ -97,6 +97,10 @@ class MessageResponse(ResponseModel):
     #: "why this answer?" disclosure in the UI.
     retrieval_meta: dict[str, Any] = Field(default_factory=dict)
     error_message: str | None = None
+    #: F-UX-08 answer feedback: "up" | "down" | "wrong_citation" | null.
+    feedback: str | None = None
+    feedback_note: str | None = None
+    feedback_at: datetime | None = None
 
 
 class MessageListResponse(ResponseModel):
@@ -106,7 +110,19 @@ class MessageListResponse(ResponseModel):
 
 
 class MessageFeedbackRequest(ApiModel):
-    """Thumb up/down, stored on the message row for later review."""
+    """Answer feedback (F-UX-08): thumbs up/down plus "wrong citation".
 
-    rating: Literal[-1, 0, 1]
+    Accepts the friendly string values (``"up"``/``"down"``/``"wrong_citation"``,
+    ``null`` to clear); the legacy integer ratings (``1``/``-1``/``0``) are
+    normalised to the same values so older callers keep working.
+    """
+
+    rating: Literal["up", "down", "wrong_citation"] | int | None = None
     note: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("rating", mode="before")
+    @classmethod
+    def _normalise_rating(cls, value: Any) -> Any:
+        if value is None or isinstance(value, str):
+            return value
+        return {1: "up", -1: "down", 0: None}.get(value, value)

@@ -41,6 +41,10 @@ export function ChatWindow({
   onSelectCitation,
   onShowSources,
   onOpenChunk,
+  onFeedback,
+  onExportAnswer,
+  followUps = [],
+  onFollowUp,
   showDebug,
   onToggleDebug,
   onPreviewRetrieval,
@@ -156,6 +160,10 @@ export function ChatWindow({
               onSelectCitation={focusCitation}
               onOpenChunk={onOpenChunk}
               onShowSources={onShowSources}
+              onFeedback={onFeedback}
+              onExportAnswer={onExportAnswer}
+              suggestions={index === lastAssistantIndex && !isBusy ? followUps : []}
+              onSuggestion={onFollowUp}
             />
           ))}
 

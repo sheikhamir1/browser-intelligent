@@ -511,21 +511,21 @@ Everything else is normal product improvement.
       2026-12-05 — the Ctrl+K palette server-searches documents (title/URL/site/tags) and
       conversations (`q` on the existing list endpoints) alongside Navigate/Actions;
       document hits open the Library drawer at the document; top bars carry a Search button with the Ctrl+K hint.* **P1 · M · Phase 1.**
-- [ ] **F-UX-03 — Collections / folders** for saved pages (beyond tags). **P1 · M · Phase 2.**
-- [ ] **F-UX-04 — Saved views / saved filters.** **P2 · M · Phase 2.**
-- [ ] **F-UX-05 — Drag-and-drop file/PDF dropzone.** **P1 · M · Phase 2.**
-- [ ] **F-UX-06 — Citation hover-preview** (peek the passage without leaving chat).
+- [x] **F-UX-03 — Collections / folders** for saved pages (beyond tags). **P1 · M · Phase 2.**
+- [x] **F-UX-04 — Saved views / saved filters.** **P2 · M · Phase 2.**
+- [x] **F-UX-05 — Drag-and-drop file/PDF dropzone.** **P1 · M · Phase 2.**
+- [x] **F-UX-06 — Citation hover-preview** (peek the passage without leaving chat).
       **P1 · S · Phase 1.**
 - [ ] **F-UX-07 — Highlight the matched passage** when a citation opens (scroll to text).
       **P1 · M · Phase 1.**
-- [ ] **F-UX-08 — Answer feedback (👍/👎 + "wrong citation").** Feeds a local quality loop.
+- [x] **F-UX-08 — Answer feedback (👍/👎 + "wrong citation").** Feeds a local quality loop.
       **P1 · M · Phase 2.**
-- [ ] **F-UX-09 — Suggested follow-up questions** after an answer. **P2 · S · Phase 2.**
-- [ ] **F-UX-10 — Star / favorite documents** + "starred first" sort. **P2 · S · Phase 1.**
-- [ ] **F-UX-11 — Export an answer** as Markdown/PDF. **P1 · S · Phase 2.**
-- [ ] **F-UX-12 — Reading mode** (clean, distraction-free view of a saved page). **P2 · M · Phase 3.**
+- [x] **F-UX-09 — Suggested follow-up questions** after an answer. **P2 · S · Phase 2.**
+- [x] **F-UX-10 — Star / favorite documents** + "starred first" sort. **P2 · S · Phase 1.**
+- [x] **F-UX-11 — Export an answer** as Markdown/PDF. **P1 · S · Phase 2.**
+- [x] **F-UX-12 — Reading mode** (clean, distraction-free view of a saved page). **P2 · M · Phase 3.**
 - [ ] **F-UX-13 — Dark / light / system theme toggle** (verify + persist). **P2 · S · Phase 1.**
-- [ ] **F-UX-14 — Keyboard shortcut cheat-sheet (press `?`).** **P2 · S · Phase 1.**
+- [x] **F-UX-14 — Keyboard shortcut cheat-sheet (press `?`).** **P2 · S · Phase 1.**
 - [ ] **F-UX-15 — Activity/timeline feed** of recent saves/imports/answers. **P2 · M · Phase 2.**
 - [ ] **F-UX-16 — Installable PWA** (offline app shell + add-to-homescreen). **P2 · M · Phase 3.**
 

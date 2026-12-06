@@ -162,6 +162,11 @@ class Message(Base):
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # --- answer feedback (F-UX-08): up | down | wrong_citation --------------
+    feedback: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    feedback_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()"), index=True
     )
@@ -171,6 +176,9 @@ class Message(Base):
     __table_args__ = (
         CheckConstraint("role IN ('system','user','assistant')", name="role_valid"),
         CheckConstraint("status IN ('complete','streaming','error')", name="status_valid"),
+        CheckConstraint(
+            "feedback IS NULL OR feedback IN ('up','down','wrong_citation')", name="feedback_valid"
+        ),
         # Rendering a thread: all messages, oldest first.
         Index("ix_messages_conversation_created", "conversation_id", "created_at"),
     )

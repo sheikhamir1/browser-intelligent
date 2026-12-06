@@ -10,7 +10,7 @@ import { forwardRef, useRef } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
-import { X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
 import { Button } from "@/components/ui/Button.jsx";
@@ -187,12 +187,23 @@ export function ConfirmDialog({
 
 export const TooltipProvider = TooltipPrimitive.Provider;
 
-/** Hover/focus tooltip. `side` defaults to top because most triggers sit in rows. */
-export function Tooltip({ content, children, side = "top", align = "center", delay = 250, disabled }) {
+/** Hover/focus tooltip. `side` defaults to top because most triggers sit in rows.
+ *
+ * Props (and ref) are forwarded to the trigger: this component is routinely
+ * used as a Radix `asChild` child (e.g. MenuTrigger → Tooltip → button), where
+ * Slot passes the parent primitive's handlers/ref *through* this component.
+ * Dropping them silently breaks the outer trigger (kebab menus never opened).
+ */
+export const Tooltip = forwardRef(function Tooltip(
+  { content, children, side = "top", align = "center", delay = 250, disabled, ...rest },
+  ref,
+) {
   if (!content || disabled) return children;
   return (
     <TooltipPrimitive.Root delayDuration={delay}>
-      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Trigger asChild ref={ref} {...rest}>
+        {children}
+      </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           side={side}
@@ -209,7 +220,7 @@ export function Tooltip({ content, children, side = "top", align = "center", del
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>
   );
-}
+});
 
 export const Menu = MenuPrimitive.Root;
 export const MenuTrigger = MenuPrimitive.Trigger;
@@ -255,6 +266,44 @@ export function MenuItem({ icon, children, danger, disabled, onSelect, className
 }
 
 export const MenuSeparator = () => <MenuPrimitive.Separator className="my-1 h-px bg-line" />;
+
+/** Submenu pair (e.g. "Copy to collection ▸") matching MenuItem/MenuContent styling. */
+export const MenuSub = MenuPrimitive.Sub;
+
+export const MenuSubTrigger = forwardRef(function MenuSubTrigger({ icon, children, className, ...rest }, ref) {
+  return (
+    <MenuPrimitive.SubTrigger
+      ref={ref}
+      className={cn(
+        "flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] outline-none select-none",
+        "focus:bg-surface-2 data-[state=open]:bg-surface-2 text-ink-soft focus:text-ink",
+        className,
+      )}
+      {...rest}
+    >
+      {icon ? <span className="text-muted">{icon}</span> : null}
+      <span className="truncate">{children}</span>
+      <ChevronRight className="ms-auto size-3.5 text-muted" aria-hidden />
+    </MenuPrimitive.SubTrigger>
+  );
+});
+
+export const MenuSubContent = forwardRef(function MenuSubContent({ className, ...rest }, ref) {
+  return (
+    <MenuPrimitive.Portal>
+      <MenuPrimitive.SubContent
+        ref={ref}
+        sideOffset={4}
+        className={cn(
+          "z-50 min-w-[170px] overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-panel",
+          "animate-[pop_120ms_ease-out]",
+          className,
+        )}
+        {...rest}
+      />
+    </MenuPrimitive.Portal>
+  );
+});
 export const MenuLabel = ({ children }) => (
   <MenuPrimitive.Label className="px-2 py-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
     {children}

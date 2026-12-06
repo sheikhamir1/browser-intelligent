@@ -4,17 +4,21 @@ from app.models.audit import AuditEvent
 from app.models.conversation import Conversation, ConversationStatus, Message, MessageRole, MessageStatus
 from app.models.document import Document, DocumentChunk, IngestionStatus
 from app.models.ingestion_job import IngestionJob, JobStatus
+from app.models.organization import Collection, DocumentCollection, SavedView
 
 __all__ = [
     "AuditEvent",
+    "Collection",
     "Conversation",
     "ConversationStatus",
     "Document",
     "DocumentChunk",
+    "DocumentCollection",
     "IngestionJob",
     "IngestionStatus",
     "JobStatus",
     "Message",
     "MessageRole",
     "MessageStatus",
+    "SavedView",
 ]

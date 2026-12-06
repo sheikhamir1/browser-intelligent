@@ -25,13 +25,14 @@ from app.api.deps import SessionDep
 from app.api.routers.chat import SSE_HEADERS, sse_stream_events
 from app.api.serializers import conversation_payload, message_payload
 from app.core.exceptions import NotFoundError, ValidationError
-from app.models import MessageRole
+from app.models import Message, MessageRole
 from app.schemas.chat import ChatRequest
 from app.schemas.conversation import (
     ConversationCreate,
     ConversationListResponse,
     ConversationResponse,
     ConversationUpdate,
+    MessageFeedbackRequest,
     MessageListResponse,
     MessageResponse,
 )
@@ -212,6 +213,167 @@ def export_conversation(
         jsonlib.dumps(payload, ensure_ascii=False, indent=2, default=str),
         media_type="application/json",
         headers={"content-disposition": f'attachment; filename="{safe_name}.json"'},
+    )
+
+
+# --------------------------------------------------------------------------- #
+# answer feedback + follow-ups + single-answer export (F-UX-08/09/11)
+# --------------------------------------------------------------------------- #
+
+
+def _get_scoped_message(session: Any, conversation_id: uuid.UUID, message_id: uuid.UUID) -> Message:
+    message = session.get(Message, message_id)
+    if message is None or message.conversation_id != conversation_id:
+        raise NotFoundError(f"Message {message_id} not found in this conversation")
+    return message
+
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/feedback",
+    response_model=None,
+    summary="Rate an answer: up / down / wrong_citation (null clears)",
+)
+def message_feedback(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    payload: MessageFeedbackRequest,
+    session: SessionDep,
+) -> dict[str, Any]:
+    message = _get_scoped_message(session, conversation_id, message_id)
+    if message.role != MessageRole.ASSISTANT.value:
+        raise ValidationError("feedback applies to assistant answers, not user messages")
+    rating = payload.rating
+    if isinstance(rating, int):  # defensive: the schema already normalises ints
+        rating = {1: "up", -1: "down", 0: None}.get(rating)
+    message.feedback = rating  # type: ignore[assignment]
+    message.feedback_note = (payload.note or "").strip() or None
+    message.feedback_at = datetime.now(UTC) if rating else None
+    if rating is None:
+        message.feedback_note = None
+    session.commit()
+    session.refresh(message)
+    # Returned unvalidated on purpose: an older stored snapshot may lack the
+    # full SourceDocument fields, and rating an answer must never 500 over it.
+    return message_payload(message)
+
+
+def suggest_followups(message: Message) -> list[str]:
+    """
+    Deterministic follow-up questions (F-UX-09).
+
+    Deliberately not an LLM call: suggestions must appear instantly, work
+    offline, and never spend tokens on a cosmetic chip row. They are built
+    from the answer's own sources, so they always point back into the corpus.
+    """
+    sources = [s for s in (message.sources or []) if isinstance(s, dict)]
+
+    def _title(source: dict[str, Any]) -> str:
+        return " ".join(str(source.get("title") or "that source").split())[:60]
+
+    suggestions: list[str] = []
+    if sources:
+        suggestions.append(f"Summarise the key points in “{_title(sources[0])}”")
+    heading = str(sources[0].get("heading_path") or "").strip() if sources else ""
+    if heading:
+        suggestions.append(f"Explain the section “{heading[:60]}” in more detail")
+    if len(sources) >= 2:
+        suggestions.append("Compare what these sources say, and note any disagreements")
+    suggestions.extend(
+        [
+            "Summarise the main points from the last answer",
+            "What are the limitations of that answer?",
+        ]
+    )
+    seen: set[str] = set()
+    unique: list[str] = []
+    for item in suggestions:
+        if item not in seen:
+            seen.add(item)
+            unique.append(item)
+    return unique[:3]
+
+
+@router.get(
+    "/{conversation_id}/messages/{message_id}/suggestions",
+    summary="Suggested follow-up questions for one answer",
+)
+def message_suggestions(
+    conversation_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep
+) -> dict[str, Any]:
+    message = _get_scoped_message(session, conversation_id, message_id)
+    return {
+        "message_id": str(message.id),
+        "conversation_id": str(conversation_id),
+        "suggestions": suggest_followups(message),
+    }
+
+
+def answer_markdown(conversation: Any, message: Message, messages: list[Message]) -> str:
+    """One answer (with its question + sources) as a standalone Markdown file (F-UX-11)."""
+    question = ""
+    for prior in messages:
+        if prior.id == message.id:
+            break
+        if prior.role == MessageRole.USER.value:
+            question = prior.content or ""
+    lines = [f"# {conversation.title or 'Answer'}", ""]
+    if question:
+        lines += ["## Question", "", question, ""]
+    lines += ["## Answer", "", message.content or ""]
+    sources = [s for s in (message.sources or []) if isinstance(s, dict)]
+    if sources:
+        lines += ["", "## Sources"]
+        for index, source in enumerate(sources, start=1):
+            title = str(source.get("title") or "Untitled source")
+            url = str(source.get("url") or "")
+            heading = str(source.get("heading_path") or "")
+            snippet = " ".join(str(source.get("snippet") or source.get("content") or "").split())[:400]
+            link = f"[{title}]({url})" if url.startswith(("http://", "https://")) else title
+            lines.append(f"{index}. {link}" + (f" — {heading}" if heading else ""))
+            if snippet:
+                lines.append(f"   > {snippet}")
+    lines += ["", f"_Model: {message.model or 'unknown'} · Exported {datetime.now(UTC).isoformat()}_", ""]
+    return "\n".join(lines)
+
+
+@router.get(
+    "/{conversation_id}/messages/{message_id}/export",
+    summary="Export one answer as Markdown (or JSON) with its sources",
+)
+def export_message(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    session: SessionDep,
+    format: str = Query("markdown", pattern="^(markdown|md|json)$"),
+) -> Response:
+    conversation = conversation_repo.get(session, conversation_id)
+    if conversation is None:
+        raise NotFoundError(f"Conversation {conversation_id} not found")
+    message = _get_scoped_message(session, conversation_id, message_id)
+    if format == "json":
+        payload = {
+            "conversation_id": str(conversation_id),
+            "message": message_payload(message),
+            "question": next(
+                (
+                    m.content
+                    for m in conversation_repo.get_messages(session, conversation_id, limit=1000)
+                    if m.role == MessageRole.USER.value and m.created_at <= message.created_at
+                ),
+                None,
+            ),
+            "exported_at": datetime.now(UTC).isoformat(),
+        }
+        return Response(
+            jsonlib.dumps(payload, ensure_ascii=False, indent=2, default=str),
+            media_type="application/json",
+            headers={"content-disposition": 'attachment; filename="answer.json"'},
+        )
+    messages = conversation_repo.get_messages(session, conversation_id, limit=1000)
+    return PlainTextResponse(
+        answer_markdown(conversation, message, list(messages)),
+        media_type="text/markdown; charset=utf-8",
+        headers={"content-disposition": 'attachment; filename="answer.md"'},
     )
 
 

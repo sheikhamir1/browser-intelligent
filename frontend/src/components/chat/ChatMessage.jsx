@@ -9,17 +9,22 @@
  *   3. recovery affordances (copy, retry, inspect sources) that stay available
  *      when the request errored half-way.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
   Check,
   Copy,
+  Download,
   Eye,
+  Flag,
   ListTree,
   Quote,
   RefreshCcw,
   Search,
+  Sparkles,
+  ThumbsDown,
+  ThumbsUp,
   User,
 } from "lucide-react";
 
@@ -28,6 +33,43 @@ import { Badge } from "@/components/ui/Button.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Markdown } from "@/components/common/Markdown.jsx";
 import { LoadingIndicator, AnswerSkeleton } from "@/components/chat/LoadingIndicator.jsx";
+
+/** Map citation number -> source (explicit `citation`, else 1-based position). */
+export function sourceForCitation(sources = [], number) {
+  return sources.find((source) => Number(source.citation ?? -1) === number) ?? sources[Number(number) - 1] ?? null;
+}
+
+/** The one-answer Markdown export (F-UX-11), built client-side for scratch threads. */
+export function buildAnswerMarkdown(message) {
+  const sources = message?.sources ?? [];
+  const lines = ["# Answer", "", message?.content ?? ""];
+  if (sources.length) {
+    lines.push("", "## Sources");
+    sources.forEach((source, index) => {
+      const number = source.citation ?? index + 1;
+      const title = source.title || "Untitled source";
+      const link = String(source.url ?? "").startsWith("http") ? `[${title}](${source.url})` : title;
+      lines.push(`${number}. ${link}${source.heading_path ? ` — ${source.heading_path}` : ""}`);
+      const snippet = String(source.snippet ?? "").split(/\s+/).join(" ").slice(0, 400);
+      if (snippet) lines.push(`   > ${snippet}`);
+    });
+  }
+  if (message?.model) lines.push("", `_Model: ${message.model}_`);
+  lines.push("", `_Exported ${new Date().toISOString()}_`, "");
+  return lines.join("\n");
+}
+
+/** Download `buildAnswerMarkdown(message)` in the browser (no server round-trip). */
+export function downloadAnswerMarkdown(message) {
+  const blob = new Blob([buildAnswerMarkdown(message)], { type: "text/markdown;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `answer-${new Date().toISOString().slice(0, 10)}.md`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
 
 function ActionButton({ icon: Icon, label, onClick, active }) {
   return (
@@ -126,6 +168,10 @@ export function ChatMessage({
   onSelectCitation,
   onShowSources,
   onPreviewRetrieval,
+  onFeedback,
+  onExportAnswer,
+  suggestions = [],
+  onSuggestion,
 }) {
   const isUser = message.role === "user";
   const streaming = message.status === "streaming" && !message.content;
@@ -135,6 +181,27 @@ export function ChatMessage({
   // back. Both legitimately have no sources, so the "not grounded" warning must
   // not fire for them.
   const mode = (message.retrieval ?? message.retrieval_meta)?.mode;
+
+  // F-UX-06 citation hover-preview: which [n] is hovered/focused, and where.
+  const contentRef = useRef(null);
+  const [preview, setPreview] = useState(null);
+  const showPreviewFor = (event) => {
+    const box = contentRef.current;
+    const target = event.target instanceof Element ? event.target.closest("[data-cite]") : null;
+    if (!box || !target) {
+      setPreview(null);
+      return;
+    }
+    const number = Number(target.getAttribute("data-cite"));
+    const source = sourceForCitation(sources, number);
+    if (!source) {
+      setPreview(null);
+      return;
+    }
+    const boxRect = box.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    setPreview({ source, number, x: rect.left - boxRect.left, y: rect.bottom - boxRect.top });
+  };
 
   if (isUser) {
     return (
@@ -205,13 +272,52 @@ export function ChatMessage({
         {streaming ? (
           <AnswerSkeleton />
         ) : message.content ? (
-          <>
-            <Markdown content={message.content} onCitation={(number) => onSelectCitation?.(message, number)} />
+          <div
+            ref={contentRef}
+            className="relative"
+            onMouseOver={showPreviewFor}
+            onMouseLeave={() => setPreview(null)}
+            onFocus={showPreviewFor}
+            onBlur={() => setPreview(null)}
+          >
+            <Markdown
+              content={message.content}
+              onCitation={(number) => {
+                setPreview(null);
+                onSelectCitation?.(message, number);
+              }}
+            />
+            {preview ? (
+              <div
+                className="pointer-events-none absolute z-30 w-80 max-w-[85vw] rounded-xl border border-line bg-surface p-3 shadow-panel"
+                style={{ left: `min(${preview.x}px, calc(100% - 21rem))`, top: preview.y + 6 }}
+                role="tooltip"
+                aria-label={`Source ${preview.number} preview`}
+              >
+                <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                  <Badge tone="brand" mono>
+                    [{preview.number}]
+                  </Badge>
+                  {preview.source.heading_path ? (
+                    <span className="min-w-0 truncate font-mono text-[10px] text-muted" title={preview.source.heading_path}>
+                      {preview.source.heading_path}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="line-clamp-2 text-[12.5px] leading-snug font-medium text-ink">
+                  {preview.source.title || preview.source.url}
+                </p>
+                {preview.source.snippet ? (
+                  <p className="mt-1 line-clamp-4 text-[12px] leading-relaxed text-ink-soft">{preview.source.snippet}</p>
+                ) : null}
+                <p className="mt-1.5 text-[10.5px] text-muted">Click [{preview.number}] to open the source in the panel</p>
+              </div>
+            ) : null}
             {/* Blinking caret only while the tail is still arriving. */}
             {message.status === "streaming" ? (
               <span className="ms-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-[color:var(--brand)]" aria-hidden />
             ) : null}
-          </>
+          </div>
         ) : (
           <LoadingIndicator phase={phase === "idle" ? "answering" : phase} stageMessage={stageMessage} compact />
         )}
@@ -245,6 +351,34 @@ export function ChatMessage({
 
         <footer className="mt-2 flex flex-wrap items-center gap-0.5 border-t border-line/70 pt-2 opacity-70 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
           <CopyAction text={message.content ?? ""} label="Copy answer" />
+          <ActionButton
+            icon={Download}
+            label="Export answer"
+            onClick={() => (onExportAnswer ? onExportAnswer(message) : downloadAnswerMarkdown(message))}
+          />
+          {onFeedback && message.content && message.status !== "streaming" ? (
+            <>
+              <span className="mx-1 h-4 w-px bg-line" aria-hidden />
+              <ActionButton
+                icon={ThumbsUp}
+                label="Good answer"
+                active={message.feedback === "up"}
+                onClick={() => onFeedback(message, message.feedback === "up" ? null : "up")}
+              />
+              <ActionButton
+                icon={ThumbsDown}
+                label="Bad answer"
+                active={message.feedback === "down"}
+                onClick={() => onFeedback(message, message.feedback === "down" ? null : "down")}
+              />
+              <ActionButton
+                icon={Flag}
+                label="Wrong citation"
+                active={message.feedback === "wrong_citation"}
+                onClick={() => onFeedback(message, message.feedback === "wrong_citation" ? null : "wrong_citation")}
+              />
+            </>
+          ) : null}
           {isLast && onRetry && !hasError ? (
             <ActionButton icon={RefreshCcw} label="Ask again" onClick={onRetry} />
           ) : null}
@@ -253,6 +387,25 @@ export function ChatMessage({
           ) : null}
           {isLast && onPreviewRetrieval ? <ActionButton icon={Search} label="Inspect retrieval" onClick={onPreviewRetrieval} /> : null}
         </footer>
+
+        {suggestions.length && onSuggestion ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5" aria-label="Suggested follow-ups">
+            <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
+              <Sparkles className="size-3" aria-hidden /> follow-ups
+            </span>
+            {suggestions.map((text) => (
+              <button
+                key={text}
+                type="button"
+                onClick={() => onSuggestion(text)}
+                className="max-w-full truncate rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-ink-soft transition-colors hover:border-[color:color-mix(in_oklab,var(--brand)_45%,transparent)] hover:text-ink"
+                title={text}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     </motion.li>
   );

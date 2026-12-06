@@ -12,15 +12,21 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  BookmarkPlus,
   Boxes,
   ChevronLeft,
   ChevronRight,
   Download,
+  FileUp,
+  Folder,
+  FolderPlus,
   Layers,
   MessageSquare,
+  Plus,
   RefreshCcw,
   Search,
   Sparkles,
+  Star,
   Tag as TagIcon,
   Tags,
   Trash2,
@@ -42,7 +48,7 @@ import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
-import { errorMessage, useConfig, useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument, useReindexMany, useRestoreDocuments } from "@/hooks/queries.js";
+import { errorMessage, useCollectionNames, useCollections, useConfig, useCreateCollection, useCreateSavedView, useDeleteCollection, useDeleteDocuments, useDeleteSavedView, useDocumentList, useDocumentSummary, useJobWatcher, useOrganizeDocument, useReindexDocument, useReindexMany, useRestoreDocuments, useSavedViews, useUploadFiles } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
 
 const PAGE_SIZES = [15, 25, 50, 100];
@@ -107,6 +113,89 @@ export function LibraryPage() {
   const reindexMany = useReindexMany();
   const queryClient = useQueryClient();
   const importInputRef = useRef(null);
+
+  // --- Organisation (F-UX-03/04/10) + dropzone (F-UX-05) --------------------
+  const collectionsQuery = useCollections();
+  const collectionNames = useCollectionNames();
+  const collections = collectionsQuery.data?.items ?? [];
+  const savedViewsQuery = useSavedViews();
+  const savedViews = savedViewsQuery.data?.items ?? [];
+  const createCollection = useCreateCollection();
+  const deleteCollection = useDeleteCollection();
+  const createSavedView = useCreateSavedView();
+  const deleteSavedView = useDeleteSavedView();
+  const organizeDocument = useOrganizeDocument();
+  const uploadFiles = useUploadFiles();
+  const [newCollectionName, setNewCollectionName] = useState("");
+  const [savingView, setSavingView] = useState(false);
+  const [viewName, setViewName] = useState("");
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const dropInputRef = useRef(null);
+
+  const onDropFiles = (fileList) => {
+    const files = Array.from(fileList ?? []);
+    if (files.length) uploadFiles.mutate({ files });
+  };
+  // Window-level dropzone (F-UX-05): listening on `window` instead of the
+  // page root means the overlay appears wherever over the window the drag
+  // starts (sidebar, header edges, scrollbars) - the root-div version missed
+  // drags whose target sat outside the Library subtree.
+  const dropHandlerRef = useRef(onDropFiles);
+  dropHandlerRef.current = onDropFiles;
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const onEnter = (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth += 1;
+      setDraggingFiles(true);
+    };
+    const onOver = (event) => {
+      if (hasFiles(event)) event.preventDefault();
+    };
+    const onLeave = (event) => {
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setDraggingFiles(false);
+    };
+    const onDropEvent = (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth = 0;
+      setDraggingFiles(false);
+      dropHandlerRef.current(event.dataTransfer.files);
+    };
+    const onEnd = () => {
+      depth = 0;
+      setDraggingFiles(false);
+    };
+    window.addEventListener("dragenter", onEnter);
+    window.addEventListener("dragover", onOver);
+    window.addEventListener("dragleave", onLeave);
+    window.addEventListener("drop", onDropEvent);
+    window.addEventListener("dragend", onEnd);
+    return () => {
+      window.removeEventListener("dragenter", onEnter);
+      window.removeEventListener("dragover", onOver);
+      window.removeEventListener("dragleave", onLeave);
+      window.removeEventListener("drop", onDropEvent);
+      window.removeEventListener("dragend", onEnd);
+    };
+  }, []);
+
+  const applySavedView = (view) => {
+    store.applyViewParams(view.params ?? {});
+    setInputTerm(String(view.params?.q ?? view.params?.query ?? ""));
+  };
+  const saveCurrentView = () => {
+    const name = viewName.trim();
+    if (!name) return;
+    createSavedView.mutate(
+      { name, params: store.viewParams() },
+      { onSuccess: () => { setViewName(""); setSavingView(false); } },
+    );
+  };
 
   const onExport = async () => {
     try {
@@ -177,7 +266,10 @@ export function LibraryPage() {
   const facetsPanel = usePanelRef();
   const [facetsOpen, setFacetsOpen] = useState(true);
 
-  const facetsVisible = isWide && facetsOpen && tagPool.length > 0;
+  // The rail holds Collections as well as Tags, so its visibility must NEVER
+  // depend on the current page having tags: gating on tagPool collapsed (and
+  // trapped) the panel whenever a search/collection page had no tags.
+  const facetsVisible = isWide && facetsOpen;
 
   const onLibraryLayoutChanged = useCallback(
     (layout, meta) => {
@@ -212,8 +304,8 @@ export function LibraryPage() {
       }
       actions={
         <>
-          {isWide && tagPool.length ? (
-            <Tooltip content={facetsOpen ? "Hide the tag facets" : "Show the tag facets"}>
+          {isWide ? (
+            <Tooltip content={facetsOpen ? "Hide collections & tag facets" : "Show collections & tag facets"}>
               <IconButton
                 label="Toggle tag facets"
                 variant="ghost"
@@ -256,7 +348,82 @@ export function LibraryPage() {
     ) : null;
 
   const facetsRail = (
-    <aside className="rail-surface flex h-full min-h-0 w-full flex-col border-l border-line" aria-label="Tag facets">
+    <aside className="rail-surface flex h-full min-h-0 w-full flex-col border-l border-line" aria-label="Collections and tag facets">
+      <PanelHeader title="Collections" count={collections.length} />
+      <div className="border-b border-line p-2.5">
+        <div className="space-y-1" role="list" aria-label="Collections">
+          {[
+            { id: "", name: "All documents" },
+            { id: "unfiled", name: "Unfiled" },
+          ].map((entry) => (
+            <button
+              key={entry.id || "all"}
+              type="button"
+              onClick={() => store.setCollectionId(entry.id)}
+              aria-pressed={store.collectionId === entry.id}
+              className={cn(
+                "flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors",
+                store.collectionId === entry.id ? "bg-[color:var(--accent-soft)] font-medium text-ink" : "text-muted hover:bg-surface-2 hover:text-ink",
+              )}
+            >
+              <Folder className="size-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+            </button>
+          ))}
+          {collections.map((collection) => (
+            <div
+              key={collection.id}
+              className={cn(
+                "flex items-center gap-0.5 rounded-lg transition-colors",
+                store.collectionId === collection.id ? "bg-[color:var(--accent-soft)]" : "hover:bg-surface-2",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => store.setCollectionId(collection.id)}
+                aria-pressed={store.collectionId === collection.id}
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12.5px]",
+                  store.collectionId === collection.id ? "font-medium text-ink" : "text-muted hover:text-ink",
+                )}
+              >
+                <Folder className="size-3.5 shrink-0" aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+                <span className="font-mono text-[10.5px] text-muted tabular-nums">{collection.document_count ?? 0}</span>
+              </button>
+              <IconButton
+                label={`Delete collection ${collection.name}`}
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 text-muted hover:text-[color:var(--danger)]"
+                onClick={() => setConfirm({ ids: [], kind: "delete-collection", collection })}
+              >
+                <Trash2 className="size-3.5" />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+        <form
+          className="mt-2 flex items-center gap-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = newCollectionName.trim();
+            if (!name) return;
+            createCollection.mutate({ name }, { onSuccess: () => setNewCollectionName("") });
+          }}
+        >
+          <input
+            value={newCollectionName}
+            onChange={(event) => setNewCollectionName(event.target.value)}
+            placeholder="New collection name"
+            aria-label="New collection name"
+            className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-2 text-[12.5px] outline-none focus:border-accent"
+          />
+          <Button type="submit" size="sm" variant="secondary" icon={<FolderPlus className="size-3.5" />} loading={createCollection.isPending}>
+            Add
+          </Button>
+        </form>
+      </div>
       <PanelHeader title="Tags" count={tagPool.length} />
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
         <p className="mb-2 px-0.5 text-[11px] leading-relaxed text-muted">
@@ -266,6 +433,11 @@ export function LibraryPage() {
           {tagPool.map(([tag, count]) => (
             <TagChip key={tag} tag={`${tag} · ${count}`} active={store.tags.includes(tag)} onClick={() => store.toggleTag(tag)} />
           ))}
+          {!tagPool.length ? (
+            <p className="px-0.5 text-[11.5px] leading-relaxed text-muted">
+              No tags on the current results. Tag a document (row menu → Edit tags) and it shows up here.
+            </p>
+          ) : null}
         </div>
         {store.tags.length ? (
           <div className="mt-3 border-t border-line pt-2">
@@ -405,6 +577,25 @@ export function LibraryPage() {
                         Import
                       </Button>
                       <input ref={importInputRef} type="file" accept="application/json,.json" className="hidden" aria-label="Import corpus JSON file" onChange={(event) => void onImportFile(event)} />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<FileUp className="size-3.5" />}
+                        loading={uploadFiles.isPending}
+                        onClick={() => dropInputRef.current?.click()}
+                        title="Add .txt, .md, .html, .csv, .json or .pdf files (or just drop them anywhere on this page)"
+                      >
+                        Add files
+                      </Button>
+                      <input
+                        ref={dropInputRef}
+                        type="file"
+                        multiple
+                        accept=".txt,.md,.markdown,.html,.htm,.csv,.json,.log,.pdf"
+                        className="hidden"
+                        aria-label="Add files to the library"
+                        onChange={(event) => { onDropFiles(event.target.files); event.target.value = ""; }}
+                      />
                       {softDeleteOk && summary.data?.trashed ? (
                         <Button
                           size="sm"
@@ -462,7 +653,44 @@ export function LibraryPage() {
                 <option value="title">Title A-Z</option>
                 <option value="chunks">Most chunks</option>
                 <option value="words">Most words</option>
+                <option value="starred">Starred first</option>
               </Select>
+
+              <Button
+                size="sm"
+                variant={store.starredOnly ? "secondary" : "ghost"}
+                aria-pressed={store.starredOnly}
+                icon={<Star className="size-3.5" fill={store.starredOnly ? "currentColor" : "none"} />}
+                onClick={() => store.setStarredOnly(!store.starredOnly)}
+                title="Show only starred documents"
+              >
+                Starred
+              </Button>
+
+              <Select
+                value={store.collectionId}
+                onChange={(event) => store.setCollectionId(event.target.value)}
+                aria-label="Filter by collection"
+                className="w-40 xl:hidden"
+              >
+                <option value="">All collections</option>
+                <option value="unfiled">Unfiled</option>
+                {collections.map((collection) => (
+                  <option key={collection.id} value={collection.id}>
+                    {collection.name}
+                  </option>
+                ))}
+              </Select>
+
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<BookmarkPlus className="size-3.5" />}
+                onClick={() => setSavingView((value) => !value)}
+                title="Save the current search, filters and sort as a named view"
+              >
+                Save view
+              </Button>
 
               <Select
                 value={String(store.limit)}
@@ -477,12 +705,61 @@ export function LibraryPage() {
                 ))}
               </Select>
 
-              {store.query || store.status || store.tags.length ? (
+              {store.query || store.status || store.tags.length || store.starredOnly || store.collectionId ? (
                 <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={store.resetFilters}>
                   Reset
                 </Button>
               ) : null}
             </div>
+
+            {(savedViews.length || savingView) ? (
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2" aria-label="Saved views">
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
+                  <BookmarkPlus className="size-3" aria-hidden /> views
+                </span>
+                {savedViews.map((view) => (
+                  <span key={view.id} className="inline-flex items-center rounded-full border border-line bg-surface-2">
+                    <button
+                      type="button"
+                      onClick={() => applySavedView(view)}
+                      className="max-w-44 truncate rounded-l-full py-1 pr-1 pl-2.5 text-[11.5px] text-ink-soft hover:text-ink"
+                      title="Apply this saved view"
+                    >
+                      {view.name}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete saved view ${view.name}`}
+                      onClick={() => deleteSavedView.mutate(view.id)}
+                      className="rounded-r-full px-1.5 py-1 text-muted hover:text-[color:var(--danger)]"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+                {savingView ? (
+                  <form
+                    className="flex items-center gap-1.5"
+                    onSubmit={(event) => { event.preventDefault(); saveCurrentView(); }}
+                  >
+                    <input
+                      value={viewName}
+                      autoFocus
+                      onChange={(event) => setViewName(event.target.value)}
+                      placeholder="Name this view…"
+                      aria-label="Saved view name"
+                      className="h-7 w-44 rounded-lg border border-line bg-surface px-2 text-[12px] outline-none focus:border-accent"
+                    />
+                    <Button type="submit" size="sm" variant="primary" icon={<Plus className="size-3.5" />} loading={createSavedView.isPending}>
+                      Save view
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => { setSavingView(false); setViewName(""); }}>
+                      Cancel
+                    </Button>
+                  </form>
+                ) : null}
+              </div>
+            ) : null}
 
             {tagRow}
 
@@ -493,7 +770,7 @@ export function LibraryPage() {
             ) : list.error ? (
               <ErrorState title="The document list failed to load" error={list.error?.message} onRetry={list.refetch} />
             ) : !items.length ? (
-              store.query || store.status || store.tags.length ? (
+              store.query || store.status || store.tags.length || store.starredOnly || store.collectionId ? (
                 <EmptyState
                   icon={Search}
                   title={inTrash && !store.query && !store.tags.length ? "Trash is empty" : "No documents match those filters"}
@@ -553,10 +830,20 @@ export function LibraryPage() {
                   activeTags={store.tags}
                   onSortChange={store.setSort}
                   onTagClick={(tag) => store.toggleTag(tag)}
-                  onOpen={(item, action) => openDocument(item.id, 0, action === "tags" ? { openTagEditor: true } : {})}
+                  onOpen={(item, action) =>
+                    openDocument(
+                      item.id,
+                      0,
+                      action === "tags" ? { openTagEditor: true } : action === "organize" ? { focusOrganize: true } : {},
+                    )
+                  }
                   onToggleSelect={store.toggleSelected}
                   onToggleAll={(checked, ids) => (checked ? store.selectMany(ids) : useLibraryStore.setState({ selected: [] }))}
                   onReindex={(id) => reindex.mutate(id)}
+                  onToggleStar={(item) => organizeDocument.mutate({ id: item.id, starred: !item.starred })}
+                  collections={collections}
+                  onSetCollections={(item, ids) => organizeDocument.mutate({ id: item.id, collection_ids: ids })}
+                  collectionNames={collectionNames}
                   trashed={inTrash}
                   softDelete={softDeleteOk}
                   onRestore={(item) => restoreMany.mutate([item.id])}
@@ -603,7 +890,16 @@ export function LibraryPage() {
     );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {draggingFiles ? (
+        <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-3xl border-2 border-dashed border-[color:var(--brand)] bg-[color:color-mix(in_oklab,var(--brand)_10%,transparent)] backdrop-blur-[1px]" aria-hidden>
+          <div className="rounded-2xl border border-line bg-surface px-6 py-4 text-center shadow-panel">
+            <FileUp className="mx-auto size-6 text-[color:var(--brand)]" />
+            <p className="mt-2 text-[14px] font-semibold">Drop files to add them to your library</p>
+            <p className="mt-0.5 text-[12px] text-muted">.txt · .md · .html · .csv · .json · .pdf — chunked and embedded in the background</p>
+          </div>
+        </div>
+      ) : null}
       {isWide ? (
         <Group
           id={LIBRARY_LAYOUT_ID}
@@ -616,7 +912,7 @@ export function LibraryPage() {
             {body}
           </Panel>
 
-          <Separator aria-label="Resize tag facets" className="separator" />
+          <Separator aria-label="Resize collections and tags panel" className="separator" />
 
           <Panel
             id={FACETS_PANEL_ID}
@@ -642,7 +938,9 @@ export function LibraryPage() {
         open={Boolean(confirm)}
         onOpenChange={(value) => (value ? null : setConfirm(null))}
         title={
-          confirm?.kind === "reindex-all"
+          confirm?.kind === "delete-collection"
+            ? `Delete the “${confirm.collection?.name ?? "collection"}” collection?`
+            : confirm?.kind === "reindex-all"
             ? "Re-index the whole corpus?"
             : confirm?.kind === "reindex"
               ? `Re-index ${confirm?.ids?.length ?? 0} document${confirm?.ids?.length === 1 ? "" : "s"}?`
@@ -655,7 +953,9 @@ export function LibraryPage() {
                   : `Delete ${confirm?.ids?.length ?? 0} documents?`
         }
         description={
-          confirm?.kind === "reindex-all"
+          confirm?.kind === "delete-collection"
+            ? `The collection is deleted, but its ${confirm.collection?.document_count ?? 0} document(s) stay in the library - they simply become unfiled.`
+            : confirm?.kind === "reindex-all"
             ? `ALL ${fmtNumber(summary.data?.documents ?? 0)} documents in the corpus will be re-embedded with the current model in the background — whatever is selected here. Watch progress in the jobs pill; search keeps working meanwhile.`
             : confirm?.kind === "reindex"
               ? `Only these documents will be re-indexed: ${summarizeNames(confirm.titles ?? [])}. Their stored text will be re-chunked and re-embedded in the background; results refresh as each page finishes.`
@@ -668,7 +968,9 @@ export function LibraryPage() {
                   : `${confirm?.ids?.length ?? 0} documents move to Trash — hidden from search and Chat, but restorable. Nothing is erased yet.`
         }
         confirmLabel={
-          confirm?.kind === "reindex-all"
+          confirm?.kind === "delete-collection"
+            ? "Delete collection"
+            : confirm?.kind === "reindex-all"
             ? "Re-index all"
             : confirm?.kind === "reindex"
               ? "Re-index"
@@ -676,9 +978,11 @@ export function LibraryPage() {
                 ? "Delete permanently"
                 : "Move to Trash"
         }
-        busy={deleteMany.isPending || reindexMany.isPending}
+        busy={deleteMany.isPending || reindexMany.isPending || deleteCollection.isPending}
         onConfirm={() => {
-          if (confirm?.kind === "reindex") {
+          if (confirm?.kind === "delete-collection") {
+            deleteCollection.mutate(confirm.collection.id);
+          } else if (confirm?.kind === "reindex") {
             const names = summarizeNames(confirm.titles ?? []);
             reindexMany.mutate(confirm.ids, {
               onSuccess: (result) => {

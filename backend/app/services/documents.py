@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.core.logging import get_logger, log_data
-from app.models import AuditEvent, Document, DocumentChunk, IngestionJob, IngestionStatus, JobStatus
+from app.models import AuditEvent, Collection, Document, DocumentChunk, DocumentCollection, IngestionJob, IngestionStatus, JobStatus
 from app.utils.text import clean_text, count_words, reading_time_minutes
 from app.utils.url import normalize_url
 
@@ -90,6 +90,9 @@ def list_documents(
     sort: str = "newest",
     tags: Sequence[str] | None = None,
     deleted: bool = False,
+    starred: bool | None = None,
+    collection_id: str | uuid.UUID | None = None,
+    unfiled: bool = False,
 ) -> DocumentPage:
     """
     Paginated library listing with optional text filter and status facet.
@@ -125,21 +128,42 @@ def list_documents(
         )
     if status and status != "all":
         conditions.append(Document.ingestion_status == status)
+    # F-UX-10/03 organisation filters (additive: absent params change nothing).
+    # Collection membership is many-to-many (move/copy): filter via the join
+    # table so a copied document shows under every collection it belongs to.
+    if starred is not None:
+        conditions.append(Document.starred.is_(starred) if hasattr(Document.starred, "is_") else Document.starred == starred)
+    if collection_id is not None:
+        member_ids = select(DocumentCollection.document_id).where(
+            DocumentCollection.collection_id == _as_uuid(collection_id)
+        )
+        conditions.append(Document.id.in_(member_ids))
+    elif unfiled:
+        member_ids = select(DocumentCollection.document_id)
+        conditions.append(~Document.id.in_(member_ids))
+        conditions.append(Document.collection_id.is_(None))
 
     where = and_(*conditions) if conditions else literal(True)
     total = session.scalar(select(func.count()).select_from(Document).where(where)) or 0
 
-    order = {
+    order_map = {
         "newest": Document.created_at.desc(),
         "oldest": Document.created_at.asc(),
         "title": Document.title.asc(),
         "chunks": Document.chunk_count.desc(),
         "words": Document.word_count.desc(),
-    }.get(sort, Document.created_at.desc())
+    }
+    # "starred" (F-UX-10): starred first, then newest - the one sort that needs
+    # a two-key ORDER BY, so it is spelled out rather than squeezed into the map.
+    order_clause = (
+        (Document.starred.desc(), Document.created_at.desc())
+        if sort == "starred"
+        else (order_map.get(sort, Document.created_at.desc()),)
+    )
 
     rows = (
         session.scalars(
-            select(Document).where(where).order_by(order).limit(max(1, limit)).offset(max(0, offset))
+            select(Document).where(where).order_by(*order_clause).limit(max(1, limit)).offset(max(0, offset))
         )
         .unique()
         .all()
@@ -179,6 +203,12 @@ def stats(session: Session) -> dict[str, Any]:
     trashed = session.scalar(
         select(func.count(Document.id)).where(Document.deleted_at.is_not(None))
     ) or 0
+    starred_count = (
+        session.scalar(
+            select(func.count(Document.id)).where(Document.deleted_at.is_(None), Document.starred.is_(True))
+        )
+        or 0
+    )
     job_row = session.execute(
         select(
             func.count(IngestionJob.id),
@@ -196,6 +226,7 @@ def stats(session: Session) -> dict[str, Any]:
         "jobs_total": int(job_row[0] or 0),
         "jobs_failed": int(job_row[1] or 0),
         "trashed": int(trashed),
+        "starred": int(starred_count),
         "by_status": status_counts(session),
     }
 
@@ -467,6 +498,92 @@ def restore_many(session: Session, ids: Iterable[uuid.UUID | str]) -> list[uuid.
     )
     session.flush()
     return trashed
+
+
+# --------------------------------------------------------------------------- #
+# collection memberships (F-UX-03 move/copy)
+# --------------------------------------------------------------------------- #
+
+
+def collection_ids_for(session: Session, document_ids: Sequence[uuid.UUID]) -> dict[str, list[str]]:
+    """Batch-load memberships: ``{document_id: [collection_id, ...]}`` (primary first)."""
+    ids = [doc_id for doc_id in document_ids if doc_id is not None]
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(DocumentCollection.document_id, DocumentCollection.collection_id, Document.collection_id)
+        .join(Document, Document.id == DocumentCollection.document_id)
+        .where(DocumentCollection.document_id.in_(ids))
+        .order_by(DocumentCollection.created_at.asc())
+    ).all()
+    grouped: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for document_id, collection_id, primary_id in rows:
+        bucket = grouped.setdefault(document_id, [])
+        if collection_id not in bucket:
+            bucket.append(collection_id)
+        # Primary pointer first, so payloads read [primary, ...rest].
+        if primary_id == collection_id and bucket[0] != collection_id:
+            bucket.remove(collection_id)
+            bucket.insert(0, collection_id)
+    return {str(doc_id): [str(cid) for cid in cids] for doc_id, cids in grouped.items()}
+
+
+def _sync_primary_pointer(session: Session, document: Document) -> None:
+    """Keep the legacy ``collection_id`` column pointing at the first membership."""
+    first = session.scalar(
+        select(DocumentCollection.collection_id)
+        .where(DocumentCollection.document_id == document.id)
+        .order_by(DocumentCollection.created_at.asc())
+        .limit(1)
+    )
+    document.collection_id = first
+
+
+def set_document_collections(
+    session: Session, document: Document, collection_ids: Sequence[uuid.UUID]
+) -> list[str]:
+    """Replace all memberships (move semantics); returns the new collection ids."""
+    wanted: list[uuid.UUID] = []
+    for cid in collection_ids:
+        parsed = _as_uuid(cid)
+        if parsed not in wanted:
+            wanted.append(parsed)
+    session.execute(delete(DocumentCollection).where(DocumentCollection.document_id == document.id))
+    for cid in wanted:
+        session.add(DocumentCollection(document_id=document.id, collection_id=cid))
+    session.flush()
+    _sync_primary_pointer(session, document)
+    return [str(cid) for cid in wanted]
+
+
+def add_document_collection(session: Session, document: Document, collection_id: uuid.UUID) -> list[str]:
+    """Add one membership without touching the others (copy semantics)."""
+    cid = _as_uuid(collection_id)
+    existing = session.scalar(
+        select(DocumentCollection.collection_id).where(
+            DocumentCollection.document_id == document.id,
+            DocumentCollection.collection_id == cid,
+        )
+    )
+    if existing is None:
+        session.add(DocumentCollection(document_id=document.id, collection_id=cid))
+        session.flush()
+        _sync_primary_pointer(session, document)
+    return collection_ids_for(session, [document.id]).get(str(document.id), [])
+
+
+def remove_document_collection(session: Session, document: Document, collection_id: uuid.UUID) -> list[str]:
+    """Remove one membership (copy semantics in reverse); returns what remains."""
+    cid = _as_uuid(collection_id)
+    session.execute(
+        delete(DocumentCollection).where(
+            DocumentCollection.document_id == document.id,
+            DocumentCollection.collection_id == cid,
+        )
+    )
+    session.flush()
+    _sync_primary_pointer(session, document)
+    return collection_ids_for(session, [document.id]).get(str(document.id), [])
 
 
 def replace_tags(session: Session, document_id: uuid.UUID | str, tags: Sequence[str]) -> list[str]:

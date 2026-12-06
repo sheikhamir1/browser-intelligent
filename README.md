@@ -799,7 +799,7 @@ Individually:
 ```bash
 # backend: unit + integration + live-provider tests
 cd backend && source .venv/bin/activate
-python -m pytest -q                      # → 177 passed, 11 skipped
+python -m pytest -q                      # → 279 passed, 11 skipped (290 collected)
 # live provider tests - they SKIP unless the arm they exercise is the one selected,
 # so nothing runs by accident and nothing is billed without you asking:
 EMBEDDING_PROVIDER=gemini python -m pytest -m live -q -s   # 4 tests, needs GOOGLE_API_KEY
@@ -811,7 +811,7 @@ python -m ruff check app tests && python -m ruff format --check app tests
 cd frontend
 npm run lint                             # eslint, 0 problems
 npm run check:api                        # 33 client calls vs 40 server routes
-npm run test                             # vitest: 10 files, 96 tests
+npm run test                             # vitest: 36 files, 201 tests
 npm run test:coverage                    # v8 coverage report
 npm run build                            # vite build (rolldown), ~1.7s
 

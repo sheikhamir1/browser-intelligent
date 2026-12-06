@@ -144,6 +144,36 @@ describe("useChatStream", () => {
     expect(result.current.messages).toHaveLength(2);
   });
 
+  it("adopts persisted ids from done when the early meta frame has nulls", async () => {
+    // Regression (found via live feedback 422s): the backend sends meta BEFORE
+    // persisting (assistant_message_id null) and the real ids on done. The
+    // committed rows must carry the done ids, not local-* placeholders -
+    // feedback/suggestions/export key off the real message id.
+    const fetchMock = makeFetch({
+      frames: [
+        frame("meta", { conversation_id: THREAD, user_message_id: null, assistant_message_id: null, model: "gemini-2.5-flash" }),
+        frame("token", { content: "Chunking splits on headings." }),
+        frame("done", {
+          answer: "Chunking splits on headings.",
+          conversation_id: THREAD,
+          user_message_id: "u9",
+          assistant_message_id: "a9",
+          latency_ms: 800,
+          sources: [],
+          error: null,
+        }),
+      ],
+    });
+
+    const { result, client } = await setup({ fetchMock, conversationId: THREAD });
+    await act(async () => {
+      await result.current.send("how does it split?");
+    });
+
+    const cached = client.getQueryData(queryKeys.messages(THREAD));
+    expect(cached.items.map((item) => item.id)).toEqual(["u9", "a9"]);
+  });
+
   it("creates a conversation for a scratch chat and reports the new id", async () => {
     const fetchMock = makeFetch({
       frames: [frame("meta", { conversation_id: THREAD, assistant_message_id: "a1" }), frame("token", { content: "Hi." }), frame("done", { answer: "Hi.", conversation_id: THREAD, sources: [] })],

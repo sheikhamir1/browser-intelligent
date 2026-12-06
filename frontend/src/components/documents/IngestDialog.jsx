@@ -14,8 +14,8 @@
  * the dialog reports "queued" and hands the job to the parent's watcher instead of
  * pretending to be done.
  */
-import { useState } from "react";
-import { ClipboardPaste, Loader2, Zap } from "lucide-react";
+import { useRef, useState } from "react";
+import { ClipboardPaste, FileUp, Loader2, Zap } from "lucide-react";
 import { toast } from "sonner";
 
 import { ingestApi } from "@/lib/api.js";
@@ -48,6 +48,8 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
   const [title, setTitle] = useState(seed.title ?? "");
   const [tags, setTags] = useState((seed.tags ?? []).join(", "));
   const [bulk, setBulk] = useState(seed.bulk ?? "");
+  const [dropFiles, setDropFiles] = useState([]);
+  const fileInputRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -70,6 +72,7 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
     if (mode === "html" && html.trim().length < 200) errors.html = "That looks too short to be a page (min ~200 characters).";
     if (mode === "html" && !url.trim()) errors.url = "Give it a reference URL (used for citations).";
     if (mode === "text" && text.trim().length < 20) errors.text = "Notes need at least 20 characters.";
+    if (mode === "files" && !dropFiles.length) errors.files = "Choose at least one file (.txt, .md, .html, .csv, .json or .pdf).";
     if (mode === "bulk") {
       const lines = bulk.split("\n").map((line) => line.trim()).filter(Boolean);
       if (!lines.length) errors.bulk = "Paste one URL per line.";
@@ -103,6 +106,11 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
           url: looksLikeUrl(url) ? url.trim() : null,
           tags: parsedTags.length ? parsedTags : undefined,
         });
+      } else if (mode === "files") {
+        const form = new FormData();
+        for (const file of dropFiles) form.append("files", file);
+        if (parsedTags.length) form.append("tags", parsedTags.join(","));
+        response = await ingestApi.files(form);
       } else {
         const items = bulk
           .split("\n")
@@ -155,7 +163,7 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
           </Button>
           {!result ? (
             <Button variant="primary" onClick={submit} loading={busy} icon={busy ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />}>
-              {mode === "bulk" ? "Queue all" : "Save to knowledge base"}
+              {mode === "bulk" ? "Queue all" : mode === "files" ? "Add files" : "Save to knowledge base"}
             </Button>
           ) : null}
         </>
@@ -175,6 +183,7 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
             { value: "url", label: "From URL" },
             { value: "html", label: "Paste HTML" },
             { value: "text", label: "Paste text" },
+            { value: "files", label: "Files" },
             { value: "bulk", label: "Bulk URLs" },
           ]}
         />
@@ -194,9 +203,9 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
                 </li>
               ))}
               {rejected.map((item) => (
-                <li key={`${item.url}-rejected`} className="flex flex-wrap items-center gap-2 font-mono text-[11.5px]">
+                <li key={`${item.url ?? item.filename}-rejected`} className="flex flex-wrap items-center gap-2 font-mono text-[11.5px]">
                   <Badge tone="danger">rejected</Badge>
-                  <span className="min-w-0 truncate">{item.url}</span>
+                  <span className="min-w-0 truncate">{item.filename ?? item.url}</span>
                   <span className="text-[color:var(--danger)]">{item.reason ?? item.error ?? ""}</span>
                 </li>
               ))}
@@ -208,7 +217,48 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
           </div>
         ) : (
           <>
-            {mode === "url" || mode === "bulk" ? null : (
+            {mode === "files" ? (
+              <Field
+                label="Files to add"
+                htmlFor="ingest-files"
+                hint=".txt, .md, .html, .csv, .json or .pdf - up to 10 MB each, chunked and embedded in the background. You can also drop files onto the Library page."
+                error={fieldErrors.files}
+              >
+                <div
+                  className="rounded-xl border border-dashed border-line-strong bg-surface-2 p-4 text-center"
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => { event.preventDefault(); setDropFiles(Array.from(event.dataTransfer.files ?? [])); }}
+                >
+                  <FileUp className="mx-auto size-5 text-muted" aria-hidden />
+                  <p className="mt-1.5 text-[12.5px] text-muted">
+                    {dropFiles.length ? `${dropFiles.length} file(s) selected - drop more to replace` : "Drop files here, or"}
+                  </p>
+                  <input
+                    ref={fileInputRef}
+                    id="ingest-files"
+                    type="file"
+                    multiple
+                    accept=".txt,.md,.markdown,.html,.htm,.csv,.json,.log,.pdf"
+                    className="hidden"
+                    aria-label="Choose files to add"
+                    onChange={(event) => setDropFiles(Array.from(event.target.files ?? []))}
+                  />
+                  <Button type="button" size="sm" variant="secondary" className="mt-2" icon={<FileUp className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>
+                    Choose files
+                  </Button>
+                  {dropFiles.length ? (
+                    <ul className="mt-3 space-y-1 text-left">
+                      {dropFiles.map((file) => (
+                        <li key={`${file.name}-${file.size}`} className="truncate font-mono text-[11.5px] text-ink-soft">
+                          {file.name} <span className="text-muted">({Math.max(1, Math.round(file.size / 1024))} KB)</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              </Field>
+            ) : null}
+            {mode === "url" || mode === "bulk" || mode === "files" ? null : (
               <Field
                 label={mode === "html" ? "Reference URL (optional)" : "Source URL (optional)"}
                 htmlFor="ingest-url"

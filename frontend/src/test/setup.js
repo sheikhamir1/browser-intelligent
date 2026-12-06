@@ -36,6 +36,15 @@ beforeAll(() => {
     });
   }
 
+  // Radix menus capture the pointer and scroll items into view on open; jsdom
+  // implements neither, which silently stops dropdowns from opening in tests.
+  if (typeof Element !== "undefined") {
+    Element.prototype.hasPointerCapture = Element.prototype.hasPointerCapture || (() => false);
+    Element.prototype.setPointerCapture = Element.prototype.setPointerCapture || (() => {});
+    Element.prototype.releasePointerCapture = Element.prototype.releasePointerCapture || (() => {});
+    Element.prototype.scrollIntoView = Element.prototype.scrollIntoView || (() => {});
+  }
+
   // TextDecoderStream is what the SSE reader pipes through; jsdom has TextDecoder
   // but not the stream wrapper, so provide a minimal identity transform.
   if (typeof globalThis.TextDecoderStream === "undefined") {

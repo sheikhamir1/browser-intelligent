@@ -35,6 +35,11 @@ export const queryKeys = {
   documentPreview: (id, params) => ["documents", "preview", id, params ?? {}],
   jobs: (params) => ["ingest", "jobs", params ?? {}],
   job: (id) => ["ingest", "job", id],
+  /** F-UX-03 collections + F-UX-04 saved views. */
+  collections: ["collections"],
+  savedViews: ["saved-views"],
+  /** F-UX-09 suggested follow-ups for one persisted answer. */
+  messageSuggestions: (conversationId, messageId) => ["conversations", "suggestions", conversationId, messageId],
   conversations: (params) => ["conversations", "list", params ?? {}],
   conversation: (id) => ["conversations", "detail", id],
   messages: (id) => ["conversations", "messages", id],

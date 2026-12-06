@@ -11,11 +11,11 @@
  * the kebab menu holds the destructive actions - nothing is nested inside
  * anything else, which keeps keyboard and screen-reader behaviour sane.
  */
-import { ExternalLink, FileText, Layers, MoreHorizontal, RefreshCcw, Tag as TagIcon, Trash2, Undo2 } from "lucide-react";
+import { Copy, ExternalLink, FileText, Folder, Layers, MoreHorizontal, Move, RefreshCcw, Star, Tag as TagIcon, Trash2, Undo2 } from "lucide-react";
 
 import { fullTime, hostOf, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { IconButton, StatusBadge, TagChip } from "@/components/ui/Button.jsx";
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from "@/components/ui/Overlays.jsx";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, Tooltip } from "@/components/ui/Overlays.jsx";
 import { JobProgress } from "@/components/documents/JobProgress.jsx";
 import { isJobActive } from "@/hooks/queries.js";
 
@@ -31,6 +31,11 @@ const GRID_COLS =
 function nextSort(current, field) {
   if (field === "updated") return current === "newest" ? "oldest" : "newest";
   return field;
+}
+
+/** Current collection memberships (many-to-many), falling back to the legacy primary pointer. */
+function membershipsOf(item) {
+  return item.collection_ids?.length ? item.collection_ids : item.collection_id ? [item.collection_id] : [];
 }
 
 function HeaderCell({ children, field, sort, onSortChange, align = "left" }) {
@@ -67,6 +72,10 @@ export function DocumentTable({
   onReindex,
   onDelete,
   onRestore,
+  onToggleStar,
+  collectionNames = {},
+  collections = [],
+  onSetCollections,
   trashed = false,
   softDelete = true,
   onTagClick,
@@ -137,15 +146,45 @@ export function DocumentTable({
               />
 
               <div className="min-w-0">
-                <button type="button" onClick={() => onOpen?.(item)} className="block max-w-full truncate text-left text-[13.5px] font-medium text-ink hover:text-[color:var(--brand)]" title={item.title}>
-                  {item.title}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => onOpen?.(item)} className="block min-w-0 max-w-full truncate text-left text-[13.5px] font-medium text-ink hover:text-[color:var(--brand)]" title={item.title}>
+                    {item.title}
+                  </button>
+                  {onToggleStar ? (
+                    <button
+                      type="button"
+                      onClick={() => onToggleStar(item)}
+                      aria-label={item.starred ? `Remove star from ${item.title}` : `Star ${item.title}`}
+                      aria-pressed={Boolean(item.starred)}
+                      title={item.starred ? "Remove star" : "Star this document"}
+                      className={`shrink-0 rounded-md p-1 transition-colors ${
+                        item.starred ? "text-[color:var(--warn)]" : "text-muted/50 hover:bg-surface-2 hover:text-[color:var(--warn)]"
+                      }`}
+                    >
+                      <Star className="size-3.5" fill={item.starred ? "currentColor" : "none"} aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
                   <span className="inline-flex items-center gap-1 font-mono">
                     <FileText className="size-3" aria-hidden />
                     {hostOf(item.url)}
                   </span>
                   <span className="font-mono md:hidden">{fmtNumber(item.chunk_count)} chunks · {fmtNumber(item.word_count)}w</span>
+                  {(() => {
+                    const ids = membershipsOf(item);
+                    const named = ids.map((cid) => collectionNames[cid]).filter(Boolean);
+                    if (!named.length) return null;
+                    return named.slice(0, 2).map((name) => (
+                      <span key={name} className="inline-flex items-center gap-1 rounded-full border border-[color:color-mix(in_oklab,var(--brand)_35%,transparent)] bg-[color:color-mix(in_oklab,var(--brand)_8%,transparent)] px-1.5 py-px text-[10.5px] font-medium text-[color:var(--brand)]" title={`In collection ${name}`}>
+                        <Folder className="size-2.5" aria-hidden />
+                        {name}
+                      </span>
+                    ));
+                  })()}
+                  {(item.collection_ids?.length > 2) ? (
+                    <span className="text-[10.5px] text-muted">+{item.collection_ids.length - 2} more</span>
+                  ) : null}
                   {(item.tags ?? []).slice(0, 3).map((tag) => (
                     <TagChip key={tag} tag={tag} active={activeTags.includes(tag)} onClick={() => onTagClick?.(tag)} />
                   ))}
@@ -214,6 +253,64 @@ export function DocumentTable({
                         <MenuItem icon={<TagIcon className="size-3.5" />} onSelect={() => onOpen?.(item, "tags")}>
                           Edit tags
                         </MenuItem>
+                        {onToggleStar ? (
+                          <MenuItem icon={<Star className="size-3.5" fill={item.starred ? "currentColor" : "none"} />} onSelect={() => onToggleStar(item)}>
+                            {item.starred ? "Remove star" : "Star document"}
+                          </MenuItem>
+                        ) : null}
+                        <MenuItem icon={<Folder className="size-3.5" />} onSelect={() => onOpen?.(item, "organize")}>
+                          Collection &amp; star…
+                        </MenuItem>
+                        {onSetCollections ? (
+                          <>
+                            <MenuSub>
+                              <MenuSubTrigger icon={<Copy className="size-3.5" />}>Copy to collection</MenuSubTrigger>
+                              <MenuSubContent>
+                                {collections.length ? (
+                                  collections.map((collection) => {
+                                    const ids = membershipsOf(item);
+                                    const already = ids.includes(collection.id);
+                                    return (
+                                      <MenuItem
+                                        key={collection.id}
+                                        disabled={already}
+                                        onSelect={() => onSetCollections(item, [...ids, collection.id])}
+                                      >
+                                        {already ? "✓ " : ""}
+                                        {collection.name}
+                                      </MenuItem>
+                                    );
+                                  })
+                                ) : (
+                                  <MenuItem disabled>No collections yet — create one in the rail</MenuItem>
+                                )}
+                              </MenuSubContent>
+                            </MenuSub>
+                            <MenuSub>
+                              <MenuSubTrigger icon={<Move className="size-3.5" />}>Move to collection</MenuSubTrigger>
+                              <MenuSubContent>
+                                {collections.length ? (
+                                  collections.map((collection) => {
+                                    const ids = membershipsOf(item);
+                                    const sole = ids.length === 1 && ids[0] === collection.id;
+                                    return (
+                                      <MenuItem
+                                        key={collection.id}
+                                        disabled={sole}
+                                        onSelect={() => onSetCollections(item, [collection.id])}
+                                      >
+                                        {sole ? "✓ " : ""}
+                                        {collection.name}
+                                      </MenuItem>
+                                    );
+                                  })
+                                ) : (
+                                  <MenuItem disabled>No collections yet — create one in the rail</MenuItem>
+                                )}
+                              </MenuSubContent>
+                            </MenuSub>
+                          </>
+                        ) : null}
                         <MenuItem icon={<Trash2 className="size-3.5" />} danger onSelect={() => onDelete?.(item)}>
                           {softDelete ? "Move to Trash" : "Delete permanently"}
                         </MenuItem>

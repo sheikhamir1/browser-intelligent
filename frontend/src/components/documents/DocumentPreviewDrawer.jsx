@@ -13,9 +13,11 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   Clock,
   ExternalLink,
   FileText,
+  Folder,
   Hash,
   Layers,
   Link2,
@@ -23,6 +25,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -33,7 +36,7 @@ import { Badge, Button, IconButton, StatusBadge, TagChip } from "@/components/ui
 import { Card, EmptyState, ErrorState, Progress, SkeletonRows } from "@/components/ui/Surfaces.jsx";
 import { ConfirmDialog, Drawer, Tooltip } from "@/components/ui/Overlays.jsx";
 import { Input } from "@/components/ui/Forms.jsx";
-import { isJobActive, useDeleteDocuments, useDocument, useDocumentPreview, useJobWatcher, useReindexDocument, useUpdateTags } from "@/hooks/queries.js";
+import { isJobActive, useCollections, useDeleteDocuments, useDocument, useDocumentPreview, useJobWatcher, useOrganizeDocument, useReindexDocument, useUpdateTags } from "@/hooks/queries.js";
 
 const PAGE_SIZE = 20;
 
@@ -123,6 +126,11 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
   const [term, setTerm] = useState("");
   const [editingTags, setEditingTags] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** F-UX-12 reading mode: distraction-free article view of the chunk text. */
+  const [reading, setReading] = useState(false);
+  const organizeRef = useRef(null);
+  const collectionsQuery = useCollections();
+  const organize = useOrganizeDocument();
 
   const preview = useDocumentPreview(open ? documentId : null, { limit: PAGE_SIZE, offset });
   const updateTags = useUpdateTags();
@@ -147,6 +155,7 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
     // and the tag editor) every time the user pressed Next.
     setOffset(useDrawerStore.getState().chunkOffset);
     setEditingTags(false);
+    setReading(false);
     setTab(initialTab);
   }, [documentId, initialTab, open]);
 
@@ -156,7 +165,22 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
       setEditingTags(true);
       clearPending();
     }
+    if (open && pendingAction?.focusOrganize) {
+      // "Collection & star…" from the row menu (F-UX-03/10): land on the controls.
+      organizeRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      clearPending();
+    }
   }, [open, pendingAction, clearPending]);
+
+  // Esc leaves reading mode without closing the drawer (F-UX-12).
+  useEffect(() => {
+    if (!reading || !open) return;
+    const onKey = (event) => {
+      if (event.key === "Escape") setReading(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [reading, open]);
 
   // Scroll the requested chunk into view once its page has loaded. Keyed on the
   // loaded chunk ids, because the page arrives after the offset change and the
@@ -230,6 +254,17 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
         actions={
           document ? (
             <>
+              <Tooltip content={reading ? "Exit reading mode (Esc)" : "Reading mode - clean, distraction-free text"}>
+                <IconButton
+                  label={reading ? "Exit reading mode" : "Reading mode"}
+                  variant="ghost"
+                  size="icon"
+                  aria-pressed={reading}
+                  onClick={() => setReading((value) => !value)}
+                >
+                  <BookOpen className="size-4" />
+                </IconButton>
+              </Tooltip>
               {String(document.url).startsWith("http") ? (
                 <Tooltip content="Open the original page">
                   <IconButton
@@ -272,7 +307,7 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
           <ErrorState title="Could not load this document" error={error?.message} onRetry={refetch} />
         ) : document ? (
           <div className="flex h-full flex-col">
-            <div className="border-b border-line px-4 py-3">
+            <div className={cn("border-b border-line px-4 py-3", reading && "hidden")}>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
                 <Meta icon={Layers} label="Chunks" value={`${fmtNumber(document.chunk_count)} (${fmtNumber(liveJob?.embedded_chunks ?? document.chunk_count)} embedded)`} />
                 <Meta icon={FileText} label="Words" value={fmtNumber(document.word_count)} />
@@ -340,6 +375,89 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
                 </div>
               ) : null}
 
+              <div
+                ref={organizeRef}
+                className="mt-3 rounded-xl border border-line bg-surface-2 px-2.5 py-2"
+                aria-label="Collection and star"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => organize.mutate({ id: document.id, starred: !document.starred })}
+                    aria-pressed={Boolean(document.starred)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[12px] font-medium transition-colors",
+                      document.starred
+                        ? "border-[color:color-mix(in_oklab,var(--warn)_45%,transparent)] bg-[color:var(--warn-soft)] text-ink"
+                        : "border-line bg-surface text-muted hover:text-ink",
+                    )}
+                  >
+                    <Star className="size-3.5" fill={document.starred ? "currentColor" : "none"} aria-hidden />
+                    {document.starred ? "Starred" : "Star"}
+                  </button>
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink">
+                    <Folder className="size-3.5 text-muted" aria-hidden /> Collections — tick to copy in, Move for only here
+                  </span>
+                </div>
+                {(() => {
+                  const memberships = document.collection_ids?.length
+                    ? document.collection_ids
+                    : document.collection_id
+                      ? [document.collection_id]
+                      : [];
+                  const collections = collectionsQuery.data?.items ?? [];
+                  if (!collections.length) {
+                    return (
+                      <p className="mt-2 text-[11.5px] leading-relaxed text-muted">
+                        No collections yet - create one from the Collections section in the Library rail, then file documents here.
+                      </p>
+                    );
+                  }
+                  return (
+                    <ul className="mt-2 space-y-1" aria-label="Collection memberships">
+                      {collections.map((collection) => {
+                        const checked = memberships.includes(collection.id);
+                        const sole = checked && memberships.length === 1;
+                        return (
+                          <li key={collection.id} className="flex items-center gap-2">
+                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[12.5px] hover:bg-surface">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                aria-label={`In collection ${collection.name}`}
+                                onChange={() =>
+                                  organize.mutate({
+                                    id: document.id,
+                                    collection_ids: checked
+                                      ? memberships.filter((cid) => cid !== collection.id)
+                                      : [...memberships, collection.id],
+                                  })
+                                }
+                                className="size-3.5 shrink-0 accent-[color:var(--brand)]"
+                              />
+                              <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+                              <span className="font-mono text-[10.5px] text-muted tabular-nums">{collection.document_count ?? 0}</span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={sole || organize.isPending}
+                              onClick={() => organize.mutate({ id: document.id, collection_ids: [collection.id] })}
+                              title={sole ? "Already only in this collection" : `Move this document to ${collection.name} only (removes it from its other collections)`}
+                              className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:cursor-default disabled:opacity-40"
+                            >
+                              Move
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  );
+                })()}
+                <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                  Ticking a box copies this document into that collection (it stays where it was). Move makes it live in that one collection only. Untick everything to unfile it.
+                </p>
+              </div>
+
               {liveJob && liveJob.status !== "embedded" && liveJob.status !== "completed" ? (
                 <Card className="mt-3 p-2.5">
                   <div className="flex items-center justify-between gap-2 text-[12px]">
@@ -358,7 +476,7 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
 
             <div className="flex items-center gap-2 border-b border-line px-4 py-2">
               <div
-                className="flex items-center gap-1"
+                className={cn("flex items-center gap-1", reading && "hidden")}
                 role="tablist"
                 aria-label="Preview section"
                 onKeyDown={(event) => {
@@ -416,7 +534,31 @@ export function DocumentPreviewDrawer({ documentId, open, onClose, initialTab = 
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-              {tab === "stats" ? (
+              {reading ? (
+                filtered.length ? (
+                  <article className="mx-auto w-full max-w-[68ch] py-2" aria-label="Reading mode">
+                    <h2 className="mb-1 text-[22px] leading-snug font-semibold text-ink">{document.title}</h2>
+                    <p className="mb-6 text-[12px] text-muted">
+                      Reading mode · chunk {offset + 1}-{Math.min(offset + PAGE_SIZE, totalChunks)} of {totalChunks} · Esc to exit
+                    </p>
+                    {filtered.map((chunk) => (
+                      <section key={chunk.id} className="mb-5">
+                        {chunk.heading_path ? (
+                          <h3 className="mb-1.5 font-mono text-[11px] tracking-wide text-muted uppercase">{chunk.heading_path}</h3>
+                        ) : null}
+                        <div className="space-y-3 text-[16px] leading-8 whitespace-pre-wrap text-ink-soft">
+                          <Marked text={chunk.content ?? ""} term={term} />
+                        </div>
+                      </section>
+                    ))}
+                    <Button size="sm" variant="secondary" icon={<X className="size-3.5" />} onClick={() => setReading(false)}>
+                      Exit reading mode
+                    </Button>
+                  </article>
+                ) : (
+                  <EmptyState icon={BookOpen} title="Nothing to read on this page of chunks" description="Try the next page, or exit reading mode to inspect the chunk list." />
+                )
+              ) : tab === "stats" ? (
                 <div className="space-y-2">
                   <p className="text-[12px] text-muted">
                     Job <span className="font-mono">{job?.id ?? "-"}</span> · {job?.status ?? "no job"} ·{" "}

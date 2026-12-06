@@ -17,6 +17,9 @@ export const useLibraryStore = create((set, get) => ({
   sort: "newest",
   /** Array of exact tag names, ANDed by the backend's JSONB containment filter. */
   tags: [],
+  /** F-UX-10: starred-only filter. F-UX-03: collection filter ("", "unfiled", or a UUID). */
+  starredOnly: false,
+  collectionId: "",
   limit: 25,
   offset: 0,
   selected: [],
@@ -25,12 +28,39 @@ export const useLibraryStore = create((set, get) => ({
   setStatus: (status) => set({ status, offset: 0 }),
   setSort: (sort) => set({ sort, offset: 0 }),
   setTags: (tags) => set({ tags: Array.from(new Set(tags.filter(Boolean))), offset: 0 }),
+  setStarredOnly: (starredOnly) => set({ starredOnly: Boolean(starredOnly), offset: 0 }),
+  setCollectionId: (collectionId) => set({ collectionId: collectionId || "", offset: 0 }),
+  /** Apply a saved view's params (F-UX-04) - only known filter keys are honoured. */
+  applyViewParams: (params = {}) =>
+    set({
+      query: String(params.q ?? params.query ?? ""),
+      status: String(params.status ?? ""),
+      sort: String(params.sort ?? "newest"),
+      tags: Array.isArray(params.tags) ? params.tags.map(String) : [],
+      starredOnly: Boolean(params.starred ?? params.starredOnly),
+      collectionId: String(params.collection_id ?? params.collectionId ?? (params.unfiled ? "unfiled" : "")),
+      offset: 0,
+    }),
+  /** The current filter set as a savable view (F-UX-04), without paging. */
+  viewParams: () => {
+    const { query, status, sort, tags, starredOnly, collectionId } = get();
+    return {
+      q: query || undefined,
+      status: status || undefined,
+      sort,
+      tags: tags.length ? [...tags] : undefined,
+      starred: starredOnly || undefined,
+      collection_id: collectionId && collectionId !== "unfiled" ? collectionId : undefined,
+      unfiled: collectionId === "unfiled" || undefined,
+    };
+  },
   toggleTag: (tag) => {
     const current = get().tags;
     set({ tags: current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag], offset: 0 });
   },
   setPaging: (limit, offset) => set({ limit, offset: Math.max(0, offset) }),
-  resetFilters: () => set({ query: "", status: "", sort: "newest", tags: [], offset: 0 }),
+  resetFilters: () =>
+    set({ query: "", status: "", sort: "newest", tags: [], starredOnly: false, collectionId: "", offset: 0 }),
 
   toggleSelected: (id) => {
     const selected = get().selected;
@@ -41,7 +71,7 @@ export const useLibraryStore = create((set, get) => ({
 
   /** The query object react-query keys on - one place, so keys stay stable. */
   queryParams: () => {
-    const { query, status, sort, tags, limit, offset } = get();
+    const { query, status, sort, tags, starredOnly, collectionId, limit, offset } = get();
     // "trash" is a Library view, not an ingestion status: it maps to the
     // backend's soft-delete flag (deleted=true) with no status filter.
     const trashed = status === "trash";
@@ -53,6 +83,9 @@ export const useLibraryStore = create((set, get) => ({
       deleted: trashed || undefined,
       sort,
       tags: tags.length ? tags : undefined,
+      starred: starredOnly || undefined,
+      collection_id: collectionId && collectionId !== "unfiled" ? collectionId : undefined,
+      unfiled: collectionId === "unfiled" || undefined,
     };
   },
 }));

@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toastError, toastInfo, toastSuccess, toastWarning, toastWithUndo } from "@/lib/toast.js";
 
-import { ApiError, apiUrl, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, providersApi, statsApi } from "@/lib/api.js";
+import { ApiError, apiUrl, collectionsApi, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, providersApi, savedViewsApi, statsApi } from "@/lib/api.js";
 import { STALE, queryKeys } from "@/lib/queryClient.js";
 import { useSettings } from "@/store/settingsStore.js";
 
@@ -411,6 +411,135 @@ export function useJobWatcher(jobs = {}) {
 }
 
 // --------------------------------------------------------------------------- //
+// organisation: collections (F-UX-03), saved views (F-UX-04), star (F-UX-10)
+// --------------------------------------------------------------------------- //
+
+export function useCollections() {
+  return useQuery({
+    queryKey: queryKeys.collections,
+    queryFn: () => collectionsApi.list(),
+    staleTime: STALE.list,
+  });
+}
+
+/** Collections with a plain `{id: name}` lookup for table rows. */
+export function useCollectionNames() {
+  const { data } = useCollections();
+  const byId = {};
+  for (const collection of data?.items ?? []) byId[collection.id] = collection.name;
+  return byId;
+}
+
+export function useCreateCollection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => collectionsApi.create(payload),
+    onSuccess: (data) => {
+      client.invalidateQueries({ queryKey: queryKeys.collections });
+      toastSuccess(`Collection “${data?.name ?? ""}” created`);
+    },
+    onError: (error) => toastError(`Could not create the collection: ${errorMessage(error)}`),
+  });
+}
+
+export function useUpdateCollection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...patch }) => collectionsApi.update(id, patch),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.collections }),
+    onError: (error) => toastError(`Could not update the collection: ${errorMessage(error)}`),
+  });
+}
+
+export function useDeleteCollection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => collectionsApi.remove(id),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: queryKeys.collections });
+      client.invalidateQueries({ queryKey: ["documents"] });
+      toastSuccess("Collection deleted - its documents are unfiled, not deleted");
+    },
+    onError: (error) => toastError(`Could not delete the collection: ${errorMessage(error)}`),
+  });
+}
+
+export function useSavedViews() {
+  return useQuery({
+    queryKey: queryKeys.savedViews,
+    queryFn: () => savedViewsApi.list(),
+    staleTime: STALE.list,
+  });
+}
+
+export function useCreateSavedView() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => savedViewsApi.create(payload),
+    onSuccess: (data) => {
+      client.invalidateQueries({ queryKey: queryKeys.savedViews });
+      toastSuccess(`View “${data?.name ?? ""}” saved`);
+    },
+    onError: (error) => toastError(`Could not save the view: ${errorMessage(error)}`),
+  });
+}
+
+export function useDeleteSavedView() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => savedViewsApi.remove(id),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.savedViews }),
+    onError: (error) => toastError(`Could not delete the view: ${errorMessage(error)}`),
+  });
+}
+
+/** Star/unstar or set collection memberships (move/copy) via the document PATCH. */
+export function useOrganizeDocument() {
+  const invalidate = useCorpusInvalidator();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, starred, collection_id, collection_ids }) =>
+      documentsApi.update(id, {
+        ...(starred !== undefined ? { starred } : {}),
+        ...(collection_ids !== undefined
+          ? { collection_ids }
+          : collection_id !== undefined
+            ? { collection_id }
+            : {}),
+      }),
+    onSuccess: (_data, { id, starred, collection_ids }) => {
+      invalidate(id);
+      client.invalidateQueries({ queryKey: queryKeys.collections });
+      if (starred !== undefined) toastSuccess(starred ? "Starred" : "Star removed");
+      else if (collection_ids !== undefined) toastSuccess("Collections updated");
+    },
+    onError: (error) => toastError(`Could not update the document: ${errorMessage(error)}`),
+  });
+}
+
+/** Upload dropped files (F-UX-05); per-file results are returned for the caller to announce. */
+export function useUploadFiles() {
+  const invalidate = useCorpusInvalidator();
+  return useMutation({
+    mutationFn: ({ files, tags } = {}) => {
+      const form = new FormData();
+      for (const file of files ?? []) form.append("files", file);
+      if (tags) form.append("tags", Array.isArray(tags) ? tags.join(",") : String(tags));
+      return ingestApi.files(form);
+    },
+    onSuccess: (result) => {
+      invalidate();
+      const accepted = result?.accepted?.length ?? 0;
+      const rejected = result?.rejected?.length ?? 0;
+      if (accepted && rejected) toastWarning(`${accepted} file(s) queued, ${rejected} rejected - see the list`);
+      else if (accepted) toastSuccess(`${accepted} file(s) queued for embedding`);
+      else if (rejected) toastError(`Nothing was added: ${result.rejected[0]?.error ?? "all files were rejected"}`);
+    },
+    onError: (error) => toastError(`Upload failed: ${errorMessage(error)}`),
+  });
+}
+
+// --------------------------------------------------------------------------- //
 // docs (the repository's own Markdown, rendered in the Docs dock)
 // --------------------------------------------------------------------------- //
 
@@ -524,5 +653,36 @@ export function useRegenerateTitle(id) {
       client.invalidateQueries({ queryKey: ["conversations"] });
     },
     onError: (error) => toastError(`Could not retitle: ${errorMessage(error)}`),
+  });
+}
+
+/** F-UX-08: rate one answer. Optimistic value comes back via the messages refetch. */
+export function useMessageFeedback(conversationId) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, rating, note }) => conversationsApi.feedback(conversationId, messageId, { rating, note }),
+    onSuccess: (data, { messageId }) => {
+      client.setQueryData(queryKeys.messages(conversationId), (previous) => {
+        if (!previous?.items) return previous;
+        return {
+          ...previous,
+          items: previous.items.map((item) => (item.id === messageId ? { ...item, ...data } : item)),
+        };
+      });
+      if (data?.feedback) toastSuccess("Thanks - feedback saved");
+    },
+    onError: (error) => toastError(`Could not save feedback: ${errorMessage(error)}`),
+  });
+}
+
+/** F-UX-09: suggested follow-ups for the latest persisted answer (never for a scratch/pending id). */
+export function useMessageSuggestions(conversationId, messageId, { enabled = true } = {}) {
+  const persisted = Boolean(conversationId && messageId && /^[0-9a-f-]{36}$/i.test(String(messageId)));
+  return useQuery({
+    queryKey: queryKeys.messageSuggestions(conversationId, messageId),
+    queryFn: () => conversationsApi.suggestions(conversationId, messageId),
+    enabled: enabled && persisted,
+    staleTime: 5 * 60_000,
+    retry: false,
   });
 }

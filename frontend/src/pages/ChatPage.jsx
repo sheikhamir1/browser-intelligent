@@ -31,7 +31,7 @@ import { AnimatePresence } from "framer-motion";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { toast } from "sonner";
 
-import { downloadConversation } from "@/lib/api.js";
+import { downloadAnswer, downloadConversation } from "@/lib/api.js";
 import { describeOverrides } from "@/lib/overrides.js";
 import { queryKeys } from "@/lib/queryClient.js";
 import { useQueryClient } from "@tanstack/react-query";
@@ -40,6 +40,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from
 import { ErrorState } from "@/components/ui/Surfaces.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { ChatWindow } from "@/components/chat/ChatWindow.jsx";
+import { downloadAnswerMarkdown } from "@/components/chat/ChatMessage.jsx";
 import { Composer, clearDraft } from "@/components/chat/Composer.jsx";
 import { ConversationsRail } from "@/components/chat/ConversationsRail.jsx";
 import { SourceList } from "@/components/chat/SourceList.jsx";
@@ -53,6 +54,8 @@ import {
   useConversation,
   useDeleteConversation,
   useDocumentList,
+  useMessageFeedback,
+  useMessageSuggestions,
   usePatchConversation,
   useRegenerateTitle,
 } from "@/hooks/queries.js";
@@ -159,6 +162,33 @@ export function ChatPage() {
   // stream's `meta` frame), not the conversation's stored default - so picking a
   // different provider in the composer is reflected here, not stuck on the default.
   const subModel = lastAssistant?.model ?? conversation.data?.model ?? null;
+
+  // F-UX-08/09/11: rate the answer, fetch its follow-up suggestions, export it.
+  const feedbackMutation = useMessageFeedback(conversationId ?? "");
+  const followUpsQuery = useMessageSuggestions(conversationId, lastAssistant?.id, {
+    enabled: Boolean(conversationId && lastAssistant?.id && !stream.isBusy && lastAssistant.status !== "streaming"),
+  });
+  const onFeedback = useCallback(
+    (message, rating) => {
+      if (!conversationId || !message?.id) return;
+      feedbackMutation.mutate({ messageId: message.id, rating });
+    },
+    [conversationId, feedbackMutation],
+  );
+  const onExportAnswer = useCallback(
+    (message) => {
+      if (conversationId && message?.id && /^[0-9a-f-]{36}$/i.test(String(message.id))) {
+        downloadAnswer(conversationId, message.id)
+          .then(() => toast.success("Answer downloaded as Markdown"))
+          .catch((error) => toast.error(`Export failed: ${error.message}`));
+        return;
+      }
+      // Scratch/pending answer: build the Markdown locally from what we have.
+      downloadAnswerMarkdown(message);
+      toast.success("Answer downloaded as Markdown");
+    },
+    [conversationId],
+  );
 
 // --- Chat's own panels: history on the left, citations on the right --------
   const isWide = useMediaQuery("(min-width: 1280px)");
@@ -409,6 +439,10 @@ export function ChatPage() {
           onShowSources={showMessageSources}
           onOpenChunk={(documentId, chunkIndex) => openAtChunk(documentId, chunkIndex)}
           onPreviewRetrieval={() => setPanelOpen(true)}
+          onFeedback={onFeedback}
+          onExportAnswer={onExportAnswer}
+          followUps={followUpsQuery.data?.suggestions ?? []}
+          onFollowUp={ask}
           emptyAction={
             !starters.length ? (
               <div className="flex flex-wrap items-center justify-center gap-2">

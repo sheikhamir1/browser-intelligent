@@ -21,11 +21,14 @@ users' streams.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import mimetypes
 import uuid
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -174,6 +177,110 @@ async def ingest_text(payload: IngestTextRequest) -> IngestResponse:
     if prepared.job_id:
         pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
     return _prepared_to_response(prepared)
+
+
+# --------------------------------------------------------------------------- #
+# drag-and-drop files (F-UX-05)
+# --------------------------------------------------------------------------- #
+
+#: Text-like uploads decoded as UTF-8 and chunked like a pasted note.
+TEXT_UPLOAD_SUFFIXES = {".txt", ".md", ".markdown", ".csv", ".json", ".log", ".xml"}
+HTML_UPLOAD_SUFFIXES = {".html", ".htm"}
+#: Per-file cap for the dropzone; the central body cap (MAX_UPLOAD_MB) still applies.
+MAX_UPLOAD_FILE_BYTES = 10 * 1024 * 1024
+
+
+def extract_pdf_text(data: bytes) -> str:
+    """Best-effort PDF text via whichever PDF library is installed (pypdf/PyPDF2/fitz)."""
+    try:
+        from pypdf import PdfReader  # type: ignore[import-not-found]
+    except ImportError:
+        try:
+            from PyPDF2 import PdfReader  # type: ignore[import-not-found,no-redef]
+        except ImportError:
+            PdfReader = None  # type: ignore[assignment]
+    if PdfReader is not None:
+        import io
+
+        reader = PdfReader(io.BytesIO(data))
+        return "\n\n".join((page.extract_text() or "") for page in reader.pages)
+    try:
+        import fitz  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise ValueError(
+            "PDF text extraction is not installed on this backend - install it with "
+            "`pip install pypdf` (then restart), or save the page by URL / paste its text instead."
+        ) from exc
+    doc = fitz.open(stream=data, filetype="pdf")  # pragma: no cover - optional dependency
+    return "\n\n".join(page.get_text() for page in doc)  # pragma: no cover
+
+
+def decode_upload(filename: str, data: bytes) -> tuple[str, str]:
+    """
+    ``(kind, text)`` for one dropped file, where kind is ``"html"`` or ``"text"``.
+
+    Pure function (no DB, no pipeline) so the dropzone rules are unit-testable:
+    same content under the same name always yields the same text, and anything
+    unsupported raises ``ValueError`` with a reason the UI can show verbatim.
+    """
+    suffix = Path(filename or "").suffix.lower()
+    if suffix in HTML_UPLOAD_SUFFIXES or (data[:512].lstrip().lower().startswith(b"<!doctype html") if data else False):
+        return "html", data.decode("utf-8", errors="replace")
+    if suffix == ".pdf" or data[:5] == b"%PDF-":
+        return "text", extract_pdf_text(data)
+    if suffix in TEXT_UPLOAD_SUFFIXES or suffix == "":
+        return "text", data.decode("utf-8", errors="replace")
+    guessed = mimetypes.guess_type(filename or "")[0] or ""
+    if guessed.startswith("text/"):
+        return "text", data.decode("utf-8", errors="replace")
+    raise ValueError(
+        f"Unsupported file type “{suffix or filename}”. Drop .txt, .md, .html, .csv, .json or .pdf files."
+    )
+
+
+@router.post(
+    "/file",
+    response_model=None,
+    summary="Index dropped files (.txt/.md/.html/.csv/.json/.pdf) - the Library dropzone",
+)
+async def ingest_files(
+    files: list[UploadFile] = File(...),
+    tags: str | None = Form(default=None, description="Comma-separated tags applied to every file"),
+) -> dict[str, Any]:
+    """Each file is ingested independently; failures land in ``rejected`` (F-UX-05)."""
+    parsed_tags = [t.strip().lower() for t in (tags or "").split(",") if t.strip()][:12] or None
+    accepted: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for upload in files[:50]:
+        filename = Path(upload.filename or "dropped-file").name
+        try:
+            data = await upload.read()
+            if len(data) > MAX_UPLOAD_FILE_BYTES:
+                raise ValueError(f"“{filename}” is {len(data) // (1024 * 1024)} MB - the dropzone accepts at most 10 MB per file")
+            if not data.strip():
+                raise ValueError(f"“{filename}” is empty")
+            kind, text = await run_in_threadpool(decode_upload, filename, data)
+            if len(text.strip()) < 20:
+                raise ValueError(f"“{filename}” has too little readable text to index")
+            # Content-addressed URL: re-dropping the same file refreshes the same
+            # document instead of creating a duplicate row.
+            digest = hashlib.sha256(data).hexdigest()[:16]
+            prepared = await run_in_threadpool(
+                pipeline.prepare_document,
+                url=f"upload://{digest}/{filename}",
+                title=Path(filename).stem or filename,
+                html=text if kind == "html" else None,
+                text=text if kind == "text" else None,
+                source="upload",
+                tags=parsed_tags,
+            )
+            if prepared.job_id:
+                pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
+            accepted.append({**prepared.as_dict(), "filename": filename})
+        except Exception as exc:  # noqa: BLE001 - one bad file must not sink the drop
+            rejected.append({"filename": filename, "error": str(exc)[:300]})
+            logger.warning("dropped file rejected", extra=log_data(filename=filename, error=str(exc)[:200]))
+    return {"accepted": accepted, "rejected": rejected, "count": len(accepted)}
 
 
 @router.post(

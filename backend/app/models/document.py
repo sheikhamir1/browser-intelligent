@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Computed,
     DateTime,
@@ -108,6 +109,19 @@ class Document(TimestampMixin, Base):
     #: or restored. Existing databases gain the column in init_db.
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
+    )
+
+    # --- organisation (F-UX-03 collections, F-UX-10 star/favorite) -----------
+    #: Starred documents can be filtered/sorted first in the Library.
+    starred: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"), index=True
+    )
+    #: Optional collection (folder) this document belongs to; SET NULL on delete.
+    collection_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("collections.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     # --- derived stats (avoid COUNT(*)/length() scans in list endpoints) ------

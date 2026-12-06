@@ -341,12 +341,15 @@ async def stream_query(
         yield {"type": "normalized", "content": answer}
 
     if persist:
-        await _persist_assistant(ctx, answer, error=error)
+        # Assign, don't discard: the done frame below carries this id, and the
+        # client keys feedback/suggestions/export off the committed bubble id.
+        ctx.assistant_message_id = await _persist_assistant(ctx, answer, error=error)
 
     yield {
         "type": "done",
         "answer": answer,
 "conversation_id": str(ctx.conversation.id) if ctx.conversation else None,
+            "user_message_id": ctx.user_message_id,
             "assistant_message_id": ctx.assistant_message_id,
             "model": ctx.chosen_model_name(),
             "latency_ms": round(ctx.latency_ms, 1),

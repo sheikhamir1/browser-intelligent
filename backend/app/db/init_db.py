@@ -36,6 +36,7 @@ from app.models import audit as _audit_models  # noqa: F401
 from app.models import conversation as _conversation_models  # noqa: F401
 from app.models import document as _document_models  # noqa: F401
 from app.models import ingestion_job as _job_models  # noqa: F401
+from app.models import organization as _organization_models  # noqa: F401
 from app.models.base import Base
 
 logger = get_logger(__name__)
@@ -101,6 +102,98 @@ def ensure_soft_delete_column(engine: Engine) -> bool:
     return True
 
 
+def ensure_fux_columns(engine: Engine) -> bool:
+    """
+    Add the F-UX organisation columns to databases created before them:
+    ``documents.starred`` / ``documents.collection_id`` (F-UX-03/10) and
+    ``messages.feedback*`` (F-UX-08). ``collections``/``saved_views`` tables
+    arrive via ``create_all``; only these ALTERs are needed on upgrades.
+    Inspector-guarded like :func:`ensure_soft_delete_column`, so it is a no-op
+    on fresh databases (where the ORM models already carry the columns).
+    """
+    inspector = sa_inspect(engine)
+    tables = inspector.get_table_names()
+    is_pg = engine.dialect.name == "postgresql"
+    bool_type = "BOOLEAN DEFAULT false" if is_pg else "BOOLEAN DEFAULT 0"
+    uuid_type = "UUID" if is_pg else "CHAR(36)"
+    ts_type = "TIMESTAMPTZ" if is_pg else "DATETIME"
+    changed = False
+    with engine.begin() as conn:
+        if "documents" in tables:
+            cols = {c["name"] for c in inspector.get_columns("documents")}
+            if "starred" not in cols:
+                conn.execute(text(f"ALTER TABLE documents ADD COLUMN starred {bool_type}"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_documents_starred ON documents (starred)"))
+                changed = True
+            if "collection_id" not in cols:
+                conn.execute(text(f"ALTER TABLE documents ADD COLUMN collection_id {uuid_type}"))
+                conn.execute(
+                    text("CREATE INDEX IF NOT EXISTS ix_documents_collection_id ON documents (collection_id)")
+                )
+                changed = True
+        if "messages" in tables:
+            cols = {c["name"] for c in inspector.get_columns("messages")}
+            for name, ddl in (
+                ("feedback", "VARCHAR(16)"),
+                ("feedback_note", "TEXT"),
+                ("feedback_at", ts_type),
+            ):
+                if name not in cols:
+                    conn.execute(text(f"ALTER TABLE messages ADD COLUMN {name} {ddl}"))
+                    changed = True
+    if changed:
+        logger.info("added F-UX organisation columns (starred/collection/feedback)")
+    return changed
+
+
+def ensure_document_collections(engine: Engine) -> bool:
+    """
+    Many-to-many collection membership (move/copy, F-UX-03 follow-up):
+    create ``document_collections`` if absent and backfill one row per
+    document that still carries the legacy single ``collection_id`` pointer.
+    Idempotent: the INSERT ignores memberships that already exist.
+    """
+    inspector = sa_inspect(engine)
+    if "documents" not in inspector.get_table_names():
+        return False
+    is_pg = engine.dialect.name == "postgresql"
+    uuid_type = "UUID" if is_pg else "CHAR(36)"
+    ts_type = "TIMESTAMPTZ" if is_pg else "DATETIME"
+    now_default = "now()" if is_pg else "CURRENT_TIMESTAMP"
+    changed = False
+    with engine.begin() as conn:
+        if "document_collections" not in inspector.get_table_names():
+            conn.execute(
+                text(
+                    f"CREATE TABLE document_collections ("
+                    f"document_id {uuid_type} NOT NULL REFERENCES documents(id) ON DELETE CASCADE, "
+                    f"collection_id {uuid_type} NOT NULL REFERENCES collections(id) ON DELETE CASCADE, "
+                    f"created_at {ts_type} NOT NULL DEFAULT {now_default}, "
+                    f"updated_at {ts_type} NOT NULL DEFAULT {now_default}, "
+                    f"PRIMARY KEY (document_id, collection_id))"
+                )
+            )
+            changed = True
+        cols = {c["name"] for c in inspector.get_columns("documents")}
+        if "collection_id" in cols:
+            if is_pg:
+                sql = (
+                    "INSERT INTO document_collections (document_id, collection_id) "
+                    "SELECT id, collection_id FROM documents WHERE collection_id IS NOT NULL "
+                    "ON CONFLICT DO NOTHING"
+                )
+            else:
+                sql = (
+                    "INSERT OR IGNORE INTO document_collections (document_id, collection_id) "
+                    "SELECT id, collection_id FROM documents WHERE collection_id IS NOT NULL"
+                )
+            result = conn.execute(text(sql))
+            if (result.rowcount or 0) > 0:
+                changed = True
+                logger.info("backfilled document_collections from documents.collection_id")
+    return changed
+
+
 def run_migrations(engine: Engine) -> list[int]:
     """
     Versioned schema migrations (U-DATA-01), recorded in ``schema_migrations``.
@@ -116,6 +209,8 @@ def run_migrations(engine: Engine) -> list[int]:
         # audit_events arrives via create_all (new table); recorded here so the
         # version history stays truthful on upgraded databases.
         (2, "audit_events table", lambda engine: False),
+        (3, "F-UX starred/collection/feedback columns", ensure_fux_columns),
+        (4, "document_collections memberships (move/copy)", ensure_document_collections),
     ]
     ts_type = "TIMESTAMPTZ" if engine.dialect.name == "postgresql" else "DATETIME"
     with engine.begin() as conn:

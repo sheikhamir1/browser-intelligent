@@ -281,8 +281,23 @@ export const ingestApi = {
   url: (payload) => apiFetch("/api/ingest/url", { method: "POST", body: payload, timeout: 120_000 }),
   text: (payload) => apiFetch("/api/ingest/text", { method: "POST", body: payload, timeout: 120_000 }),
   bulk: (payload) => apiFetch("/api/ingest/bulk", { method: "POST", body: payload, timeout: 120_000 }),
+  /** Dropped files (F-UX-05): multipart `files` + optional comma-separated `tags` form field. */
+  files: (formData) => apiFetch("/api/ingest/file", { method: "POST", body: formData, timeout: 0 }),
   job: (jobId) => apiFetch(`/api/ingest/status/${jobId}`),
   jobs: (params) => apiFetch("/api/ingest/jobs", { params }),
+};
+
+export const collectionsApi = {
+  list: () => apiFetch("/api/collections"),
+  create: (payload) => apiFetch("/api/collections", { method: "POST", body: payload }),
+  update: (id, patch) => apiFetch(`/api/collections/${id}`, { method: "PATCH", body: patch }),
+  remove: (id) => apiFetch(`/api/collections/${id}`, { method: "DELETE" }),
+};
+
+export const savedViewsApi = {
+  list: () => apiFetch("/api/saved-views"),
+  create: (payload) => apiFetch("/api/saved-views", { method: "POST", body: payload }),
+  remove: (id) => apiFetch(`/api/saved-views/${id}`, { method: "DELETE" }),
 };
 
 export const documentsApi = {
@@ -336,6 +351,11 @@ export const conversationsApi = {
   remove: (id) => apiFetch(`/api/conversations/${id}`, { method: "DELETE" }),
   messages: (id, params) => apiFetch(`/api/conversations/${id}/messages`, { params }),
   clear: (id) => apiFetch(`/api/conversations/${id}/messages`, { method: "DELETE" }),
+  /** F-UX-08: rate one answer ("up" | "down" | "wrong_citation" | null to clear). */
+  feedback: (id, messageId, payload) =>
+    apiFetch(`/api/conversations/${id}/messages/${messageId}/feedback`, { method: "POST", body: payload }),
+  /** F-UX-09: suggested follow-up questions for one answer. */
+  suggestions: (id, messageId) => apiFetch(`/api/conversations/${id}/messages/${messageId}/suggestions`),
   rename: (id, title) => apiFetch(`/api/conversations/${id}/title`, { method: "POST", body: { title } }),
   ask: (id, payload) => apiFetch(`/api/conversations/${id}/chat`, { method: "POST", body: payload, timeout: 180_000 }),
 };
@@ -360,5 +380,23 @@ export async function downloadConversation(id, format = "markdown") {
   link.click();
   link.remove();
   // Revoke on the next tick so Safari has started the download first.
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/** F-UX-11: download one answer (Markdown by default) with its sources. */
+export async function downloadAnswer(conversationId, messageId, format = "markdown") {
+  const response = await apiFetch(`/api/conversations/${conversationId}/messages/${messageId}/export`, {
+    params: { format },
+    raw: true,
+  });
+  const blob = await response.blob();
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const suggested = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = suggested || `answer.${format === "json" ? "json" : "md"}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
