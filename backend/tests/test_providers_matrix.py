@@ -155,7 +155,9 @@ def test_matrix_resolves_each_arm_independently(llm_value, embedding_value, expe
 
 
 def test_auto_rule_prefers_gemini_only_when_a_key_exists():
-    without_key = Settings(llm_provider="", embedding_provider="", google_api_key="", embedding_api_key="")
+    without_key = Settings(
+        llm_provider="", embedding_provider="", google_api_key="", embedding_api_key="", nvidia_api_key="", openai_api_key=""
+    )
     with_key = Settings(llm_provider="", embedding_provider="", google_api_key="k")
     assert (without_key.resolved_llm_provider(), without_key.resolved_embedding_provider()) == (
         "offline",
@@ -164,7 +166,7 @@ def test_auto_rule_prefers_gemini_only_when_a_key_exists():
     assert (with_key.resolved_llm_provider(), with_key.resolved_embedding_provider()) == ("gemini", "gemini")
 
 
-@pytest.mark.parametrize("bad", ["groq", "openai", "gemnni", "lmstudio"])
+@pytest.mark.parametrize("bad", ["groq", "gemnni", "lmstudio"])
 def test_unknown_provider_names_are_rejected_at_config_load(bad):
     """
     A typo must fail at startup, not mid-request.
@@ -321,7 +323,7 @@ async def test_catalog_lists_every_chat_engine(monkeypatch):
 
     catalog = await get_model_catalog()
     arms = {arm["provider"] for arm in catalog["chat"]["arms"]}
-    assert arms == {"gemini", "ollama", "offline"}
+    assert arms == {"gemini", "nvidia", "openai", "ollama", "offline"}
     gemini = next(a for a in catalog["chat"]["arms"] if a["provider"] == "gemini")
     ollama = next(a for a in catalog["chat"]["arms"] if a["provider"] == "ollama")
     assert gemini["available"] is True
@@ -557,7 +559,9 @@ def test_unreachable_daemon_becomes_actionable_setup_error(daemon):
 @ollama_only
 def test_embedding_healthcheck_reports_models(daemon):
     ok = run(embedding_service.create_embedding_provider("ollama").healthcheck())
-    assert ok["ok"] is True and ok["provider"] == "ollama" and ok["returned_dimension"] == 768
+    # Healthcheck is probe-only by design now (no live embed — it queued behind
+    # real import work and stalled /api/health); readiness = reachable + installed.
+    assert ok["ok"] is True and ok["provider"] == "ollama" and "model installed" in ok["detail"]
     assert ok["ollama_version"] == "0.9.9-fake"
 
     settings.ollama_embedding_model = "definitely-not-pulled"
@@ -694,7 +698,7 @@ def test_switch_endpoint_warns_instead_of_stranding_the_user(client, daemon):
 def test_switch_endpoint_validation(client):
     unknown_key = client.post("/api/providers", json={"llm_provider": "ollama", "ollama": {"baseurl": "x"}})
     assert unknown_key.status_code == 422
-    bad_provider = client.post("/api/providers", json={"llm_provider": "openai"})
+    bad_provider = client.post("/api/providers", json={"llm_provider": "bogus-cloud"})
     assert bad_provider.status_code == 422
     empty = client.post("/api/providers", json={})
     assert empty.status_code == 422 and "Nothing to change" in empty.text

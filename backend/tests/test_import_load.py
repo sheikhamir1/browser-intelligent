@@ -131,3 +131,43 @@ def test_embedding_gate_limits_concurrent_jobs(client, clean_tables, monkeypatch
     jobs = client.get("/api/ingest/jobs", params={"limit": 5}).json()
     statuses = {item["status"] for item in jobs["items"]}
     assert statuses == {"completed"}
+
+
+def test_ollama_query_embedding_bypasses_batch_queue():
+    """Chat/search query embeds use their own lane: during a bulk import they
+    must not wait behind every queued batch (observed >240s chat hang)."""
+    from cachetools import TTLCache
+
+    from app.services.embedding.service import OllamaEmbeddingsProvider
+
+    provider = OllamaEmbeddingsProvider.__new__(OllamaEmbeddingsProvider)
+    provider.model = "bge-m3:latest"
+    provider.base = "http://127.0.0.1:11434"
+    provider.dimension = 3
+    provider._prefixes = ("", "")
+    provider._batch_size = 32
+    provider._max_retries = 1
+    provider._query_cache = TTLCache(maxsize=16, ttl=60)
+
+    async def main():
+        provider._semaphore = asyncio.Semaphore(1)
+        provider._query_semaphore = asyncio.Semaphore(1)
+        provider._bound_loop = asyncio.get_running_loop()
+        release = asyncio.Event()
+
+        class _FakeClient:
+            async def aembed_documents(self, texts):
+                if any("BLOCK" in t for t in texts):
+                    await release.wait()
+                return [[0.1, 0.2, 0.3] for _ in texts]
+
+        provider._client = _FakeClient()
+        batch1 = asyncio.create_task(provider.embed_documents(["BLOCK first"]))
+        batch2 = asyncio.create_task(provider.embed_documents(["queued second"]))
+        await asyncio.sleep(0.1)  # let batch1 take the batch lane, batch2 queue
+        vector = await asyncio.wait_for(provider.embed_query("a user question"), timeout=3)
+        assert len(vector) == 3
+        release.set()
+        await asyncio.gather(batch1, batch2)
+
+    asyncio.run(main())

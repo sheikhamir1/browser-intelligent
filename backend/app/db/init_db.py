@@ -228,6 +228,34 @@ def ensure_never_save_table(engine: Engine) -> bool:
     return True
 
 
+def ensure_webhook_table(engine: Engine) -> bool:
+    """Create ``webhook_subscriptions`` on databases that predate it (F-DEV-07)."""
+    inspector = sa_inspect(engine)
+    if "webhook_subscriptions" in inspector.get_table_names():
+        return False
+    is_pg = engine.dialect.name == "postgresql"
+    ts_type = "TIMESTAMPTZ" if is_pg else "DATETIME"
+    now_default = "now()" if is_pg else "CURRENT_TIMESTAMP"
+    uuid_type = "UUID" if is_pg else "CHAR(36)"
+    bool_type = "BOOLEAN DEFAULT true" if is_pg else "BOOLEAN DEFAULT 1"
+    json_type = "JSONB DEFAULT '[]'::jsonb" if is_pg else "JSON DEFAULT '[]'"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE webhook_subscriptions ("
+                f"id {uuid_type} PRIMARY KEY" + (" DEFAULT gen_random_uuid()" if is_pg else "") + ", "
+                "url VARCHAR(2048) NOT NULL, "
+                f"events {json_type} NOT NULL, "
+                "secret VARCHAR(255), "
+                f"enabled {bool_type} NOT NULL, "
+                f"created_at {ts_type} NOT NULL DEFAULT {now_default}, "
+                f"updated_at {ts_type} NOT NULL DEFAULT {now_default})"
+            )
+        )
+    logger.info("created webhook_subscriptions table")
+    return True
+
+
 def run_migrations(engine: Engine) -> list[int]:
     """
     Versioned schema migrations (U-DATA-01), recorded in ``schema_migrations``.
@@ -246,6 +274,7 @@ def run_migrations(engine: Engine) -> list[int]:
         (3, "F-UX starred/collection/feedback columns", ensure_fux_columns),
         (4, "document_collections memberships (move/copy)", ensure_document_collections),
         (5, "never_save_rules table (F-SAFE-02)", ensure_never_save_table),
+        (6, "webhook_subscriptions table (F-DEV-07)", ensure_webhook_table),
     ]
     ts_type = "TIMESTAMPTZ" if engine.dialect.name == "postgresql" else "DATETIME"
     with engine.begin() as conn:

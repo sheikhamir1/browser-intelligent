@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toastError, toastInfo, toastSuccess, toastWarning, toastWithUndo } from "@/lib/toast.js";
 
-import { ApiError, activityApi, apiUrl, collectionsApi, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, neverSaveApi, providersApi, sampleApi, savedViewsApi, securityApi, statsApi } from "@/lib/api.js";
+import { ApiError, activityApi, apiUrl, collectionsApi, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, neverSaveApi, providersApi, sampleApi, savedViewsApi, securityApi, statsApi, webhooksApi } from "@/lib/api.js";
 import { STALE, queryKeys } from "@/lib/queryClient.js";
 import { withFix } from "@/lib/friendlyError.js";
 import { announceQueuedJobs, ensureNotifyPermission, notifyImportFinished } from "@/lib/notify.js";
@@ -651,6 +651,66 @@ export function useRemoveSample() {
       toastSuccess(`Removed ${result?.removed ?? 0} sample document(s)`);
     },
     onError: (error) => toastError(`Could not remove the sample dataset: ${errorMessage(error)}`),
+  });
+}
+
+// --------------------------------------------------------------------------- //
+// webhooks (F-DEV-07)
+// --------------------------------------------------------------------------- //
+
+export function useWebhooks() {
+  return useQuery({
+    queryKey: queryKeys.webhooks,
+    queryFn: () => webhooksApi.list(),
+    staleTime: STALE.list,
+  });
+}
+
+export function useCreateWebhook() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => webhooksApi.create(payload),
+    onSuccess: (data) => {
+      client.invalidateQueries({ queryKey: queryKeys.webhooks });
+      toastSuccess(
+        data?.secret
+          ? `Webhook saved — signing secret: ${data.secret}`
+          : "Webhook saved",
+      );
+    },
+    onError: (error) => toastError(`Could not save the webhook: ${errorMessage(error)}`),
+  });
+}
+
+export function useUpdateWebhook() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...patch }) => webhooksApi.update(id, patch),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.webhooks }),
+    onError: (error) => toastError(`Could not update the webhook: ${errorMessage(error)}`),
+  });
+}
+
+export function useDeleteWebhook() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => webhooksApi.remove(id),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: queryKeys.webhooks });
+      toastSuccess("Webhook removed");
+    },
+    onError: (error) => toastError(`Could not remove the webhook: ${errorMessage(error)}`),
+  });
+}
+
+export function useTestWebhook() {
+  return useMutation({
+    mutationFn: (id) => webhooksApi.test(id),
+    onSuccess: (result) => {
+      if (result?.ok) toastSuccess(`Test delivered (HTTP ${result.status})`);
+      else toastError(`Test delivery failed: ${result?.error ?? "unknown error"}`);
+    },
+    onError: (error) => toastError(`Test delivery failed: ${errorMessage(error)}`),
   });
 }
 

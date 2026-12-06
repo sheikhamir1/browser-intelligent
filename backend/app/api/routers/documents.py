@@ -441,6 +441,12 @@ def delete_document(
     # sent, so an immediate follow-up read (the UI refetch after Undo/delete)
     # would race the commit and briefly see the pre-delete state.
     session.commit()
+    from app.services import webhooks as webhook_service
+
+    webhook_service.fire_event(
+        "document.deleted",
+        {"document_id": str(document_id), "permanent": permanent},
+    )
     response.status_code = status.HTTP_204_NO_CONTENT
 
 

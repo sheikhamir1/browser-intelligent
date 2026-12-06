@@ -273,6 +273,15 @@ export const securityApi = {
   envCheck: () => apiFetch("/api/security/env-check"),
 };
 
+export const webhooksApi = {
+  /** Outbound webhook subscriptions (F-DEV-07). */
+  list: () => apiFetch("/api/webhooks"),
+  create: (payload) => apiFetch("/api/webhooks", { method: "POST", body: payload }),
+  update: (id, patch) => apiFetch(`/api/webhooks/${id}`, { method: "PATCH", body: patch }),
+  remove: (id) => apiFetch(`/api/webhooks/${id}`, { method: "DELETE" }),
+  test: (id) => apiFetch(`/api/webhooks/${id}/test`, { method: "POST" }),
+};
+
 export const sampleApi = {
   /** Starter corpus (F-USR-06): status / load-or-refresh / remove. */
   status: () => apiFetch("/api/sample"),

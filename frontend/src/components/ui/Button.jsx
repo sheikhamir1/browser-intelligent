@@ -29,7 +29,7 @@ export const buttonStyles = cva(
         secondary: "border-line bg-surface-2 text-ink hover:bg-surface-3 hover:border-line-strong",
         ghost: "border-transparent bg-transparent text-ink-soft hover:bg-surface-2 hover:text-ink",
         outline: "border-line-strong bg-transparent text-ink hover:bg-surface-2 hover:border-[color:var(--accent)]",
-        danger: "border-transparent bg-danger text-white shadow-sm hover:brightness-110",
+        danger: "border-transparent bg-danger-solid text-white shadow-sm hover:brightness-110",
         success: "border-transparent bg-ok text-[color:var(--accent-ink)] hover:brightness-110",
       },
       size: {

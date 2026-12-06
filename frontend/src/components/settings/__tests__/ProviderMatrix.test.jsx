@@ -103,6 +103,29 @@ describe("buildPatch", () => {
   it("is inert with no data (first render, query in flight)", () => {
     expect(buildPatch(undefined, { llm: "ollama" })).toEqual({});
   });
+
+  it("sends the Gemini chat model when it actually changed", () => {
+    const draft = {
+      llm: "gemini",
+      embedding: "ollama",
+      geminiModel: "gemini-3.5-flash-lite",
+      geminiCurrent: "gemini-3.1-flash-lite",
+    };
+    expect(buildPatch(hooks.data, draft)).toEqual({
+      llm_provider: "gemini",
+      gemini_llm_model: "gemini-3.5-flash-lite",
+    });
+  });
+
+  it("omits the Gemini model when it matches the current one", () => {
+    const draft = {
+      llm: "gemini",
+      embedding: "ollama",
+      geminiModel: "gemini-3.1-flash-lite",
+      geminiCurrent: "gemini-3.1-flash-lite",
+    };
+    expect(buildPatch(hooks.data, draft)).toEqual({ llm_provider: "gemini" });
+  });
 });
 
 describe("suggestionsFor", () => {

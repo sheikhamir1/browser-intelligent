@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import ForeignKey, String, UniqueConstraint, text
+from sqlalchemy import Boolean, ForeignKey, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -96,3 +96,29 @@ class NeverSaveRule(TimestampMixin, Base):
 
     def __repr__(self) -> str:  # debugging aid
         return f"<NeverSaveRule pattern={self.pattern!r}>"
+
+
+class WebhookSubscription(TimestampMixin, Base):
+    """One outbound webhook (F-DEV-07): POST ``url`` when any of ``events`` fires.
+
+    ``events`` is a JSONB list of event names (see services.webhooks.EVENT_TYPES).
+    ``secret`` (optional) signs each delivery with HMAC-SHA256 in the
+    ``X-BI-Signature`` header so receivers can verify authenticity.
+    """
+
+    __tablename__ = "webhook_subscriptions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()")
+    )
+    url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    events: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+
+    def __repr__(self) -> str:  # debugging aid
+        return f"<WebhookSubscription id={self.id} url={self.url!r} events={self.events!r}>"

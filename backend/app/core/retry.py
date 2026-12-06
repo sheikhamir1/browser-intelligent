@@ -163,6 +163,11 @@ def suggested_wait(exc: BaseException) -> float | None:
     delay = getattr(exc, "retry_delay", None)
     if isinstance(delay, (int, float)):
         return float(delay)
+    # Google SDK errors often carry the delay only inside the message text
+    # (e.g. '... "retryDelay": "32s" ...'); honor it when present.
+    match = _RETRY_DELAY_RE.search(str(exc))
+    if match:
+        return float(match.group(1))
     return None
 
 
@@ -173,6 +178,7 @@ async def await_with_retry(
     what: str = "provider call",
     base_delay: float = 1.0,
     max_delay: float = 30.0,
+    max_suggested_wait_s: float | None = None,
 ) -> T:
     """
     Await ``factory()`` with bounded retries.
@@ -180,6 +186,11 @@ async def await_with_retry(
     ``factory`` is a zero-arg coroutine factory (not a coroutine) because an
     awaited coroutine cannot be re-run. Raises :class:`ProviderError` when all
     attempts are exhausted so callers get one consistent error type.
+
+    ``max_suggested_wait_s``: when the server's own suggested wait exceeds
+    this (daily-quota resets are measured in hours), stop retrying at once —
+    sleeping through a 12h reset helps nobody and each attempt may itself
+    count against quota.
     """
     attempts = max(1, int(attempts))
     last: BaseException | None = None
@@ -193,6 +204,12 @@ async def await_with_retry(
             if not retryable or attempt == attempts:
                 break
             wait = suggested_wait(exc)
+            if wait is not None and max_suggested_wait_s is not None and wait > max_suggested_wait_s:
+                logger.warning(
+                    f"{what} not retrying: server asked to wait {wait:.0f}s (above {max_suggested_wait_s:.0f}s budget)",
+                    extra=log_data(attempt=attempt, retry_in_s=round(wait, 2), error=type(exc).__name__),
+                )
+                break
             if wait is None:
                 # exponential backoff + up to 30% jitter
                 wait = min(max_delay, base_delay * (2 ** (attempt - 1))) * random.uniform(0.85, 1.15)

@@ -44,6 +44,7 @@ from app.api.routers import (
     sample,
     search,
     transcribe,
+    webhooks,
 )
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
@@ -252,6 +253,7 @@ def create_app() -> FastAPI:
     app.include_router(audit.router, prefix=api_prefix)
     app.include_router(activity.router, prefix=api_prefix)
     app.include_router(sample.router, prefix=api_prefix)
+    app.include_router(webhooks.router, prefix=api_prefix)
     app.include_router(providers.router, prefix=api_prefix)
     app.include_router(ingest.router, prefix=api_prefix)
     app.include_router(documents.router, prefix=api_prefix)

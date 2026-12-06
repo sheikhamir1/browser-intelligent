@@ -565,13 +565,50 @@ Everything else is normal product improvement.
 - [ ] **F-DEV-01 — Local API documented (OpenAPI) + `/api/version`.** **P1 · S · Phase 1.**
 - [ ] **F-DEV-02 — Bulk ingest API with status.** **P1 · M · Phase 2.**
 - [ ] **F-DEV-03 — Pluggable extractors / hooks** (custom cleaners, custom chunkers).
-      **P2 · L · Phase 3.**
+      **P2 · L · Phase 3.** DROPPED 2026-12-06 (user decision: built-in pipeline stays the
+      only ingestion path in this version; revisit only if a specific site/format demands it).
 - [ ] **F-DEV-04 — Compose profiles**: `local` and `offline` (one file, chosen profile).
-      **P1 · S · Phase 1.**
+      **P1 · S · Phase 1.** DROPPED 2026-12-06 (user decision: existing dev/prod/local compose
+      files are sufficient; profiles deferred to a later version).
 - [ ] **F-DEV-05 — Seed / reset commands** (`make seed`, `make reset`). **P2 · S · Phase 1.**
-- [ ] **F-DEV-06 — curl / SDK snippets** for the extension and scripts. **P2 · S · Phase 2.**
-- [ ] **F-DEV-07 — Opt-in local webhooks** (ingest-complete) for personal automation.
+      DROPPED 2026-12-06 (user decision: the in-app sample dataset load/remove via F-USR-06
+      covers the need; no CLI seed/reset commands).
+- [x] **F-DEV-06 — curl / SDK snippets** for the extension and scripts. **P2 · S · Phase 2.**
+- [x] **F-DEV-07 — Opt-in local webhooks** (ingest-complete) for personal automation.
       **P3 · M · Phase 3.**
+- [ ] **F-DEV-08 — Ephemeral Docker E2E environment (one-click, self-destructing).**
+      Discussed + designed 2026-12-06, implementation deferred — do not forget. One command
+      (`scripts\e2e.ps1`) brings up a fully isolated stack, seeds data through the real API,
+      runs Playwright end-to-end tests in a real browser, emits a report, and destroys
+      everything. Design:
+      - `docker-compose.e2e.yml` with its **own compose project name, volume, and database
+        name** (`browser_intelligence_e2e`) — never shares the prod stack's `pgdata` volume,
+        so `down -v` physically cannot touch production data. Loopback ports that don't
+        clash with prod (e.g. API 18001), following the increment-if-busy port rule.
+      - Mock data: a generator producing ~100 varied documents (parameterised count),
+        ingested **through the API** (real fetch-simulation → chunking → jobs → embeddings),
+        not direct DB inserts — the pipeline itself is under test.
+      - Embedding profiles: **fast** (default, `EMBEDDING_PROVIDER=local` hash vectors —
+        deterministic, 100 docs in under a minute) and **real** (manual/nightly profile with
+        an `ollama` service in the same compose file, true bge-m3 vectors, several minutes).
+      - Playwright flows: library loads → collection create/move/copy → file dropzone →
+        bookmark import → ask with citations + highlight → feedback persists → never-save
+        blocks → encrypted export round-trip → activity feed → settings security cards.
+      - Report: Playwright HTML report + JUnit XML + failure screenshots kept in
+        `e2e-report/` after teardown; exit code propagates success/failure.
+      - Lifecycle safety: runner uses try/finally so `docker compose -p <e2e-project> down -v
+        --remove-orphans` runs even when tests fail; prod containers/volumes are never named
+        or referenced. **P2 · L · Phase 2.** (Build order agreed 2026-12-06: fast profile
+        first, real-Ollama profile second.)
+- [ ] **F-DEV-09 — Manual mock/clone instance for UI testing against a copy of prod data.**
+      Discussed 2026-12-06 alongside F-DEV-08; separate from automated E2E. A second,
+      disposable instance (`browser_intelligence_mock`, backend :8002, frontend :5175
+      proxied to it) cloned from production (JSON corpus export/import, or pg_dump restore),
+      so real bugs can be reproduced and fixed against identical-shaped data without ever
+      touching production. Rules: clone is created on demand and deleted afterwards; agents
+      inspect only counts/statuses on cloned personal content, never print bodies; fixes are
+      verified on the mock, then the identical code restarts on prod. Complements the pytest
+      guarantee (`browser_intelligence_test` + conftest refusal guard). **P2 · S · Phase 2.**
 
 ## B5. Platform (local)
 

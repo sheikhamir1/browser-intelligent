@@ -327,10 +327,19 @@ async def stream_query(
                     model_settings=ctx.model_for_run(),
                 )
             async for piece in stream:
+                if isinstance(piece, dict):  # retry notice from _stream_with_retry
+                    yield {
+                        "type": "status",
+                        "stage": "retrying",
+                        "message": f"Server is busy — retrying (attempt {piece.get('retrying')})…",
+                    }
+                    continue
                 ctx.answer_parts.append(piece)
                 yield {"type": "token", "content": piece}
         except Exception as exc:
-            error = str(exc)[:500]
+            from app.core.exceptions import friendly_provider_message
+
+            error = friendly_provider_message(exc) or str(exc)[:500]
             logger.exception("streaming generation failed")
             yield {"type": "error", "code": getattr(exc, "code", "generation_failed"), "message": error}
 

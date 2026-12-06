@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.core.logging import get_logger, log_data
-from app.models import AuditEvent, Collection, Document, DocumentChunk, DocumentCollection, IngestionJob, IngestionStatus, JobStatus
+from app.models import AuditEvent, Document, DocumentChunk, DocumentCollection, IngestionJob, IngestionStatus, JobStatus
 from app.utils.text import clean_text, count_words, reading_time_minutes
 from app.utils.url import normalize_url
 

@@ -95,6 +95,12 @@ def resolve_provider() -> str:
 _PROVIDER_ALIASES = {
     "gemini": "gemini",
     "google": "gemini",
+    "nvidia": "nvidia",
+    "nvidia-nim": "nvidia",
+    "nim": "nvidia",
+    "openai": "openai",
+    "openai-compatible": "openai",
+    "openai_compatible": "openai",
     "ollama": "ollama",
     "offline": "offline",
     "local": "offline",
@@ -155,6 +161,10 @@ def active_model_name(provider: str | None = None) -> str:
         return ollama_support.chat_model()
     if resolved == "offline":
         return "extractive-offline"
+    if resolved == "nvidia":
+        return settings.nvidia_model
+    if resolved == "openai":
+        return settings.openai_model
     return settings.gemini_llm_model
 
 
@@ -196,6 +206,8 @@ def sanitize_model_for_provider(model: str | None, provider: str | None = None) 
     if resolved == "offline":
         return None
     if resolved == "gemini" and ":" in model:
+        return None
+    if resolved in {"nvidia", "openai"} and (":" in model or model.lower().startswith("gemini")):
         return None
     if resolved == "ollama" and ("/" in model or "gemini" in model.lower()):
         return None
@@ -243,11 +255,21 @@ def get_chat_model(
             fast=fast,
         )
 
+    if provider in {"nvidia", "openai"}:
+        return _build_openai_compatible_model(
+            provider=provider,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            top_p=top_p,
+            streaming=streaming,
+        )
+
     if provider not in {"gemini"}:
         # Settings validates the value on load, so this only fires for a value
         # assigned at runtime by an unvalidated caller.
         raise ConfigurationError(
-            f"Unknown LLM_PROVIDER={provider!r} (expected 'gemini', 'ollama' or 'offline')"
+            f"Unknown LLM_PROVIDER={provider!r} (expected 'gemini', 'nvidia', 'openai', 'ollama' or 'offline')"
         )
 
     api_key = _api_key()
@@ -311,6 +333,98 @@ def get_chat_model(
     return ChatGoogleGenerativeAI(**kwargs)
 
 
+def _build_openai_compatible_model(
+    *,
+    provider: str,
+    model: str | None,
+    temperature: float | None,
+    max_tokens: int | None,
+    top_p: float | None,
+    streaming: bool,
+) -> BaseChatModel:
+    """
+    NVIDIA NIM / generic OpenAI-compatible chat model via ``ChatOpenAI``.
+
+    Both arms speak the OpenAI wire format; they differ only in key env var,
+    base URL, and default model — so one builder serves both (and any other
+    compatible endpoint via ``OPENAI_BASE_URL``). SDK-internal retries are
+    disabled (``max_retries=0``): our chains layer retries with classification
+    and backoff, and stacked retry loops multiply latency badly on 429s.
+    """
+    if provider == "nvidia":
+        api_key = settings.nvidia_api_key
+        base_url = settings.nvidia_base_url
+        chosen = model or settings.nvidia_model
+        key_name = "NVIDIA_API_KEY"
+    else:
+        api_key = settings.openai_api_key
+        base_url = settings.openai_base_url
+        chosen = model or settings.openai_model
+        key_name = "OPENAI_API_KEY"
+    if not api_key:
+        raise LLMUnavailable(
+            f"{key_name} is not set, so the {provider} chat model cannot be created. "
+            f"Add it to .env or set LLM_PROVIDER=offline for a keyless, extractive preview."
+        )
+    try:
+        from langchain_openai import ChatOpenAI
+    except ImportError as exc:  # pragma: no cover
+        raise ConfigurationError(
+            "langchain-openai is not installed. Run: pip install -r backend/requirements.txt"
+        ) from exc
+    kwargs: dict[str, Any] = {
+        "model": chosen,
+        "api_key": api_key,
+        "base_url": (base_url or "").rstrip("/"),
+        "temperature": settings.llm_temperature if temperature is None else temperature,
+        "max_tokens": settings.llm_max_tokens if max_tokens is None else max_tokens,
+        "streaming": streaming,
+        "max_retries": 0,
+        "request_timeout": settings.llm_timeout_seconds,
+    }
+    if top_p is not None:
+        kwargs["top_p"] = top_p
+    logger.debug(
+        "chat model created (openai-compatible)",
+        extra=log_data(provider=provider, model=chosen, base_url=kwargs["base_url"]),
+    )
+    return ChatOpenAI(**kwargs)
+
+
+async def _openai_models_probe(base_url: str, api_key: str) -> tuple[bool, str]:
+    """Quota-free readiness for OpenAI-compatible arms: GET {base}/models."""
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(
+                f"{(base_url or '').rstrip('/')}/models",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+    except Exception as exc:  # noqa: BLE001 - reported, never raised
+        return False, str(exc)[:200]
+    if response.status_code == 200:
+        return True, "models endpoint reachable (quota-free probe)"
+    return False, f"HTTP {response.status_code}: {response.text[:160]}"
+
+
+async def _gemini_models_probe(api_key: str) -> tuple[bool, str]:
+    """Quota-free Gemini readiness: GET /v1beta/models (key + reachability)."""
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                params={"key": api_key},
+            )
+    except Exception as exc:  # noqa: BLE001 - reported, never raised
+        return False, str(exc)[:200]
+    if response.status_code == 200:
+        return True, "models endpoint reachable (quota-free probe)"
+    return False, f"HTTP {response.status_code}: {response.text[:160]}"
+
+
 async def llm_healthcheck() -> dict[str, object]:
     """
     Tiny round-trip for ``/api/health`` (never raises; reports the failure).
@@ -365,24 +479,35 @@ async def llm_healthcheck() -> dict[str, object]:
             logger.warning("ollama chat healthcheck failed", extra=log_data(error=str(exc)[:200]))
             return {**base, "ok": False, "detail": f"generation failed: {str(exc)[:200]}"}
 
-    try:
-        model = get_chat_model(model=settings.gemini_fast_model or settings.gemini_llm_model)
-        result = await model.ainvoke("Reply with exactly: OK")
-        text = _content_to_text(getattr(result, "content", ""))
-        return {
-            "provider": provider,
-            "model": settings.gemini_llm_model,
-            "ok": bool(str(text).strip()),
-            "detail": normalize_whitespace(str(text))[:80],
-        }
-    except Exception as exc:  # noqa: BLE001 - health checks must never 500
-        logger.warning("llm healthcheck failed", extra=log_data(error=str(exc)[:200]))
+    if provider in {"nvidia", "openai"}:
+        # OpenAI-compatible arms: quota-free models-list probe (same rationale
+        # as the Gemini arm below — never spend a generation on health).
+        if provider == "nvidia":
+            api_key, base_url, model_name = settings.nvidia_api_key, settings.nvidia_base_url, settings.nvidia_model
+            key_name = "NVIDIA_API_KEY"
+        else:
+            api_key, base_url, model_name = settings.openai_api_key, settings.openai_base_url, settings.openai_model
+            key_name = "OPENAI_API_KEY"
+        if not api_key:
+            return {"provider": provider, "model": model_name, "ok": False, "detail": f"no {key_name} configured"}
+        ok, detail = await _openai_models_probe(base_url, api_key)
+        return {"provider": provider, "model": model_name, "ok": ok, "detail": detail}
+
+    # Gemini arm: probe the models endpoint instead of generating. A one-word
+    # generation every health cycle (60s cache) burns ~1,440 requests/day of
+    # the free-tier RPD quota by itself — observed exhausting the key while
+    # real chat calls then failed 429. Listing models validates key + reach
+    # without consuming generation quota.
+    api_key = _api_key()
+    if not api_key:
         return {
             "provider": provider,
             "model": settings.gemini_llm_model,
             "ok": False,
-            "detail": str(exc)[:300],
+            "detail": "no API key configured",
         }
+    ok, detail = await _gemini_models_probe(api_key)
+    return {"provider": provider, "model": settings.gemini_llm_model, "ok": ok, "detail": detail}
 
 
 def _build_ollama_model(

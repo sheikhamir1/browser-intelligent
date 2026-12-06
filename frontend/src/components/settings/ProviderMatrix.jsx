@@ -29,12 +29,14 @@ import { Cpu, Database, HardDriveDownload, RefreshCcw, Send, Server, Sparkles, T
 import { cn } from "@/lib/format.js";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
 import { Card, CardBody, CardHeader, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
-import { Field, Input, Segmented, Switch } from "@/components/ui/Forms.jsx";
-import { errorMessage, useProviders, useReindexMany, useSwitchProviders } from "@/hooks/queries.js";
+import { Field, Input, Segmented, Select, Switch } from "@/components/ui/Forms.jsx";
+import { errorMessage, useModelCatalog, useProviders, useReindexMany, useSwitchProviders } from "@/hooks/queries.js";
 
 /** The chat arm's choices, in the order a reader weighs them. */
 const CHAT_OPTIONS = [
   { value: "gemini", label: "Gemini", hint: "Hosted. Needs GOOGLE_API_KEY." },
+  { value: "nvidia", label: "NVIDIA", hint: "Hosted NIM models. Needs NVIDIA_API_KEY (build.nvidia.com)." },
+  { value: "openai", label: "OpenAI-compatible", hint: "OpenAI, Groq, OpenRouter, LM Studio… Needs an API key + base URL in .env." },
   { value: "ollama", label: "Ollama (local)", hint: "Your machine, any model you have pulled." },
   { value: "offline", label: "Offline extractive", hint: "No model at all: answers are assembled from the retrieved passages." },
 ];
@@ -54,13 +56,20 @@ const EMBEDDING_OPTIONS = [
  * leave you guessing which one you are actually on. Choosing explicitly is also what
  * makes the choice survive a key being removed from `.env`.
  */
-function seedDraft(data) {
+function seedDraft(data, currents = {}) {
   if (!data) return null;
+  const geminiResolved = currents.gemini || (data.chat?.provider === "gemini" ? (data.chat?.model ?? "") : "");
   return {
     llm: data.chat?.provider ?? "gemini",
     embedding: data.embedding?.provider ?? "gemini",
     ollamaBaseUrl: data.chat?.base_url ?? "",
     llmModel: data.chat?.model ?? "",
+    geminiModel: geminiResolved,
+    geminiCurrent: geminiResolved,
+    nvidiaModel: currents.nvidia || "",
+    nvidiaCurrent: currents.nvidia || "",
+    openaiModel: currents.openai || "",
+    openaiCurrent: currents.openai || "",
     fastModel: data.chat?.fast_model ?? "",
     embeddingModel: data.embedding?.model ?? "",
   };
@@ -101,6 +110,23 @@ export function buildPatch(data, draft) {
   const next = {};
   if (draft.llm && draft.llm !== data.chat?.provider) next.llm_provider = draft.llm;
   if (draft.embedding && draft.embedding !== data.embedding?.provider) next.embedding_provider = draft.embedding;
+  // Hosted-arm model: without this the switch could change provider but never
+  // WHICH Gemini model answers, so plain API calls kept using the .env default.
+  const geminiCurrent =
+    draft.geminiCurrent ?? (data.chat?.provider === "gemini" ? (data.chat?.model ?? "") : "");
+  if (draft.geminiModel && geminiCurrent && draft.geminiModel !== geminiCurrent) {
+    next.gemini_llm_model = draft.geminiModel;
+  }
+  const nvidiaCurrent =
+    draft.nvidiaCurrent ?? (data.chat?.provider === "nvidia" ? (data.chat?.model ?? "") : "");
+  if (draft.nvidiaModel && nvidiaCurrent && draft.nvidiaModel !== nvidiaCurrent) {
+    next.nvidia_model = draft.nvidiaModel;
+  }
+  const openaiCurrent =
+    draft.openaiCurrent ?? (data.chat?.provider === "openai" ? (data.chat?.model ?? "") : "");
+  if (draft.openaiModel && openaiCurrent && draft.openaiModel !== openaiCurrent) {
+    next.openai_model = draft.openaiModel;
+  }
   const local = draft.llm === "ollama" || draft.embedding === "ollama";
   if (local) {
     const ollama = {};
@@ -160,6 +186,7 @@ function ModelSuggestions({ models = [], value, onPick, emptyText }) {
 
 export function ProviderMatrix() {
   const providers = useProviders();
+  const catalog = useModelCatalog();
   const switchProviders = useSwitchProviders();
   const reindexMany = useReindexMany();
   const [draft, setDraft] = useState(null);
@@ -170,11 +197,32 @@ export function ProviderMatrix() {
   // Refresh the draft when the server data changes (initial load, after a switch,
   // after a probe), but never overwrite a half-typed model name: only re-seed when
   // the arms actually moved.
+  const geminiArm = catalog.data?.chat?.arms?.find((arm) => arm.provider === "gemini");
+  const nvidiaArm = catalog.data?.chat?.arms?.find((arm) => arm.provider === "nvidia");
+  const openaiArm = catalog.data?.chat?.arms?.find((arm) => arm.provider === "openai");
+  const geminiCurrent = geminiArm?.current ?? "";
+  const nvidiaCurrent = nvidiaArm?.current ?? "";
+  const openaiCurrent = openaiArm?.current ?? "";
+  const geminiOptions = [...new Set([geminiCurrent, ...(geminiArm?.options ?? []).map((o) => o.id)].filter(Boolean))];
+  const nvidiaOptions = [...new Set([nvidiaCurrent, ...(nvidiaArm?.options ?? []).map((o) => o.id)].filter(Boolean))];
+  const openaiOptions = [...new Set([openaiCurrent, ...(openaiArm?.options ?? []).map((o) => o.id)].filter(Boolean))];
   const serverSignature = data ? `${data.chat?.provider}|${data.embedding?.provider}` : "";
   useEffect(() => {
-    setDraft(seedDraft(data));
+    setDraft((previous) =>
+      previous
+        ? {
+            ...previous,
+            geminiModel: previous.geminiModel || geminiCurrent,
+            geminiCurrent: geminiCurrent || previous.geminiCurrent,
+            nvidiaModel: previous.nvidiaModel || nvidiaCurrent,
+            nvidiaCurrent: nvidiaCurrent || previous.nvidiaCurrent,
+            openaiModel: previous.openaiModel || openaiCurrent,
+            openaiCurrent: openaiCurrent || previous.openaiCurrent,
+          }
+        : seedDraft(data, { gemini: geminiCurrent, nvidia: nvidiaCurrent, openai: openaiCurrent }),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverSignature]);
+  }, [serverSignature, geminiCurrent, nvidiaCurrent, openaiCurrent]);
 
   // The request body is a *diff* against the server's current state, so Apply can
   // never send fields the user did not touch (see buildPatch).
@@ -261,12 +309,15 @@ export function ProviderMatrix() {
               <Sparkles className="size-3.5 text-muted" aria-hidden />
               Answers (chat)
             </h3>
-            <Segmented
+            <Select
               aria-label="Chat provider"
               value={draft?.llm ?? data?.chat?.provider ?? "gemini"}
-              onValueChange={(value) => setDraft((current) => ({ ...current, llm: value }))}
-              items={CHAT_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-            />
+              onChange={(event) => setDraft((current) => ({ ...current, llm: event.target.value }))}
+            >
+              {CHAT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </Select>
             <p className="text-[12px] leading-relaxed text-muted">
               {(CHAT_OPTIONS.find((option) => option.value === draft?.llm) ?? CHAT_OPTIONS[0]).hint}
             </p>
@@ -276,6 +327,61 @@ export function ProviderMatrix() {
                 No GOOGLE_API_KEY is configured on the backend, so this arm falls back to offline answers. Add the key to
                 <code className="mx-1 font-mono text-[11px]">.env</code>and restart.
               </p>
+            ) : null}
+            {draft?.llm === "gemini" ? (
+              <Field
+                label="Gemini chat model"
+                hint="Hosted by Google — nothing to install. Applies to chat answers here and to plain API calls (curl, scripts) until the backend restarts; write GEMINI_LLM_MODEL in .env to make it permanent."
+              >
+                <Select
+                  aria-label="Gemini chat model"
+                  value={draft.geminiModel ?? geminiCurrent}
+                  onChange={(event) => setDraft((current) => ({ ...current, geminiModel: event.target.value }))}
+                >
+                  {(geminiOptions.length ? geminiOptions : [geminiCurrent || data?.chat?.model || "gemini-3.1-flash-lite"]).map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
+            {draft?.llm === "nvidia" ? (
+              <Field
+                label="NVIDIA chat model"
+                hint="Live list from your NVIDIA account catalog (embeddings/guards filtered out). Default: minimaxai/minimax-m3.1-flash. Applies everywhere until restart; NVIDIA_MODEL in .env makes it permanent."
+              >
+                <Select
+                  aria-label="NVIDIA chat model"
+                  value={draft.nvidiaModel ?? nvidiaCurrent}
+                  onChange={(event) => setDraft((current) => ({ ...current, nvidiaModel: event.target.value }))}
+                >
+                  {(nvidiaOptions.length ? nvidiaOptions : [nvidiaCurrent || "minimaxai/minimax-m3.1-flash"]).map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
+            {draft?.llm === "openai" ? (
+              <Field
+                label="OpenAI-compatible chat model"
+                hint="Endpoint and key come from .env (OPENAI_BASE_URL / OPENAI_API_KEY). Applies everywhere until restart; OPENAI_MODEL in .env makes it permanent."
+              >
+                <Select
+                  aria-label="OpenAI chat model"
+                  value={draft.openaiModel ?? openaiCurrent}
+                  onChange={(event) => setDraft((current) => ({ ...current, openaiModel: event.target.value }))}
+                >
+                  {(openaiOptions.length ? openaiOptions : [openaiCurrent || "gpt-4o-mini"]).map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
+            {draft?.llm === "offline" ? (
+              <Field label="Chat model" hint="The offline arm has no model to choose — answers are assembled from retrieved passages.">
+                <Select aria-label="Chat model" value="" disabled>
+                  <option value="">No model (extractive answers)</option>
+                </Select>
+              </Field>
             ) : null}
           </section>
 
@@ -306,6 +412,26 @@ export function ProviderMatrix() {
               Current vector space: <span className="font-mono">{data?.corpus?.active_space ?? "-"}</span> · {data?.corpus?.current ?? 0} of{" "}
               {data?.corpus?.documents ?? 0} documents indexed with it.
             </p>
+            {(() => {
+              const embedding = catalog.data?.embedding;
+              const widthConflict = embedding
+                ? (embedding.options ?? []).some(
+                    (option) => option.id === embedding.current && option.width != null && option.width !== embedding.column_width,
+                  )
+                : false;
+              return widthConflict ? (
+                <p className="rounded-lg border border-[color:color-mix(in_oklab,var(--warn)_40%,transparent)] bg-[color:var(--warn-soft)]/40 px-2.5 py-2 text-[12px] leading-relaxed">
+                  The current embedding model's native width differs from the database column ({embedding.column_width}d)
+                  — documents must be re-embedded or scores lose meaning.
+                </p>
+              ) : null;
+            })()}
+            {catalog.data?.reranker?.current ? (
+              <p className="text-[11.5px] leading-relaxed text-muted">
+                Reranker: <span className="font-mono text-ink-soft">{catalog.data.reranker.current}</span> (local
+                cross-encoder, set by RERANKER_MODEL_PATH in .env)
+              </p>
+            ) : null}
           </section>
         </div>
 

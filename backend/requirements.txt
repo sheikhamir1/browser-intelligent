@@ -44,6 +44,8 @@ langchain-ollama==1.1.0
 ollama==0.6.3                     # HTTP client langchain-ollama drives (pinned, as google-genai is)
 langchain-google-genai==4.4.0
 google-genai==2.25.0
+# Multi-provider chat arms (NVIDIA NIM + generic OpenAI-compatible), via LangChain.
+langchain-openai==1.8.7
 
 # --- Resilience / performance ------------------------------------------------
 tenacity==9.1.4                   # typed retry/backoff for provider calls

@@ -36,8 +36,8 @@ import { Kbd } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { Term } from "@/components/common/Term.jsx";
 import { OverrideControls } from "@/components/settings/OverrideControls.jsx";
-import { ModelPicker } from "@/components/settings/ModelPicker.jsx";
 import { EnvSecurityCard, NeverSaveCard, SampleDataCard } from "@/components/settings/SecurityCards.jsx";
+import { ApiSnippetsCard, WebhooksCard } from "@/components/settings/DevCards.jsx";
 import { ProviderMatrix } from "@/components/settings/ProviderMatrix.jsx";
 import { WhereSettingsLive } from "@/components/settings/WhereSettingsLive.jsx";
 import { useConfig, errorMessage } from "@/hooks/queries.js";
@@ -383,10 +383,6 @@ export function SettingsPage() {
                 only server setting the UI can change without editing files. */}
             <ProviderMatrix />
 
-            {/* Per-request chat model, plus the honest picture of the embedding and
-                reranker options the backend offers. */}
-            <ModelPicker />
-
             <Card>
               <CardHeader
                 title="Server defaults"
@@ -443,6 +439,10 @@ export function SettingsPage() {
             <NeverSaveCard />
 
             <SampleDataCard />
+
+            <WebhooksCard />
+
+            <ApiSnippetsCard />
 
             <Card>
               <CardHeader

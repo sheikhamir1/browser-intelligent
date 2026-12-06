@@ -4,7 +4,7 @@ from app.models.audit import AuditEvent
 from app.models.conversation import Conversation, ConversationStatus, Message, MessageRole, MessageStatus
 from app.models.document import Document, DocumentChunk, IngestionStatus
 from app.models.ingestion_job import IngestionJob, JobStatus
-from app.models.organization import Collection, DocumentCollection, NeverSaveRule, SavedView
+from app.models.organization import Collection, DocumentCollection, NeverSaveRule, SavedView, WebhookSubscription
 
 __all__ = [
     "AuditEvent",
@@ -22,4 +22,5 @@ __all__ = [
     "MessageStatus",
     "NeverSaveRule",
     "SavedView",
+    "WebhookSubscription",
 ]

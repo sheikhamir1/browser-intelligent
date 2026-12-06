@@ -384,6 +384,12 @@ class OllamaEmbeddingsProvider(EmbeddingProvider):
         self._batch_size = max(1, min(settings.embedding_batch_size, self.MAX_BATCH))
         self._max_retries = settings.embedding_max_retries
         self._semaphore = asyncio.Semaphore(max(1, settings.embedding_max_concurrency))
+        # Priority lane for single-query embeds (chat/search): during a bulk
+        # import the batch semaphore queue can hold hundreds of waiting tasks,
+        # and a user's question queued behind ALL of them (observed: >240s
+        # chat hang). Queries get their own 1-wide lane; Ollama serializes
+        # server-side anyway, so a query arriving mid-batch waits one batch.
+        self._query_semaphore = asyncio.Semaphore(1)
         self._bound_loop: asyncio.AbstractEventLoop | None = None
         self._client: Any = None
         # Same trick as the Gemini arm: query vectors are re-used across repeated
@@ -436,7 +442,10 @@ class OllamaEmbeddingsProvider(EmbeddingProvider):
         if cached is not None:
             return cached  # type: ignore[return-value]
         query_prefix = self._prefixes[1] if self._prefixes else ""
-        vectors = await self._embed_batch([f"{query_prefix}{text}" if query_prefix else text])
+        vectors = await self._embed_batch(
+            [f"{query_prefix}{text}" if query_prefix else text],
+            semaphore=self._query_semaphore,
+        )
         vector = vectors[0]
         self._query_cache[key] = vector
         return vector
@@ -499,6 +508,10 @@ class OllamaEmbeddingsProvider(EmbeddingProvider):
         loop = asyncio.get_running_loop()
         if self._bound_loop is loop and self._client is not None:
             return
+        if self._bound_loop is not None and self._bound_loop is not loop:
+            # Semaphores are loop-bound once contended; recreate for the new loop.
+            self._semaphore = asyncio.Semaphore(max(1, settings.embedding_max_concurrency))
+            self._query_semaphore = asyncio.Semaphore(1)
         _, OllamaEmbeddings = self._support.load_langchain_ollama()
         kwargs: dict[str, Any] = {
             "model": self.model,
@@ -521,9 +534,9 @@ class OllamaEmbeddingsProvider(EmbeddingProvider):
         self._client = OllamaEmbeddings(**kwargs)
         self._bound_loop = loop
 
-    async def _embed_batch(self, texts: list[str]) -> list[list[float]]:
+    async def _embed_batch(self, texts: list[str], *, semaphore: asyncio.Semaphore | None = None) -> list[list[float]]:
         self._ensure_loop()
-        async with self._semaphore:
+        async with semaphore or self._semaphore:
 
             async def attempt() -> list[list[float]]:
                 return await self._client.aembed_documents(list(texts))

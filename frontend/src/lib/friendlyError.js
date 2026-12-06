@@ -20,6 +20,10 @@ const RULES = [
     fix: "The request took too long. If embeddings are slow, check Ollama is running; otherwise wait and retry.",
   },
   {
+    match: /503|unavailable|high demand|server is busy|temporarily busy/i,
+    fix: "The AI server is temporarily busy — wait a few seconds and try again.",
+  },
+  {
     match: /429|rate.?limit|quota|resource.?exhausted/i,
     fix: "The AI provider is rate-limiting right now. Wait a minute and try again.",
   },

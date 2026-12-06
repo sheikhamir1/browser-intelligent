@@ -152,7 +152,7 @@ class Settings(BaseSettings):
     #: Chat model used for answers and query rewriting.
     #: This is the *current* choice; `gemini_llm_models` below is the list the
     #: UI offers. Any model name the API accepts works even if unlisted.
-    gemini_llm_model: str = "gemini-3.1-flash-lite"
+    gemini_llm_model: str = "gemini-3.5-flash-lite"
     #: Chat models offered in Settings for this arm (comma-separated in the env).
     #: 3.1 Flash-Lite is the fallback when 3.5 Flash-Lite is capacity-limited (503).
     gemini_llm_models: Annotated[list[str], NoDecode] = [
@@ -164,10 +164,31 @@ class Settings(BaseSettings):
     #: Embedding models offered in Settings for this arm. Widths differ per model,
     #: so choosing a different width forces a re-index (the UI says so).
     gemini_embedding_models: Annotated[list[str], NoDecode] = ["gemini-embedding-001", "text-embedding-004"]
+    # ------------------------------------------------- NVIDIA / OpenAI-compatible ---
+    #: NVIDIA NIM cloud chat arm (OpenAI-compatible endpoint). Free-tier keys
+    #: come from build.nvidia.com; each model has its own rate limits.
+    nvidia_api_key: str = ""
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    #: Default NIM chat model. The catalog normally lists whatever the key can
+    #: actually call (live /models fetch); this is the fallback + initial pick.
+    nvidia_model: str = "minimaxai/minimax-m3.1-flash"
+    nvidia_chat_models: Annotated[list[str], NoDecode] = [
+        "google/gemma-3-4b-it",
+        "google/gemma-3-12b-it",
+        "minimaxai/minimax-m3.1-flash",
+        "moonshotai/kimi-k3.1-pro",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+    ]
+    #: Generic OpenAI-compatible chat arm (OpenAI itself, Groq, OpenRouter,
+    #: LM Studio, …) — same client, your choice of base URL.
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+    openai_chat_models: Annotated[list[str], NoDecode] = ["gpt-4o-mini", "gpt-4o"]
     #: Cheaper/faster model used for background steps (query condensation,
     #: titles, follow-up suggestions). Use an alias like ``gemini-flash-lite-latest``
     #: to avoid retired point releases; set to "" to reuse ``gemini_llm_model``.
-    gemini_fast_model: str = "gemini-3.1-flash-lite"
+    gemini_fast_model: str = "gemini-3.5-flash-lite"
     llm_temperature: float = 0.2
     llm_max_tokens: int = 2048
     llm_top_p: float = 0.95
@@ -361,6 +382,8 @@ class Settings(BaseSettings):
             "auto",
             "gemini",
             "google",
+            "nvidia",
+            "openai",
             "ollama",
             "offline",
             "local",
@@ -369,7 +392,9 @@ class Settings(BaseSettings):
             "off",
             "none",
         }:
-            raise ValueError("llm_provider must be one of: gemini, ollama, offline (or empty for auto)")
+            raise ValueError(
+                "llm_provider must be one of: gemini, nvidia, openai, ollama, offline (or empty for auto)"
+            )
         return v
 
     @field_validator("embedding_provider")
@@ -585,17 +610,29 @@ class Settings(BaseSettings):
         return self.ollama_embedding_base_url or self.ollama_base_url
 
     def resolved_llm_provider(self) -> str:
-        """``gemini`` | ``ollama`` | ``offline`` after applying the auto rule."""
+        """``gemini`` | ``nvidia`` | ``openai`` | ``ollama`` | ``offline`` after the auto rule."""
         explicit = self.llm_provider
         if explicit in {"gemini", "google"}:
             return "gemini"
+        if explicit == "nvidia":
+            return "nvidia"
+        if explicit == "openai":
+            return "openai"
         if explicit == "ollama":
             return "ollama"
         # 'local'/'mock'/'echo' are historic aliases for the keyless arm; 'off'/'none'
         # are accepted so a stray value behaves like the documented offline mode.
         if explicit in {"offline", "local", "mock", "echo", "off", "none"}:
             return "offline"
-        return "gemini" if self.google_api_key else "offline"
+        # auto: first keyed cloud arm wins (Gemini's existing behaviour is preserved),
+        # then NVIDIA, then generic OpenAI-compatible, else offline.
+        if self.google_api_key:
+            return "gemini"
+        if self.nvidia_api_key:
+            return "nvidia"
+        if self.openai_api_key:
+            return "openai"
+        return "offline"
 
     def resolved_embedding_provider(self) -> str:
         """``gemini`` | ``ollama`` | ``local`` after applying the auto rule."""
@@ -651,7 +688,14 @@ class Settings(BaseSettings):
     def masked(self) -> dict[str, object]:
         """Settings dict safe to log or expose via ``/api/config`` (no secrets)."""
         data = self.model_dump()
-        for key in ("google_api_key", "embedding_api_key", "postgres_password", "database_url"):
+        for key in (
+            "google_api_key",
+            "embedding_api_key",
+            "nvidia_api_key",
+            "openai_api_key",
+            "postgres_password",
+            "database_url",
+        ):
             value = data.get(key)
             data[key] = "***set***" if value else "***unset***"
         return data

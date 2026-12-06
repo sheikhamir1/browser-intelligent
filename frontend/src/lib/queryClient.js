@@ -47,6 +47,8 @@ export const queryKeys = {
   envCheck: ["security", "env-check"],
   /** F-USR-06 sample dataset status. */
   sample: ["sample"],
+  /** F-DEV-07 webhook subscriptions. */
+  webhooks: ["webhooks"],
   conversations: (params) => ["conversations", "list", params ?? {}],
   conversation: (id) => ["conversations", "detail", id],
   messages: (id) => ["conversations", "messages", id],

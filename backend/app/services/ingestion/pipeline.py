@@ -241,7 +241,6 @@ def prepare_document(
         # Honest at-rest state until a worker picks the job up: queued (the
         # worker gate flips job+document to running/processing when it starts).
         document_repo.set_status(session, document.id, IngestionStatus.QUEUED.value)
-
     logger.info(
         "document prepared",
         extra=log_data(
@@ -251,6 +250,21 @@ def prepare_document(
             words=sum(c.token_estimate for c in chunks) // 2,
             ms=round((time.perf_counter() - started) * 1000, 1),
         ),
+    )
+    # F-DEV-07: notify subscribers (daemon threads inside fire_event — never
+    # blocks the save; titles/urls/counts only, no body content).
+    from app.services import webhooks as webhook_service
+
+    webhook_service.fire_event(
+        "document.saved",
+        {
+            "document_id": document_id,
+            "job_id": job_id,
+            "title": derived_title,
+            "url": url,
+            "source": source,
+            "chunks": len(chunks),
+        },
     )
     return PreparedDocument(
         document_id=document_id,
@@ -471,6 +485,20 @@ async def run_embedding_job(job_id: str, document_id: str) -> dict[str, Any]:
     logger.info(
         "embedding job finished",
         extra=log_data(job_id=job_id, status=status, embedded=embedded, failed=len(failed), ms=duration),
+    )
+    # F-DEV-07: notify subscribers (fire-and-forget threads inside).
+    from app.services import webhooks as webhook_service
+
+    webhook_service.fire_event(
+        "embedding.completed" if status in ("completed", "partial") else "embedding.failed",
+        {
+            "document_id": document_id,
+            "job_id": job_id,
+            "status": status,
+            "embedded": embedded,
+            "failed": len(failed),
+            "duration_ms": duration,
+        },
     )
     return {"status": status, "embedded": embedded, "failed": len(failed), "duration_ms": duration}
 

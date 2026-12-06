@@ -61,6 +61,7 @@ describe("friendly errors (F-USR-07)", () => {
   it("adds a fix line for known actionable failures", () => {
     expect(friendlyFix("Failed to fetch")).toMatch(/backend is running/);
     expect(friendlyFix("Request failed with status 429")).toMatch(/rate-limiting/);
+    expect(friendlyFix("503 UNAVAILABLE: model is experiencing high demand")).toMatch(/temporarily busy/);
     expect(friendlyFix("GOOGLE_API_KEY is not set")).toMatch(/\.env/);
     expect(friendlyFix("Connection refused to Ollama at 11434")).toMatch(/Start Ollama/);
     expect(friendlyFix("Something entirely unexpected")).toBeNull();

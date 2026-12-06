@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 #: ``auto`` (and the empty string, which is what ``.env`` uses for "unset") restores
 #: the documented rule: gemini when a key exists, otherwise the keyless arm.
-LLMChoice = Literal["auto", "gemini", "ollama", "offline", ""]
+LLMChoice = Literal["auto", "gemini", "nvidia", "openai", "ollama", "offline", ""]
 EmbeddingChoice = Literal["auto", "gemini", "ollama", "local", ""]
 
 
@@ -74,6 +74,23 @@ class ProviderPatchRequest(BaseModel):
     llm_provider: LLMChoice | None = None
     embedding_provider: EmbeddingChoice | None = None
     ollama: OllamaPatch | None = None
+    #: Hosted-arm chat model (e.g. "gemini-3.5-flash-lite"). Without this field
+    #: the switch could change provider but never WHICH Gemini model answers,
+    #: so plain API calls (no per-request model) kept using the .env default
+    #: even after the user "switched" in Settings.
+    gemini_llm_model: str | None = Field(default=None, max_length=200)
+    #: Background-step model (routing, titles, rewrites). "" means reuse the chat model.
+    gemini_fast_model: str | None = Field(default=None, max_length=200)
+    #: Hosted-arm chat models for the nvidia / openai arms (same rationale as
+    #: gemini_llm_model: without these the switch could change provider but
+    #: never which model answers on that arm).
+    nvidia_model: str | None = Field(default=None, max_length=300)
+    openai_model: str | None = Field(default=None, max_length=300)
+
+    @field_validator("gemini_llm_model", "gemini_fast_model", "nvidia_model", "openai_model")
+    @classmethod
+    def _trim_gemini_models(cls, v: str | None) -> str | None:
+        return v.strip() if isinstance(v, str) else v
 
     def to_settings_patch(self) -> dict[str, object]:
         """Flatten onto settings keys; the router validates the result as real settings."""
@@ -82,6 +99,14 @@ class ProviderPatchRequest(BaseModel):
             patch["llm_provider"] = self.llm_provider
         if self.embedding_provider is not None:
             patch["embedding_provider"] = self.embedding_provider
+        if self.gemini_llm_model:
+            patch["gemini_llm_model"] = self.gemini_llm_model
+        if self.gemini_fast_model is not None:
+            patch["gemini_fast_model"] = self.gemini_fast_model
+        if self.nvidia_model:
+            patch["nvidia_model"] = self.nvidia_model
+        if self.openai_model:
+            patch["openai_model"] = self.openai_model
         for name, value in (self.ollama.model_dump(exclude_none=True) if self.ollama else {}).items():
             patch[f"ollama_{name}"] = value
         return patch

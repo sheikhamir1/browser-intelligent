@@ -21,15 +21,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncIterator, Sequence
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel, Field
-from typing import Literal
 
 from app.core.logging import get_logger, log_data
+from app.core.retry import await_with_retry, is_retryable, suggested_wait
 from app.services.providers.llm import get_chat_model
 from app.services.rag import prompts
 
@@ -222,6 +222,47 @@ def build_streaming_direct_chain(model: BaseChatModel | None = None) -> Runnable
 # --------------------------------------------------------------------------- #
 
 
+async def _stream_with_retry(factory, *, what: str):
+    """
+    Yield pieces from ``factory()`` (a fresh async iterator per attempt),
+    retrying failures that happen *before the first piece* — a rate-limit or
+    503 spike at stream start is worth a backoff + restart, while a mid-stream
+    failure keeps the partial answer the caller already collected.
+
+    Before each retry sleep it yields ``{"retrying": attempt, "wait_s": …}``
+    so the caller can tell the user "server busy — retrying…" instead of
+    leaving a silent, apparently hung bubble.
+    """
+    import asyncio
+
+    attempt = 0
+    while True:
+        attempt += 1
+        yielded = False
+        try:
+            async for piece in factory():
+                yielded = True
+                yield piece
+            return
+        except Exception as exc:  # classified below
+            if yielded or not is_retryable(exc) or attempt >= 3:
+                raise
+            wait = suggested_wait(exc)
+            if wait is not None and wait > 120:
+                # Daily-quota scale wait: retrying now cannot succeed — fail
+                # fast with the clear rate-limit message instead.
+                raise
+            if wait is None:
+                wait = min(20.0, 2.0 * (2 ** (attempt - 1)))
+            wait = min(max(wait, 0.5), 20.0)
+            logger.warning(
+                f"{what} busy before first token (attempt {attempt}/3); retrying in {wait:.1f}s",
+                extra=log_data(attempt=attempt, retry_in_s=round(wait, 2), error=type(exc).__name__, message=str(exc)[:240]),
+            )
+            yield {"retrying": attempt, "wait_s": round(wait, 1)}
+            await asyncio.sleep(wait)
+
+
 async def answer_question(
     *,
     question: str,
@@ -246,13 +287,21 @@ async def answer_question(
     chat = model or get_chat_model(**(model_settings or {}))
     chain = build_answer_chain(model=chat, with_history=bool(history))
     started = time.perf_counter()
-    raw = await chain.ainvoke(
-        {
-            "question": question,
-            "context": context,
-            "system_prompt": system_prompt or prompts.DEFAULT_SYSTEM_PROMPT,
-            "history": list(history or []),
-        }
+    payload = {
+        "question": question,
+        "context": context,
+        "system_prompt": system_prompt or prompts.DEFAULT_SYSTEM_PROMPT,
+        "history": list(history or []),
+    }
+    # Provider rate limits / 503 spikes are transient: retry with backoff
+    # instead of failing the answer on the first busy response.
+    raw = await await_with_retry(
+        lambda: chain.ainvoke(payload),
+        attempts=3,
+        what="chat generation",
+        base_delay=2.0,
+        max_delay=20.0,
+        max_suggested_wait_s=120.0,
     )
     latency = (time.perf_counter() - started) * 1000
     answer = normalise_citations(raw, source_count)
@@ -269,9 +318,9 @@ async def stream_answer(
     source_count: int = 0,
     model: BaseChatModel | None = None,
     model_settings: dict[str, Any] | None = None,
-) -> AsyncIterator[str]:
+) -> AsyncIterator[Any]:
     """
-    Yield answer fragments as they arrive.
+    Yield answer fragments as they arrive (str pieces; dicts are retry notices).
 
     Citations are *not* rewritten mid-stream (that would flicker); the caller
     normalises the concatenated text once at the end and the UI re-renders.
@@ -281,23 +330,27 @@ async def stream_answer(
         return
     chat = model or get_chat_model(streaming=True, **(model_settings or {}))
     chain = build_streaming_answer_chain(model=chat, with_history=bool(history))
-    first = True
-    async for piece in chain.astream(
-        {
-            "question": question,
-            "context": context,
-            "system_prompt": system_prompt or prompts.DEFAULT_SYSTEM_PROMPT,
-            "history": list(history or []),
-        }
-    ):
-        piece = piece if isinstance(piece, str) else _chunk_text(piece)
-        if not piece:
-            continue
-        if first:
-            piece = _strip_leading_filler(piece)
-            first = False
-        if piece:
-            yield piece
+    payload = {
+        "question": question,
+        "context": context,
+        "system_prompt": system_prompt or prompts.DEFAULT_SYSTEM_PROMPT,
+        "history": list(history or []),
+    }
+
+    async def _pieces():
+        first = True
+        async for piece in chain.astream(payload):
+            piece = piece if isinstance(piece, str) else _chunk_text(piece)
+            if not piece:
+                continue
+            if first:
+                piece = _strip_leading_filler(piece)
+                first = False
+            if piece:
+                yield piece
+
+    async for item in _stream_with_retry(_pieces, what="chat generation"):
+        yield item
 
 
 def _normalise_route(text: str) -> str:
@@ -361,12 +414,18 @@ async def answer_direct(
     chat = model or get_chat_model(**(model_settings or {}))
     chain = build_direct_chain(model=chat)
     started = time.perf_counter()
-    raw = await chain.ainvoke(
-        {
-            "question": question,
-            "system_prompt": system_prompt or prompts.DIRECT_SYSTEM_PROMPT,
-            "history": list(history or []),
-        }
+    payload = {
+        "question": question,
+        "system_prompt": system_prompt or prompts.DIRECT_SYSTEM_PROMPT,
+        "history": list(history or []),
+    }
+    raw = await await_with_retry(
+        lambda: chain.ainvoke(payload),
+        attempts=3,
+        what="direct chat generation",
+        base_delay=2.0,
+        max_delay=20.0,
+        max_suggested_wait_s=120.0,
     )
     latency = (time.perf_counter() - started) * 1000
     return raw, latency
@@ -379,26 +438,30 @@ async def stream_direct(
     history: Sequence[Any] | None = None,
     model: BaseChatModel | None = None,
     model_settings: dict[str, Any] | None = None,
-) -> AsyncIterator[str]:
-    """Yield a direct (non-grounded) answer token by token."""
+) -> AsyncIterator[Any]:
+    """Yield a direct (non-grounded) answer token by token (str pieces; dicts are retry notices)."""
     chat = model or get_chat_model(streaming=True, **(model_settings or {}))
     chain = build_streaming_direct_chain(model=chat)
-    first = True
-    async for piece in chain.astream(
-        {
-            "question": question,
-            "system_prompt": system_prompt or prompts.DIRECT_SYSTEM_PROMPT,
-            "history": list(history or []),
-        }
-    ):
-        piece = piece if isinstance(piece, str) else _chunk_text(piece)
-        if not piece:
-            continue
-        if first:
-            piece = _strip_leading_filler(piece)
-            first = False
-        if piece:
-            yield piece
+    payload = {
+        "question": question,
+        "system_prompt": system_prompt or prompts.DIRECT_SYSTEM_PROMPT,
+        "history": list(history or []),
+    }
+
+    async def _pieces():
+        first = True
+        async for piece in chain.astream(payload):
+            piece = piece if isinstance(piece, str) else _chunk_text(piece)
+            if not piece:
+                continue
+            if first:
+                piece = _strip_leading_filler(piece)
+                first = False
+            if piece:
+                yield piece
+
+    async for item in _stream_with_retry(_pieces, what="direct chat generation"):
+        yield item
 
 
 async def condense_query(

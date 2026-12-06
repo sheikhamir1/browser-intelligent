@@ -61,6 +61,20 @@ def _chat_description() -> dict[str, Any]:
         return ollama_support.describe("chat")
     if provider == "offline":
         return {"provider": "offline", "model": "extractive", "api_key_configured": False}
+    if provider == "nvidia":
+        return {
+            "provider": "nvidia",
+            "model": settings.nvidia_model,
+            "fast_model": settings.nvidia_model,
+            "api_key_configured": bool(settings.nvidia_api_key),
+        }
+    if provider == "openai":
+        return {
+            "provider": "openai",
+            "model": settings.openai_model,
+            "fast_model": settings.openai_model,
+            "api_key_configured": bool(settings.openai_api_key),
+        }
     return {
         "provider": "gemini",
         "model": settings.gemini_llm_model,
@@ -353,9 +367,77 @@ def cached_probe_invalidate() -> None:
     health_router.clear_probe_cache()
 
 
+#: Model catalog
 # --------------------------------------------------------------------------- #
-# Model catalog
-# --------------------------------------------------------------------------- #
+
+#: Substrings that mark a NIM model as NOT a chat model (embeddings, guards,
+#: safety classifiers, vision detectors, translation, …) — filtered out of the
+#: chat dropdown by ``nvidia_chat_model_ids``.
+_NVIDIA_MODELS_TTL = 300.0
+_nvidia_models_cache: tuple[float, list[str]] = (0.0, [])
+
+
+def nvidia_chat_model_ids(payload: dict) -> list[str]:
+    """Chat-capable ids from a NIM ``GET /models`` payload (order preserved).
+
+    NIM's catalog mixes embeddings, safety guards, vision detectors and
+    translation models in with chat models; offering those in a chat dropdown
+    would just produce 404s at answer time, so they are filtered out here.
+    """
+    excluded = (
+        "embed",
+        "rerank",
+        "retriev",
+        "safety",
+        "guard",
+        "pii",
+        "detector",
+        "video",
+        "clip",
+        "translate",
+        "calibration",
+        "decider",
+    )
+    ids: list[str] = []
+    for entry in payload.get("data") or []:
+        model_id = str(entry.get("id") or "")
+        if not model_id:
+            continue
+        lowered = model_id.lower()
+        if any(token in lowered for token in excluded):
+            continue
+        ids.append(model_id)
+    return ids
+
+
+async def _fetch_nvidia_chat_models() -> list[str]:
+    """Live NIM chat-model list (cached 5 min); settings list when unavailable."""
+    global _nvidia_models_cache
+    import time
+
+    import httpx
+
+    fallback = list(dict.fromkeys([settings.nvidia_model, *(settings.nvidia_chat_models or [])]))
+    if not settings.nvidia_api_key:
+        return fallback
+    cached_at, cached = _nvidia_models_cache
+    if cached and time.monotonic() - cached_at < _NVIDIA_MODELS_TTL:
+        return cached
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            response = await client.get(
+                f"{settings.nvidia_base_url.rstrip('/')}/models",
+                headers={"Authorization": f"Bearer {settings.nvidia_api_key}"},
+            )
+        if response.status_code != 200:
+            return fallback
+        ids = nvidia_chat_model_ids(response.json())
+    except Exception:  # noqa: BLE001 - catalog must never fail because NIM is down
+        return fallback
+    if ids:
+        _nvidia_models_cache = (time.monotonic(), ids)
+        return ids
+    return fallback
 
 #: Native output widths of the embedding models the README documents. The *effective*
 #: column width is settings.embedding_dimension, which the operator sets to match the
@@ -392,12 +474,21 @@ async def get_model_catalog(probe: bool = Query(False, description="Ping the Oll
     UI can mark uninstalled options instead of failing on first use.
     """
     chat_provider = resolve_provider()
+    # Live NVIDIA catalog (cached): what the configured key can actually call,
+    # so the dropdown never offers a model NIM doesn't serve for this account.
+    nvidia_live_models = await _fetch_nvidia_chat_models()
     if chat_provider == "ollama":
         chat_current = settings.ollama_llm_model
         chat_options = list(dict.fromkeys(settings.ollama_llm_models or [chat_current]))
     elif chat_provider == "gemini":
         chat_current = settings.gemini_llm_model
         chat_options = list(dict.fromkeys(settings.gemini_llm_models or [chat_current]))
+    elif chat_provider == "nvidia":
+        chat_current = settings.nvidia_model
+        chat_options = list(dict.fromkeys([chat_current, *nvidia_live_models]))
+    elif chat_provider == "openai":
+        chat_current = settings.openai_model
+        chat_options = list(dict.fromkeys([chat_current, *(settings.openai_chat_models or [])]))
     else:
         chat_current = "extractive-offline"
         chat_options = [chat_current]
@@ -432,7 +523,12 @@ async def get_model_catalog(probe: bool = Query(False, description="Ping the Oll
             return None
         return ollama_support.model_is_installed(ollama_probe, name)
 
-    def with_install(options: list[str]) -> list[dict]:
+    def with_install(options: list[str], provider: str) -> list[dict]:
+        # "Installed" is an Ollama-daemon concept. Hosted/local-ext jargon applied
+        # to Gemini options stamped every cloud model "(not installed)" in the
+        # picker — meaningless and alarming. Hosted arms: installed=None (n/a).
+        if provider != "ollama":
+            return [{"id": name, "installed": None} for name in options if name]
         return [
             {"id": name, "installed": (True if not installed else name in installed)}
             for name in options
@@ -457,6 +553,32 @@ async def get_model_catalog(probe: bool = Query(False, description="Ping the Oll
             "options": [{"id": name} for name in gemini_models if name],
             "available": gemini_armed,
             "unavailable_reason": None if gemini_armed else "No GOOGLE_API_KEY is configured on the backend.",
+        },
+        {
+            "provider": "nvidia",
+            "label": "NVIDIA (cloud)",
+            "hint": "NVIDIA NIM models over an OpenAI-compatible endpoint. Needs a NVIDIA_API_KEY (build.nvidia.com).",
+            "active": chat_provider == "nvidia",
+            "per_request": True,
+            "current": settings.nvidia_model,
+            "options": [{"id": name} for name in nvidia_live_models if name],
+            "available": bool(settings.nvidia_api_key),
+            "unavailable_reason": None if settings.nvidia_api_key else "No NVIDIA_API_KEY is configured on the backend.",
+        },
+        {
+            "provider": "openai",
+            "label": "OpenAI-compatible (cloud)",
+            "hint": "Any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, LM Studio…). Needs an API key.",
+            "active": chat_provider == "openai",
+            "per_request": True,
+            "current": settings.openai_model,
+            "options": [
+                {"id": name}
+                for name in dict.fromkeys([settings.openai_model, *(settings.openai_chat_models or [])])
+                if name
+            ],
+            "available": bool(settings.openai_api_key),
+            "unavailable_reason": None if settings.openai_api_key else "No OPENAI_API_KEY is configured on the backend.",
         },
         {
             "provider": "ollama",
@@ -491,7 +613,7 @@ async def get_model_catalog(probe: bool = Query(False, description="Ping the Oll
         "chat": {
             "provider": chat_provider,
             "current": chat_current,
-            "options": with_install(chat_options),
+            "options": with_install(chat_options, chat_provider),
             # The picker sends this per request, so switching never restarts the API.
             "selectable_per_request": chat_provider in {"ollama", "gemini"},
             # The full, engine-independent catalog the chat picker renders.

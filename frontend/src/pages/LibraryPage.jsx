@@ -980,16 +980,21 @@ export function LibraryPage() {
                     {total > 0 ? ` · page ${currentPage}/${pages}` : ""}
                   </span>
                   <div className="flex items-center gap-1">
-                    <Button size="sm" variant="ghost" disabled={store.offset === 0} onClick={() => store.setPaging(store.limit, store.offset - store.limit)} icon={<ChevronLeft className="size-3.5" />}>
+                    <Button size="sm" variant="ghost" className="shrink-0 whitespace-nowrap" disabled={store.offset === 0} onClick={() => store.setPaging(store.limit, store.offset - store.limit)} icon={<ChevronLeft className="size-3.5" />}>
                       Previous
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
+                      className="shrink-0 whitespace-nowrap"
                       disabled={store.offset + store.limit >= total}
                       onClick={() => store.setPaging(store.limit, store.offset + store.limit)}
                     >
-                      Next <ChevronRight className="size-3.5" />
+                      {/* Inline-flex wrapper: a raw SVG child would render as
+                          display:block (preflight) and drop under the label. */}
+                      <span className="inline-flex items-center gap-1">
+                        Next <ChevronRight className="size-3.5 shrink-0" />
+                      </span>
                     </Button>
                   </div>
                 </div>

@@ -22,7 +22,13 @@ import { Select } from "@/components/ui/Forms.jsx";
 import { useConfig, useModelCatalog } from "@/hooks/queries.js";
 import { useSettings } from "@/store/settingsStore.js";
 
-const PROVIDER_LABEL = { gemini: "Gemini", ollama: "Ollama", offline: "Offline" };
+const PROVIDER_LABEL = {
+  gemini: "Gemini",
+  nvidia: "NVIDIA",
+  openai: "OpenAI-compatible",
+  ollama: "Ollama",
+  offline: "Offline",
+};
 const label = (provider) => PROVIDER_LABEL[provider] ?? provider ?? "";
 
 const selectClass = "h-7 w-[9.5rem] text-[12px]";
