@@ -547,17 +547,17 @@ Everything else is normal product improvement.
 
 - [ ] **F-USR-01 — Guided first-run** ("Save your first page" → "Ask your first question").
       **P1 · M · Phase 1.**
-- [ ] **F-USR-02 — Human-readable job status** (Queued → Reading → Embedding → Ready/Failed
+- [x] **F-USR-02 — Human-readable job status** (Queued → Reading → Embedding → Ready/Failed
       with plain-language retry). **P1 · M · Phase 1.**
-- [ ] **F-USR-03 — Glossary / help tooltips** ("What is an embedding? Why re-index?").
+- [x] **F-USR-03 — Glossary / help tooltips** ("What is an embedding? Why re-index?").
       **P2 · S · Phase 1.**
 - [x] **F-USR-04 — One-click "Re-index everything" with progress** (ties to `U-DATA-05`).
       *Done 2026-12-05 via U-DATA-05/U-ING-05.* **P1 · M · Phase 1.**
-- [ ] **F-USR-05 — Import browser bookmarks / exported HTML.** **P1 · M · Phase 2.**
-- [ ] **F-USR-06 — Sample/demo dataset** so the empty app isn't confusing. **P1 · S · Phase 1.**
-- [ ] **F-USR-07 — Friendly error messages** with a "how to fix" line. **P1 · M · Phase 1.**
-- [ ] **F-USR-08 — Finish-notification for large imports** (local toast). **P2 · S · Phase 2.**
-- [ ] **F-USR-09 — Clear "offline vs online (Gemini)" indicator** in the header.
+- [x] **F-USR-05 — Import browser bookmarks / exported HTML.** **P1 · M · Phase 2.**
+- [x] **F-USR-06 — Sample/demo dataset** so the empty app isn't confusing. **P1 · S · Phase 1.**
+- [x] **F-USR-07 — Friendly error messages** with a "how to fix" line. **P1 · M · Phase 1.**
+- [x] **F-USR-08 — Finish-notification for large imports** (local toast). **P2 · S · Phase 2.**
+- [x] **F-USR-09 — Clear "offline vs online (Gemini)" indicator** in the header.
       **P2 · S · Phase 2.**
 
 ## B4. Developer / power user (local)
@@ -586,7 +586,8 @@ Everything else is normal product improvement.
 - [ ] **F-PLAT-05 — Optional local voice input** (Whisper/local STT) in the chat box.
       **P3 · L · Phase 3.**
 - [ ] **F-PLAT-06 — Optional durable job queue** (DB-backed or Redis/ARQ) for very large
-      imports. **P3 · L · Phase 3.**
+      imports. **P3 · L · Phase 3.** DROPPED 2026-12-06 (user decision: in-process jobs are
+      sufficient for this local deployment).
 
 ---
 

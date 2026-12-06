@@ -54,7 +54,7 @@ describe("JobProgress", () => {
   it("shows counters, status and an ETA while running", () => {
     render({ status: "running", progress: { total: 10, embedded: 4, failed: 0, percent: 40, eta_seconds: 25 } });
     expect(screen.getByText("4/10 chunks embedded")).toBeInTheDocument();
-    expect(screen.getByText("running")).toBeInTheDocument();
+    expect(screen.getByText("Reading")).toBeInTheDocument();
     expect(screen.getByText(/~25\.0 s left/)).toBeInTheDocument();
   });
 

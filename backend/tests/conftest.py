@@ -124,6 +124,13 @@ os.environ.update(
 os.environ.setdefault("EMBEDDING_PROVIDER", "local")
 os.environ.setdefault("LLM_PROVIDER", "offline")
 os.environ.setdefault("POSTGRES_DB", "browser_intelligence_test")
+# Hard guard: tests truncate aggressively, so they must NEVER run against the
+# real (production/personal) database, even if the shell exports its name.
+if not os.environ["POSTGRES_DB"].endswith("_test"):
+    raise RuntimeError(
+        f"Refusing to run tests against database {os.environ['POSTGRES_DB']!r}: "
+        "test runs require a *_test database (e.g. browser_intelligence_test)."
+    )
 os.environ.setdefault("POSTGRES_HOST", _env_value("host", "POSTGRES_HOST", "localhost"))
 os.environ.setdefault("POSTGRES_USER", _env_value("user", "POSTGRES_USER", "postgres"))
 os.environ.setdefault("POSTGRES_PASSWORD", _env_value("password", "POSTGRES_PASSWORD", "postgres"))

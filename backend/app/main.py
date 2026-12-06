@@ -41,6 +41,7 @@ from app.api.routers import (
     ingest,
     organization,
     providers,
+    sample,
     search,
     transcribe,
 )
@@ -250,6 +251,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router, prefix=api_prefix)
     app.include_router(audit.router, prefix=api_prefix)
     app.include_router(activity.router, prefix=api_prefix)
+    app.include_router(sample.router, prefix=api_prefix)
     app.include_router(providers.router, prefix=api_prefix)
     app.include_router(ingest.router, prefix=api_prefix)
     app.include_router(documents.router, prefix=api_prefix)

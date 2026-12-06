@@ -370,7 +370,7 @@ def reconcile_orphan_jobs(engine: Engine) -> int:
                 document.error_message = None
             elif unembedded:
                 job.status = "pending"
-                document.ingestion_status = "processing"
+                document.ingestion_status = "queued"
                 document.error_message = None
                 resumed += 1
             else:

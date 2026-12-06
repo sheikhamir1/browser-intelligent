@@ -12,15 +12,18 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toastError, toastInfo, toastSuccess, toastWarning, toastWithUndo } from "@/lib/toast.js";
 
-import { ApiError, activityApi, apiUrl, collectionsApi, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, neverSaveApi, providersApi, savedViewsApi, securityApi, statsApi } from "@/lib/api.js";
+import { ApiError, activityApi, apiUrl, collectionsApi, conversationsApi, documentsApi, docsApi, healthApi, ingestApi, neverSaveApi, providersApi, sampleApi, savedViewsApi, securityApi, statsApi } from "@/lib/api.js";
 import { STALE, queryKeys } from "@/lib/queryClient.js";
+import { withFix } from "@/lib/friendlyError.js";
+import { announceQueuedJobs, ensureNotifyPermission, notifyImportFinished } from "@/lib/notify.js";
 import { useSettings } from "@/store/settingsStore.js";
 
-/** The human-readable line we show for any failure (toast, banner, inline note). */
+/** The human-readable line we show for any failure (toast, banner, inline note).
+ *  Appends a "Tip:" fix line for known, actionable failure shapes (F-USR-07). */
 export function errorMessage(error, fallback = "Something went wrong") {
   if (!error) return fallback;
-  if (error instanceof ApiError) return error.message || fallback;
-  return String(error?.message || fallback);
+  const raw = error instanceof ApiError ? error.message || fallback : String(error?.message || fallback);
+  return withFix(raw);
 }
 
 /** True while a job still has work to do (used to decide "keep polling"). */
@@ -522,6 +525,7 @@ export function useUploadFiles() {
   const invalidate = useCorpusInvalidator();
   return useMutation({
     mutationFn: ({ files, tags } = {}) => {
+      ensureNotifyPermission();
       const form = new FormData();
       for (const file of files ?? []) form.append("files", file);
       if (tags) form.append("tags", Array.isArray(tags) ? tags.join(",") : String(tags));
@@ -531,6 +535,12 @@ export function useUploadFiles() {
       invalidate();
       const accepted = result?.accepted?.length ?? 0;
       const rejected = result?.rejected?.length ?? 0;
+      const jobs = {};
+      for (const item of result?.accepted ?? []) {
+        if (item.job_id && item.document_id) jobs[item.job_id] = item.document_id;
+      }
+      announceQueuedJobs(jobs);
+      if (accepted) notifyImportFinished(accepted, accepted === 1 ? "file" : "files");
       if (accepted && rejected) toastWarning(`${accepted} file(s) queued, ${rejected} rejected - see the list`);
       else if (accepted) toastSuccess(`${accepted} file(s) queued for embedding`);
       else if (rejected) toastError(`Nothing was added: ${result.rejected[0]?.error ?? "all files were rejected"}`);
@@ -596,6 +606,51 @@ export function useEnvCheck() {
     queryKey: queryKeys.envCheck,
     queryFn: () => securityApi.envCheck(),
     staleTime: 30_000,
+  });
+}
+
+export function useSampleStatus() {
+  return useQuery({
+    queryKey: queryKeys.sample,
+    queryFn: () => sampleApi.status(),
+    staleTime: STALE.list,
+  });
+}
+
+export function useLoadSample() {
+  const invalidate = useCorpusInvalidator();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => {
+      ensureNotifyPermission();
+      return sampleApi.load();
+    },
+    onSuccess: (result) => {
+      invalidate();
+      client.invalidateQueries({ queryKey: queryKeys.sample });
+      const jobs = {};
+      for (const doc of result?.documents ?? []) {
+        if (doc.job_id && doc.document_id) jobs[doc.job_id] = doc.document_id;
+      }
+      announceQueuedJobs(jobs);
+      notifyImportFinished(result?.loaded ?? 0, "sample documents");
+      toastSuccess(`Sample dataset loaded (${result?.loaded ?? 0} documents) — try searching for “chunking”`);
+    },
+    onError: (error) => toastError(`Could not load the sample dataset: ${errorMessage(error)}`),
+  });
+}
+
+export function useRemoveSample() {
+  const invalidate = useCorpusInvalidator();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => sampleApi.remove(),
+    onSuccess: (result) => {
+      invalidate();
+      client.invalidateQueries({ queryKey: queryKeys.sample });
+      toastSuccess(`Removed ${result?.removed ?? 0} sample document(s)`);
+    },
+    onError: (error) => toastError(`Could not remove the sample dataset: ${errorMessage(error)}`),
   });
 }
 

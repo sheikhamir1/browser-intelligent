@@ -273,6 +273,13 @@ export const securityApi = {
   envCheck: () => apiFetch("/api/security/env-check"),
 };
 
+export const sampleApi = {
+  /** Starter corpus (F-USR-06): status / load-or-refresh / remove. */
+  status: () => apiFetch("/api/sample"),
+  load: () => apiFetch("/api/sample/load", { method: "POST", timeout: 0 }),
+  remove: () => apiFetch("/api/sample/remove", { method: "POST" }),
+};
+
 export const providersApi = {
   /**
    * Which provider each arm uses, whether it is reachable, which Ollama models are
@@ -301,6 +308,8 @@ export const ingestApi = {
   bulk: (payload) => apiFetch("/api/ingest/bulk", { method: "POST", body: payload, timeout: 120_000 }),
   /** Dropped files (F-UX-05): multipart `files` + optional comma-separated `tags` form field. */
   files: (formData) => apiFetch("/api/ingest/file", { method: "POST", body: formData, timeout: 0 }),
+  /** Browser bookmark export (.html) import (F-USR-05): multipart `file`. */
+  bookmarks: (formData) => apiFetch("/api/ingest/bookmarks", { method: "POST", body: formData, timeout: 0 }),
   job: (jobId) => apiFetch(`/api/ingest/status/${jobId}`),
   jobs: (params) => apiFetch("/api/ingest/jobs", { params }),
 };

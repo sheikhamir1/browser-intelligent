@@ -22,6 +22,7 @@ import { Card, CardHeader, CardBody, EmptyState, ErrorState, SkeletonRows } from
 import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Header } from "@/components/layout/Header.jsx";
+import { Term } from "@/components/common/Term.jsx";
 import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { useConfig, useDocumentList, errorMessage } from "@/hooks/queries.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
@@ -317,9 +318,9 @@ export function SearchPage() {
                   <p className="text-[12.5px] font-medium text-ink-soft">Strategy</p>
                   <Segmented value={strategy} onValueChange={setStrategy} items={STRATEGIES} aria-label="Search strategy" />
                 </div>
-                <Slider label="top_k" value={topK} min={1} max={25} step={1} onValueChange={setTopK} hint="Results requested from the API" />
+                <Slider label={<Term term="topk">top_k</Term>} value={topK} min={1} max={25} step={1} onValueChange={setTopK} hint="Results requested from the API" />
                 <Slider
-                  label="Similarity floor"
+                  label={<Term term="similarityFloor">Similarity floor</Term>}
                   value={minSimilarity}
                   min={0}
                   max={0.8}
@@ -333,7 +334,7 @@ export function SearchPage() {
                     that row 22px tall while its neighbours were 19px, so the
                     fourth heading sat 2px low and the row never lined up. */}
                 <div className="space-y-1.5">
-                  <p className="text-[12.5px] font-medium text-ink-soft">Re-rank</p>
+                  <p className="text-[12.5px] font-medium text-ink-soft"><Term term="reranker">Re-rank</Term></p>
                   <div className="flex h-5 items-center justify-between gap-2">
                     <Switch
                       bare
@@ -355,7 +356,7 @@ export function SearchPage() {
 
               <div className="rounded-lg border border-line bg-surface-2/60 px-3 py-2">
                 <Switch
-                  label="HyDE expansion"
+                  label={<Term term="hyde">HyDE expansion</Term>}
                   description="Embed a hypothetical answer instead of the query (extra model call, opt-in)"
                   checked={hyde}
                   onCheckedChange={setHyde}

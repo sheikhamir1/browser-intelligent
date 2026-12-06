@@ -469,14 +469,18 @@ class OllamaEmbeddingsProvider(EmbeddingProvider):
                 "error": f"model {self.model!r} is not installed on {self.base}",
                 "detail": f"pull it with: ollama pull {self.model}",
             }
-        vector = await self.embed_query("healthcheck")
+        # Deliberately NO live embed here: during a big import the daemon's
+        # queue is the bottleneck, and a health probe that embeds one string
+        # waits behind hundreds of real chunks (observed: 20s+ health stalls,
+        # "backend down" flicker in the UI while everything was fine). Daemon
+        # reachable + model installed is the readiness signal; embed failures
+        # still surface loudly on the jobs themselves.
         out.update(
             {
                 "ok": True,
                 "ollama_version": probe.get("version"),
                 "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-                "returned_dimension": len(vector),
-                "detail": f"{probe['detail']}; embed ok",
+                "detail": f"{probe['detail']}; model installed",
             }
         )
         return out

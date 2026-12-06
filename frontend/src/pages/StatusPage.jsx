@@ -14,6 +14,7 @@ import { cn } from "@/lib/format.js";
 import { Badge, Button } from "@/components/ui/Button.jsx";
 import { Card, CardBody, CardHeader, EmptyState, ErrorState, SkeletonRows, StatTile } from "@/components/ui/Surfaces.jsx";
 import { Header } from "@/components/layout/Header.jsx";
+import { Term } from "@/components/common/Term.jsx";
 import { errorMessage, useActivity, useConfig, useDocumentSummary, useHealth } from "@/hooks/queries.js";
 
 function CheckRow({ label, check, meta }) {
@@ -145,7 +146,7 @@ export function StatusPage() {
               <CardBody>
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
                   <div className="min-w-0">
-                    <dt className="text-[10.5px] font-semibold tracking-wide text-muted uppercase">Active space</dt>
+                    <dt className="text-[10.5px] font-semibold tracking-wide text-muted uppercase"><Term term="vectorSpace">Active space</Term></dt>
                     <dd className="mt-0.5 truncate font-mono text-[12.5px] text-ink" title={vectorSpace}>{vectorSpace}</dd>
                   </div>
                   <div className="min-w-0">
@@ -155,7 +156,7 @@ export function StatusPage() {
                     </dd>
                   </div>
                   <div className="min-w-0">
-                    <dt className="text-[10.5px] font-semibold tracking-wide text-muted uppercase">Reranking</dt>
+                    <dt className="text-[10.5px] font-semibold tracking-wide text-muted uppercase"><Term term="reranker">Reranking</Term></dt>
                     <dd className="mt-0.5 text-[12.5px] text-ink">{config?.retrieval?.rerank_enabled ? "on" : "off"}</dd>
                   </div>
                   <div className="min-w-0">

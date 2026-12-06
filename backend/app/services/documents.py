@@ -339,7 +339,11 @@ def create_job(
     )
     job = IngestionJob(
         document_id=document.id,
-        status=JobStatus.RUNNING.value,
+        # Pending, not running: the job has not started embedding yet. A worker
+        # gate (pipeline.schedule_embedding_job) flips it to running when it
+        # actually picks the job up — otherwise a 300-bookmark import instantly
+        # shows 300 "running" jobs at 0% while Ollama works through its queue.
+        status=JobStatus.PENDING.value,
         total_chunks=total_chunks,
         started_at=datetime.now(UTC),
         options={

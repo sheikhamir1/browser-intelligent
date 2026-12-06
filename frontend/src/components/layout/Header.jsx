@@ -16,7 +16,8 @@
  * its own column, so sticking it to the viewport would leave it floating over
  * the neighbouring panel.
  */
-import { PanelLeft, Plus, ShieldAlert, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { PanelLeft, Plus, ShieldAlert, ShieldCheck, Wifi, WifiOff } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
@@ -24,8 +25,56 @@ import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { HealthBadge } from "@/components/common/HealthBadge.jsx";
 import { SearchButton } from "@/components/command/SearchButton.jsx";
 import { ThemeMenu } from "@/components/ui/ThemeMenu.jsx";
-import { useConfig } from "@/hooks/queries.js";
+import { useConfig, useHealth } from "@/hooks/queries.js";
 import { useIngestStore, useSidebarStore } from "@/store/uiStore.js";
+
+/** F-USR-09: at-a-glance connectivity — browser online?, backend reachable?
+ *  "Connected" needs both; anything else says which half is missing and what
+ *  still works (library/chat history are local; new AI answers need both). */
+function ConnectionBadge() {
+  const health = useHealth();
+  const [browserOnline, setBrowserOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
+
+  useEffect(() => {
+    const goOnline = () => setBrowserOnline(true);
+    const goOffline = () => setBrowserOnline(false);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, []);
+
+  if (!browserOnline) {
+    return (
+      <Tooltip content="Your browser is offline. Your library and past conversations still work locally — new AI answers need the internet (Gemini) and will fail until you reconnect.">
+        <Badge tone="danger" className="hidden gap-1 md:inline-flex" aria-label="Offline">
+          <WifiOff className="size-3" aria-hidden />
+          <span className="hidden lg:inline">Offline</span>
+        </Badge>
+      </Tooltip>
+    );
+  }
+  if (health.isError) {
+    return (
+      <Tooltip content="The backend isn't reachable. Start it again (uvicorn on :8001), then this badge turns green.">
+        <Badge tone="warn" className="hidden gap-1 md:inline-flex" aria-label="Backend unreachable">
+          <WifiOff className="size-3" aria-hidden />
+          <span className="hidden lg:inline">Backend down</span>
+        </Badge>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip content="Connected — browser online and backend reachable. AI answers use the internet provider configured in Settings (Gemini by default); everything stays on this machine otherwise.">
+      <Badge tone="ok" className="hidden gap-1 md:inline-flex" aria-label="Connected">
+        <Wifi className="size-3" aria-hidden />
+        <span className="hidden lg:inline">Connected</span>
+      </Badge>
+    </Tooltip>
+  );
+}
 
 /** F-SAFE-01: the header's local-only posture, straight from /api/config. */
 function LocalOnlyBadge() {
@@ -77,6 +126,7 @@ export function Header({ title, subtitle, actions, className, sticky = false, sh
 
       <div className="flex shrink-0 items-center gap-1.5">
         {actions}
+        <ConnectionBadge />
         <LocalOnlyBadge />
         <SearchButton />
         {/* HealthBadge is its own button with its own tooltip; wrapping it in

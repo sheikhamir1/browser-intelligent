@@ -34,9 +34,10 @@ import { toastError, toastSuccess } from "@/lib/toast.js";
 import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.jsx";
 import { Kbd } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
+import { Term } from "@/components/common/Term.jsx";
 import { OverrideControls } from "@/components/settings/OverrideControls.jsx";
 import { ModelPicker } from "@/components/settings/ModelPicker.jsx";
-import { EnvSecurityCard, NeverSaveCard } from "@/components/settings/SecurityCards.jsx";
+import { EnvSecurityCard, NeverSaveCard, SampleDataCard } from "@/components/settings/SecurityCards.jsx";
 import { ProviderMatrix } from "@/components/settings/ProviderMatrix.jsx";
 import { WhereSettingsLive } from "@/components/settings/WhereSettingsLive.jsx";
 import { useConfig, errorMessage } from "@/hooks/queries.js";
@@ -54,15 +55,15 @@ const SHORTCUTS = [
 
 /** Server defaults shown read-only. `env` is the variable to edit in `.env`. */
 const SERVER_DEFAULTS = [
-  { label: "Embedding provider", key: ["embeddings", "provider"], env: "EMBEDDING_PROVIDER" },
-  { label: "Embedding model", key: ["embeddings", "model"], env: "EMBEDDING_MODEL" },
-  { label: "Vector dimension", key: ["embeddings", "dimensions"], env: "EMBEDDING_DIMENSION" },
+  { label: "Embedding provider", key: ["embeddings", "provider"], env: "EMBEDDING_PROVIDER", term: "embedding" },
+  { label: "Embedding model", key: ["embeddings", "model"], env: "EMBEDDING_MODEL", term: "embedding" },
+  { label: "Vector dimension", key: ["embeddings", "dimensions"], env: "EMBEDDING_DIMENSION", term: "vectorSpace" },
   { label: "LLM provider", key: ["llm", "provider"], env: "LLM_PROVIDER" },
   { label: "LLM model", key: ["llm", "model"], env: "LLM_MODEL" },
   { label: "Fast model (rewrites)", key: ["llm", "fast_model"], env: "LLM_FAST_MODEL" },
-  { label: "Chunk size (words)", key: ["chunking", "chunk_size_words"], env: "CHUNK_SIZE_WORDS" },
-  { label: "Chunk overlap (words)", key: ["chunking", "chunk_overlap_words"], env: "CHUNK_OVERLAP_WORDS" },
-  { label: "Context budget (tokens)", key: ["retrieval", "context_token_budget"], env: "CONTEXT_TOKEN_BUDGET" },
+  { label: "Chunk size (words)", key: ["chunking", "chunk_size_words"], env: "CHUNK_SIZE_WORDS", term: "chunk" },
+  { label: "Chunk overlap (words)", key: ["chunking", "chunk_overlap_words"], env: "CHUNK_OVERLAP_WORDS", term: "chunk" },
+  { label: "Context budget (tokens)", key: ["retrieval", "context_token_budget"], env: "CONTEXT_TOKEN_BUDGET", term: "contextBudget" },
   { label: "Max HTML chars", key: ["limits", "max_html_chars"], env: "MAX_HTML_CHARS" },
   { label: "Max message chars", key: ["limits", "max_message_chars"], env: "MAX_MESSAGE_CHARS" },
   { label: "Max tags", key: ["limits", "max_tags"], env: "MAX_TAGS" },
@@ -414,11 +415,13 @@ export function SettingsPage() {
                 ) : (
                   <>
                     <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
-                      {SERVER_DEFAULTS.map(({ label, key, env }) => {
+                      {SERVER_DEFAULTS.map(({ label, key, env, term }) => {
                         const value = key.reduce((node, part) => node?.[part], config.data);
                         return (
                           <div key={label} className="min-w-0" title={`.env: ${env}`}>
-                            <dt className="text-[10.5px] font-semibold tracking-wide text-muted uppercase">{label}</dt>
+                            <dt className="text-[10.5px] font-semibold tracking-wide text-muted uppercase">
+                              {term ? <Term term={term}>{label}</Term> : label}
+                            </dt>
                             <dd className="mt-0.5 truncate font-mono text-[12.5px] text-ink">
                               {value === undefined || value === null || value === "" ? "-" : String(value)}
                             </dd>
@@ -438,6 +441,8 @@ export function SettingsPage() {
             <EnvSecurityCard />
 
             <NeverSaveCard />
+
+            <SampleDataCard />
 
             <Card>
               <CardHeader

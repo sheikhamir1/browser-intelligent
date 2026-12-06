@@ -17,6 +17,7 @@ import { cn, hostOf, percent } from "@/lib/format.js";
 import { Badge, IconButton } from "@/components/ui/Button.jsx";
 import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
+import { Term } from "@/components/common/Term.jsx";
 
 /**
  * One metric line: label, a bar that takes the remaining width, and the value.
@@ -172,7 +173,7 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
       <div className="mt-2.5 space-y-1.5 border-t border-line pt-2">
         {Number.isFinite(similarity) ? (
           <ScoreMeter
-            label="Vector"
+            label={<Term term="embedding">Vector</Term>}
             fill={similarity}
             display={percent(similarity)}
             hint={`Cosine similarity between the question and this chunk: ${similarity.toFixed(4)}`}
@@ -180,7 +181,7 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
         ) : null}
         {keywordFill !== null ? (
           <ScoreMeter
-            label="Keyword"
+            label={<Term term="keyword">Keyword</Term>}
             fill={keywordFill}
             tone="bg-[color:var(--info)]"
             display={keyword.toFixed(2)}
@@ -189,7 +190,7 @@ function SourceCard({ source, index, active, onSelect, onOpenChunk, compactLayou
         ) : null}
         {source.rerank_score !== null && source.rerank_score !== undefined && Number.isFinite(Number(source.rerank_score)) ? (
           <ScoreMeter
-            label="Rerank"
+            label={<Term term="reranker">Rerank</Term>}
             fill={rankFill}
             tone="bg-[color:var(--warn)]"
             display={rankLabel(source, index)}

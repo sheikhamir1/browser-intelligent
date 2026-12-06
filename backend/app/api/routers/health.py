@@ -36,24 +36,40 @@ router = APIRouter(tags=["health"])
 #: Probe cache: /health is scraped, and a live Gemini call costs money.
 _PROBE_TTL_SECONDS = 20.0
 _probe_cache: dict[str, tuple[float, dict]] = {}
+_probe_locks: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
 _PROCESS_STARTED = time.monotonic()
 
 
-async def cached_probe(key: str, factory) -> dict:
+def _probe_lock(key: str) -> asyncio.Lock:
+    """Single-flight lock per probe key (recreated if the loop changed, e.g. tests)."""
+    loop = asyncio.get_running_loop()
+    hit = _probe_locks.get(key)
+    if hit is None or hit[0] is not loop:
+        hit = (loop, asyncio.Lock())
+        _probe_locks[key] = hit
+    return hit[1]
+
+
+async def cached_probe(key: str, factory, *, ttl: float = _PROBE_TTL_SECONDS) -> dict:
     """
     Run ``factory()`` at most once per TTL window.
 
     Exposed (not just used here) because ``/api/providers`` reports the same
     components and must not pay for a second generation/embed just to render a page
     that is 20 seconds old.
+
+    Single-flight: concurrent callers on an expired entry share one probe
+    instead of stampeding the provider — under load that stampede is what
+    turned healthy badges into "retry / backend down" flicker.
     """
-    now = time.monotonic()
-    hit = _probe_cache.get(key)
-    if hit and now - hit[0] < _PROBE_TTL_SECONDS:
-        return {**hit[1], "cached": True}
-    value = await factory()
-    _probe_cache[key] = (now, value)
-    return value
+    async with _probe_lock(key):
+        now = time.monotonic()
+        hit = _probe_cache.get(key)
+        if hit and now - hit[0] < ttl:
+            return {**hit[1], "cached": True}
+        value = await factory()
+        _probe_cache[key] = (time.monotonic(), value)
+        return value
 
 
 #: Back-compatible alias for the previous private name.
@@ -102,9 +118,20 @@ def _database_check(session) -> dict:
 async def _embedding_check() -> dict:
     try:
         provider = await get_embedding_provider()
-        info = await asyncio.wait_for(provider.healthcheck(), timeout=20)
+        info = await asyncio.wait_for(provider.healthcheck(), timeout=6)
         return {"ok": True, **info}
     except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:240]}
+
+
+async def _llm_check() -> dict:
+    """LLM probe with a hard budget: a live generation (with SDK retries) once
+    took 24s under import load, stalling every /health poll behind it."""
+    try:
+        return await asyncio.wait_for(llm_healthcheck(), timeout=6)
+    except TimeoutError:
+        return {"ok": False, "error": "probe timed out", "provider": resolve_provider()}
+    except Exception as exc:  # noqa: BLE001 - a health check never raises
         return {"ok": False, "error": str(exc)[:240]}
 
 
@@ -125,14 +152,15 @@ async def health(
         from app.services.providers import ollama as ollama_support
 
         ollama_support.clear_probe_cache()
-        embedding = await _embedding_check()
-        llm = await llm_healthcheck()
+        embedding, llm = await asyncio.gather(_embedding_check(), _llm_check())
         now = time.monotonic()
         _probe_cache["embedding"] = (now, embedding)
         _probe_cache["llm"] = (now, llm)
     else:
-        embedding = await cached_probe("embedding", _embedding_check)
-        llm = await cached_probe("llm", llm_healthcheck)
+        embedding, llm = await asyncio.gather(
+            cached_probe("embedding", _embedding_check),
+            cached_probe("llm", _llm_check, ttl=60.0),
+        )
     return {
         "status": "ok" if db["ok"] else "degraded",
         "version": settings.app_version,

@@ -9,7 +9,7 @@ import { forwardRef } from "react";
 import { cva } from "class-variance-authority";
 import { Loader2 } from "lucide-react";
 
-import { cn } from "@/lib/format.js";
+import { cn, friendlyStatus } from "@/lib/format.js";
 
 export const buttonStyles = cva(
   // Shared base: layout, focus ring, disabled behaviour, press feedback.
@@ -188,8 +188,8 @@ export const STATUS_TONE = {
 export function StatusBadge({ status, className }) {
   const value = String(status ?? "unknown").toLowerCase();
   return (
-    <Badge tone={STATUS_TONE[value] ?? "neutral"} className={cn("capitalize", className)}>
-      {value}
+    <Badge tone={STATUS_TONE[value] ?? "neutral"} className={className} title={value}>
+      {friendlyStatus(value)}
     </Badge>
   );
 }

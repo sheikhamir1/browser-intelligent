@@ -45,6 +45,8 @@ export const queryKeys = {
   /** F-SAFE-02 do-not-save rules + F-SAFE-05 env findings. */
   neverSave: ["never-save"],
   envCheck: ["security", "env-check"],
+  /** F-USR-06 sample dataset status. */
+  sample: ["sample"],
   conversations: (params) => ["conversations", "list", params ?? {}],
   conversation: (id) => ["conversations", "detail", id],
   messages: (id) => ["conversations", "messages", id],

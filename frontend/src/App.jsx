@@ -49,6 +49,7 @@ import NotFoundPage from "@/pages/NotFoundPage.jsx";
 import OfflinePage from "@/pages/OfflinePage.jsx";
 
 import { useHealth, useJobWatcher, useConfig } from "@/hooks/queries.js";
+import { friendlyJobPhase } from "@/lib/format.js";
 import { APP_LOCK_TOKEN_KEY, appLockToken } from "@/lib/api.js";
 import { useI18n } from "@/lib/i18n.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
@@ -114,6 +115,17 @@ export default function App() {
 
   const [queued, setQueued] = useState({});
   const watcher = useJobWatcher(queued);
+
+  // Jobs queued outside the ingest dialog (file drops, sample loads) announce
+  // themselves so the pill tracks them too (F-USR-02/08).
+  useEffect(() => {
+    const onAnnounced = (event) => {
+      const jobs = event.detail;
+      if (jobs && Object.keys(jobs).length) setQueued((previous) => ({ ...previous, ...jobs }));
+    };
+    window.addEventListener("bi:queued-jobs", onAnnounced);
+    return () => window.removeEventListener("bi:queued-jobs", onAnnounced);
+  }, []);
   // Server-unreachable swap (U-UX-06): health probe failure replaces the
   // routed page with the offline page instead of N partial error states.
   const health = useHealth();
@@ -373,7 +385,7 @@ export default function App() {
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-30 -translate-x-1/2">
           <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-[12px] shadow-panel">
             <span className="size-1.5 animate-pulse rounded-full bg-[color:var(--warn)]" aria-hidden />
-            embedding {activeCount} job{activeCount === 1 ? "" : "s"}
+            {friendlyJobPhase(Object.values(watcher.progress ?? {}).map((job) => job?.status))}… · {activeCount} job{activeCount === 1 ? "" : "s"}
             <button type="button" onClick={() => navigate("/dashboard")} className="text-[color:var(--brand)] hover:underline">
               view
             </button>

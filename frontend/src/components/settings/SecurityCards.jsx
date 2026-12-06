@@ -6,7 +6,7 @@
  * backend on every save (web, bulk and extension alike).
  */
 import { useState } from "react";
-import { EyeOff, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { EyeOff, KeyRound, RefreshCw, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
 import { Badge, Button, IconButton } from "@/components/ui/Button.jsx";
@@ -17,8 +17,11 @@ import {
   useAddNeverSaveRule,
   useCheckNeverSave,
   useEnvCheck,
+  useLoadSample,
   useNeverSaveRules,
   useRemoveNeverSaveRule,
+  useRemoveSample,
+  useSampleStatus,
 } from "@/hooks/queries.js";
 
 export function EnvSecurityCard() {
@@ -75,6 +78,60 @@ export function EnvSecurityCard() {
             </p>
           </div>
         )}
+      </CardBody>
+    </Card>
+  );
+}
+
+/**
+ * Sample dataset (F-USR-06): six starter documents so search/chat are
+ * explorable before saving anything real. Load is refresh-in-place;
+ * Remove deletes only the sample documents.
+ */
+export function SampleDataCard() {
+  const status = useSampleStatus();
+  const loadSample = useLoadSample();
+  const removeSample = useRemoveSample();
+  const loaded = status.data?.loaded ?? 0;
+  const available = status.data?.available ?? 0;
+
+  return (
+    <Card>
+      <CardHeader
+        icon={<Sparkles className="size-4" aria-hidden />}
+        title="Sample dataset"
+        subtitle="Six readable starter documents (tagged “sample”) so search and chat have something to work with before you save your first real page."
+      />
+      <CardBody className="space-y-3">
+        <p className="text-[12.5px] text-ink-soft">
+          {status.isLoading
+            ? "Checking…"
+            : loaded > 0
+              ? `${loaded} sample document(s) currently in your library.`
+              : "No sample documents loaded right now."}
+          {available ? ` The dataset has ${available} documents.` : ""}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<Sparkles className="size-3.5" />}
+            loading={loadSample.isPending}
+            onClick={() => loadSample.mutate()}
+          >
+            {loaded > 0 ? "Refresh sample dataset" : "Load sample dataset"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Trash2 className="size-3.5" />}
+            loading={removeSample.isPending}
+            disabled={loaded === 0}
+            onClick={() => removeSample.mutate()}
+          >
+            Remove sample documents
+          </Button>
+        </div>
       </CardBody>
     </Card>
   );

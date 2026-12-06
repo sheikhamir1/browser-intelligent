@@ -238,6 +238,9 @@ def prepare_document(
             },
         )
         document_id, job_id = str(document.id), str(job.id)
+        # Honest at-rest state until a worker picks the job up: queued (the
+        # worker gate flips job+document to running/processing when it starts).
+        document_repo.set_status(session, document.id, IngestionStatus.QUEUED.value)
 
     logger.info(
         "document prepared",
@@ -531,6 +534,23 @@ def _finish(
 
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
+#: At most this many embedding jobs run at once. Ollama serializes inference
+#: anyway, so 300 simultaneous tasks only produced 300 "running at 0%"
+#: zombies and starved health probes; with a gate, waiting jobs honestly sit
+#: in pending/queued and the active ones make visible progress.
+_EMBED_CONCURRENCY = 2
+_embed_gate: asyncio.Semaphore | None = None
+_embed_gate_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_embed_gate() -> asyncio.Semaphore:
+    global _embed_gate, _embed_gate_loop
+    loop = asyncio.get_running_loop()
+    if _embed_gate is None or _embed_gate_loop is not loop:
+        _embed_gate = asyncio.Semaphore(_EMBED_CONCURRENCY)
+        _embed_gate_loop = loop
+    return _embed_gate
+
 
 def schedule_embedding_job(job_id: str, document_id: str) -> asyncio.Task[Any]:
     """
@@ -543,7 +563,16 @@ def schedule_embedding_job(job_id: str, document_id: str) -> asyncio.Task[Any]:
 
     async def _guarded() -> None:
         try:
-            await run_embedding_job(job_id, document_id)
+            async with _get_embed_gate():
+                # Picked up by a worker: now — and only now — running/processing.
+                with session_scope() as session:
+                    document_repo.update_job_progress(
+                        session, job_id, status=JobStatus.RUNNING.value
+                    )
+                    document_repo.set_status(
+                        session, document_id, IngestionStatus.PROCESSING.value
+                    )
+                await run_embedding_job(job_id, document_id)
         except Exception:
             logger.exception("background embedding job crashed")
             with session_scope() as session:

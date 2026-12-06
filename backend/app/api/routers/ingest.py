@@ -46,7 +46,9 @@ from app.schemas.ingest import (
     IngestTextRequest,
     IngestUrlRequest,
 )
+from app.services import bookmarks as bookmark_service
 from app.services import documents as document_repo
+from app.services import never_save as never_save_service
 from app.services.ingestion import pipeline
 from app.utils.url import normalize_url
 
@@ -332,6 +334,74 @@ async def ingest_bulk(payload: BulkIngestRequest) -> dict[str, Any]:
 
     await asyncio.gather(*(guarded(item) for item in payload.items))
     return {"accepted": accepted, "rejected": rejected, "count": len(accepted)}
+
+
+@router.post(
+    "/bookmarks",
+    response_model=None,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Import a browser bookmark export (.html) — folders become tags (F-USR-05)",
+)
+async def ingest_bookmarks(file: UploadFile = File(...)) -> dict[str, Any]:
+    """
+    Parse a Netscape bookmark export and save every unique page in the
+    background (bounded concurrency), so a 500-bookmark file answers at once.
+    Do-not-save hosts are filtered synchronously and reported back.
+    """
+    data = await file.read()
+    items = await run_in_threadpool(bookmark_service.parse_bookmarks, data)
+    if not items:
+        raise ValidationError(
+            "No bookmarks found in that file. Export your bookmarks as an HTML file "
+            "(Chrome: chrome://bookmarks → ⋮ → Export; Firefox: Library → Import and Backup → Export Bookmarks to HTML)."
+        )
+
+    from app.db.database import session_scope
+
+    with session_scope() as session:
+        patterns = never_save_service.load_patterns(session)
+    blocked: list[str] = []
+    allowed: list[dict[str, Any]] = []
+    for item in items:
+        if never_save_service.matching_pattern(item["url"], patterns):
+            blocked.append(item["url"])
+        else:
+            allowed.append(item)
+
+    # Bounded concurrency: 300 bookmarks at once would stampede CPU cleaning
+    # and the local embedding daemon (which serializes anyway) — 2 polite
+    # fetches at a time keeps health probes and the UI responsive throughout.
+    semaphore = asyncio.Semaphore(2)
+
+    async def save_one(entry: dict[str, Any]) -> None:
+        async with semaphore:
+            try:
+                await pipeline.ingest_url(entry["url"], tags=entry["tags"] or None)
+            except Exception as exc:  # noqa: BLE001 - one dead link must not kill the batch
+                logger.warning(
+                    "bookmark import failed for one URL",
+                    extra=log_data(url=entry["url"], error=str(exc)[:200]),
+                )
+
+    for entry in allowed:
+        task = asyncio.create_task(save_one(entry))
+        _BACKGROUND_BOOKMARK_TASKS.add(task)
+        task.add_done_callback(_BACKGROUND_BOOKMARK_TASKS.discard)
+
+    logger.info(
+        "bookmark import queued",
+        extra=log_data(queued=len(allowed), blocked=len(blocked)),
+    )
+    return {
+        "queued": len(allowed),
+        "blocked": blocked,
+        "blocked_count": len(blocked),
+        "total": len(items),
+        "folders": len({folder for item in items for folder in item["folders"]}),
+    }
+
+
+_BACKGROUND_BOOKMARK_TASKS: set[asyncio.Task[Any]] = set()
 
 
 @router.get(

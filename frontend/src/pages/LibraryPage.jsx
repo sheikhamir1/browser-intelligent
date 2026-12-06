@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  Bookmark,
   BookmarkPlus,
   Boxes,
   ChevronLeft,
@@ -37,7 +38,8 @@ import {
 } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { toastError, toastSuccess } from "@/lib/toast.js";
-import { documentsApi } from "@/lib/api.js";
+import { documentsApi, ingestApi } from "@/lib/api.js";
+import { ensureNotifyPermission, notifyFinished, notifyImportFinished } from "@/lib/notify.js";
 
 import { cn, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { Button, IconButton, TagChip } from "@/components/ui/Button.jsx";
@@ -49,7 +51,7 @@ import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
-import { errorMessage, useCollectionNames, useCollections, useConfig, useCreateCollection, useCreateSavedView, useDeleteCollection, useDeleteDocuments, useDeleteSavedView, useDocumentList, useDocumentSummary, useJobWatcher, useOrganizeDocument, useReindexDocument, useReindexMany, useRestoreDocuments, useSavedViews, useUploadFiles } from "@/hooks/queries.js";
+import { errorMessage, useCollectionNames, useCollections, useConfig, useCreateCollection, useCreateSavedView, useDeleteCollection, useDeleteDocuments, useDeleteSavedView, useDocumentList, useDocumentSummary, useJobWatcher, useLoadSample, useOrganizeDocument, useReindexDocument, useReindexMany, useRestoreDocuments, useSavedViews, useUploadFiles } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
 
 const PAGE_SIZES = [15, 25, 50, 100];
@@ -218,6 +220,7 @@ export function LibraryPage() {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    ensureNotifyPermission();
     try {
       const payload = JSON.parse(await file.text());
       if (payload?.format === "birag-encrypted") {
@@ -227,6 +230,7 @@ export function LibraryPage() {
         return;
       }
       const result = await documentsApi.importCorpus(payload);
+      notifyImportFinished(result.imported ?? 0);
       toastSuccess(`Importing ${result.imported} document${result.imported === 1 ? "" : "s"}`);
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
       void queryClient.invalidateQueries({ queryKey: ["ingest"] });
@@ -273,6 +277,7 @@ export function LibraryPage() {
         passphrase: encryptedImportPass,
         envelope: encryptedImport,
       });
+      notifyImportFinished(result.imported ?? 0);
       toastSuccess(`Importing ${result.imported} document${result.imported === 1 ? "" : "s"}`);
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
       void queryClient.invalidateQueries({ queryKey: ["ingest"] });
@@ -282,6 +287,31 @@ export function LibraryPage() {
       toastError(`Import failed: ${errorMessage(error)}`);
     } finally {
       setEncImportBusy(false);
+    }
+  };
+  const bookmarkInputRef = useRef(null);
+  const loadSample = useLoadSample();
+
+  const onBookmarksFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    ensureNotifyPermission();
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const result = await ingestApi.bookmarks(form);
+      notifyFinished(
+        "Bookmarks importing",
+        `${result.queued} bookmark(s) are being fetched in the background.`,
+      );
+      toastSuccess(
+        `Queued ${result.queued} bookmark(s)${result.blocked_count ? ` · ${result.blocked_count} blocked by your never-save list` : ""} — fetching in the background`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+      void queryClient.invalidateQueries({ queryKey: ["ingest"] });
+    } catch (error) {
+      toastError(`Bookmark import failed: ${errorMessage(error)}`);
     }
   };
   const inTrash = store.status === "trash";
@@ -647,6 +677,16 @@ export function LibraryPage() {
                       <Button
                         size="sm"
                         variant="secondary"
+                        icon={<Bookmark className="size-3.5" />}
+                        onClick={() => bookmarkInputRef.current?.click()}
+                        title="Import a browser bookmark export (.html) — folders become tags, pages are fetched in the background"
+                      >
+                        Bookmarks
+                      </Button>
+                      <input ref={bookmarkInputRef} type="file" accept=".html,.htm,text/html" className="hidden" aria-label="Import browser bookmarks HTML file" onChange={(event) => void onBookmarksFile(event)} />
+                      <Button
+                        size="sm"
+                        variant="secondary"
                         icon={<FileUp className="size-3.5" />}
                         loading={uploadFiles.isPending}
                         onClick={() => dropInputRef.current?.click()}
@@ -868,9 +908,20 @@ export function LibraryPage() {
                     </>
                   }
                   action={
-                    <Button size="sm" variant="primary" onClick={() => openIngest()}>
-                      Add your first page
-                    </Button>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button size="sm" variant="primary" onClick={() => openIngest()}>
+                        Add your first page
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={loadSample.isPending}
+                        onClick={() => loadSample.mutate()}
+                        title="Add six readable sample documents so search and chat have something to work with"
+                      >
+                        Load sample dataset
+                      </Button>
+                    </div>
                   }
                   secondaryAction={
                     <>

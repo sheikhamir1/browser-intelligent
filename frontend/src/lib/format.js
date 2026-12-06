@@ -155,3 +155,42 @@ export function withoutCitations(text) {
 }
 
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, Number(value) || 0));
+
+/**
+ * Plain-language job/document status (F-USR-02): the pipeline's internal
+ * stage names (cleaning/chunking/embedding) become the three steps a person
+ * actually waits for — Queued → Reading → Embedding → Ready/Failed.
+ * Unknown statuses fall back to a capitalized version of the raw value.
+ */
+const FRIENDLY_STATUS = {
+  new: "Waiting",
+  pending: "Waiting",
+  queued: "Waiting",
+  cleaning: "Reading",
+  chunking: "Reading",
+  processing: "Reading",
+  running: "Reading",
+  embedding: "Understanding",
+  embedded: "Ready",
+  completed: "Ready",
+  done: "Ready",
+  ready: "Ready",
+  partial: "Partly ready",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
+  active: "Ready",
+};
+
+export function friendlyStatus(status) {
+  const value = String(status ?? "unknown").toLowerCase();
+  return FRIENDLY_STATUS[value] ?? value.replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/** One-line phase for a set of active job statuses (the jobs pill). */
+export function friendlyJobPhase(statuses) {
+  const values = [...statuses].map((s) => String(s ?? "").toLowerCase());
+  if (values.some((s) => s === "embedding" || s === "processing")) return "Understanding your pages";
+  if (values.some((s) => ["cleaning", "chunking", "running"].includes(s))) return "Reading your pages";
+  return "Waiting to start";
+}

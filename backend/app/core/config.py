@@ -510,7 +510,12 @@ class Settings(BaseSettings):
             key
             for key, value in env_values.items()
             if value
-            and any(marker in key.upper() for marker in ("PASSWORD", "SECRET", "API_KEY", "TOKEN"))
+            and (
+                "PASSWORD" in key.upper()
+                or "SECRET" in key.upper()
+                or "API_KEY" in key.upper()
+                or key.upper().endswith("_TOKEN")
+            )
             and example_values.get(key) == value
             and value not in {"", "changeme"}
         ]

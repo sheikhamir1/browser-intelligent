@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { EnvSecurityCard, NeverSaveCard } from "@/components/settings/SecurityCards.jsx";
+import { EnvSecurityCard, NeverSaveCard, SampleDataCard } from "@/components/settings/SecurityCards.jsx";
 import { renderWithProviders } from "@/test/utils.jsx";
 
 const hooks = {
@@ -16,6 +16,9 @@ const hooks = {
   addMutate: vi.fn(),
   removeMutate: vi.fn(),
   checkMutate: vi.fn(),
+  sampleStatus: { loaded: 0, available: 6 },
+  loadSampleMutate: vi.fn(),
+  removeSampleMutate: vi.fn(),
 };
 
 vi.mock("@/hooks/queries.js", async () => {
@@ -34,6 +37,9 @@ vi.mock("@/hooks/queries.js", async () => {
     useAddNeverSaveRule: () => ({ mutate: hooks.addMutate, isPending: false }),
     useRemoveNeverSaveRule: () => ({ mutate: hooks.removeMutate, isPending: false }),
     useCheckNeverSave: () => ({ mutate: hooks.checkMutate, isPending: false }),
+    useSampleStatus: () => ({ data: hooks.sampleStatus, isLoading: false }),
+    useLoadSample: () => ({ mutate: hooks.loadSampleMutate, isPending: false }),
+    useRemoveSample: () => ({ mutate: hooks.removeSampleMutate, isPending: false }),
   };
 });
 
@@ -94,5 +100,24 @@ describe("NeverSaveCard (F-SAFE-02)", () => {
     await userEvent.type(screen.getByLabelText(/URL to test/), "https://bank.example.com/login");
     await userEvent.click(screen.getByRole("button", { name: /^Test$/ }));
     expect(await screen.findByText(/Blocked — “bank.example.com” matches/)).toBeInTheDocument();
+  });
+});
+
+describe("SampleDataCard (F-USR-06)", () => {
+  it("loads the sample dataset and disables remove when nothing is loaded", async () => {
+    hooks.sampleStatus = { loaded: 0, available: 6 };
+    renderWithProviders(<SampleDataCard />);
+    expect(screen.getByText(/No sample documents loaded/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Remove sample documents/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: /Load sample dataset/ }));
+    expect(hooks.loadSampleMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers refresh + remove once samples are loaded", () => {
+    hooks.sampleStatus = { loaded: 6, available: 6 };
+    renderWithProviders(<SampleDataCard />);
+    expect(screen.getByText(/6 sample document\(s\) currently/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Refresh sample dataset/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Remove sample documents/ })).not.toBeDisabled();
   });
 });
