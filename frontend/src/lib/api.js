@@ -18,6 +18,17 @@
 /** Base URL for all requests, without a trailing slash. */
 export const API_BASE = String(import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
 
+/** sessionStorage key for the app-lock token (U-SEC-13). */
+export const APP_LOCK_TOKEN_KEY = "browser-intelligence:app-lock-token";
+
+export function appLockToken() {
+  try {
+    return sessionStorage.getItem(APP_LOCK_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
 /** Join the base URL with an absolute API path. Exported for tests + downloads. */
 export function apiUrl(path) {
   return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
@@ -150,6 +161,7 @@ export async function apiFetch(path, options = {}) {
       headers: {
         accept: "application/json",
         ...(body && !(body instanceof FormData) ? { "content-type": "application/json" } : {}),
+        ...(appLockToken() ? { "x-app-lock": appLockToken() } : {}),
         ...headers,
       },
       body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
@@ -229,6 +241,11 @@ export const healthApi = {
   config: () => apiFetch("/api/config"),
 };
 
+export const authApi = {
+  /** Exchange the app-lock passphrase for a session token (U-SEC-13). */
+  unlock: (passphrase) => apiFetch("/api/auth/unlock", { method: "POST", body: { passphrase } }),
+};
+
 export const statsApi = {
   overview: () => apiFetch("/api/stats"),
 };
@@ -278,6 +295,12 @@ export const documentsApi = {
   reindex: (id) => apiFetch(`/api/documents/${id}/reindex`, { method: "POST", timeout: 0 }),
   /** Bulk re-index: explicit ids (selection) or no ids = whole corpus (re-embed). */
   reindexCorpus: (ids) => apiFetch("/api/documents/reindex", { method: "POST", body: ids ? { ids } : {}, timeout: 0 }),
+  /** Whole-corpus export/import (U-DATA-04): JSON with chunk text, no embeddings. */
+  exportCorpus: () => apiFetch("/api/documents/export", { timeout: 0 }),
+  importCorpus: (payload) => apiFetch("/api/documents/import", { method: "POST", body: payload, timeout: 0 }),
+  /** Guarded delete-everything (U-DATA-07): soft (Trash) unless permanent. */
+  deleteAll: (permanent = false) =>
+    apiFetch("/api/documents/delete-all", { method: "POST", body: { confirm: true, permanent } }),
 };
 
 export const searchApi = {

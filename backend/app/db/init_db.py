@@ -21,8 +21,9 @@ Responsibilities:
 from __future__ import annotations
 
 import sys
+from datetime import UTC, datetime
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import ProgrammingError
 
@@ -99,6 +100,42 @@ def ensure_soft_delete_column(engine: Engine) -> bool:
     return True
 
 
+def run_migrations(engine: Engine) -> list[int]:
+    """
+    Versioned schema migrations (U-DATA-01), recorded in ``schema_migrations``.
+
+    ``create_all`` only ever creates missing tables; upgrades to existing
+    databases need ordered, idempotent steps like the one below. Each step is a
+    function taking the engine and must be safe to re-run. Fresh databases get
+    the column from the models directly, so step 1 is a recorded no-op there.
+    Returns the versions applied by this call.
+    """
+    steps = [(1, "documents.deleted_at (soft-delete)", ensure_soft_delete_column)]
+    ts_type = "TIMESTAMPTZ" if engine.dialect.name == "postgresql" else "DATETIME"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                f"CREATE TABLE IF NOT EXISTS schema_migrations "
+                f"(version INTEGER PRIMARY KEY, applied_at {ts_type} NOT NULL)"
+            )
+        )
+        applied = {int(row[0]) for row in conn.execute(text("SELECT version FROM schema_migrations")).all()}
+
+    applied_now: list[int] = []
+    for version, name, step in steps:
+        if version in applied:
+            continue
+        step(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)"),
+                {"version": version, "applied_at": datetime.now(UTC)},
+            )
+        logger.info("migration applied", extra=log_data(version=version, name=name))
+        applied_now.append(version)
+    return applied_now
+
+
 def ensure_vector_index(engine: Engine) -> str:
     """
     Create the ANN index used by retrieval.
@@ -153,40 +190,122 @@ def ensure_fts_index(engine: Engine) -> None:
 
 def reconcile_orphan_jobs(engine: Engine) -> int:
     """
-    A backend restart mid-embedding leaves jobs ``running`` forever. Mark them
-    ``failed`` (and their documents ``partial``/``failed``) so the UI stops
-    spinning and the user can retry. Returns how many jobs were reconciled.
+    A backend restart mid-embedding leaves jobs ``running`` forever (U-DATA-08).
+
+    Jobs whose document still has unembedded chunks are **re-queued** (the
+    lifespan reschedules them), jobs whose chunks are all embedded are
+    finalized, and only jobs with nothing resumable (missing document / no
+    chunks) are marked ``failed``. Returns how many were marked failed.
     """
-    with engine.begin() as conn:
-        result = conn.execute(
-            text(
-                """
-                UPDATE ingestion_jobs j
-                   SET status = 'failed',
-                       finished_at = now(),
-                       error_message = 'interrupted by backend restart; re-save the page to retry'
-                 WHERE j.status IN ('pending', 'running')
-                """
+    from sqlalchemy.orm import Session
+
+    from app.models import Document, DocumentChunk, IngestionJob
+
+    resumed = 0
+    failed = 0
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        jobs = list(
+            session.scalars(
+                select(IngestionJob).where(IngestionJob.status.in_(["pending", "running"]))
+            ).all()
+        )
+        for job in jobs:
+            document = session.get(Document, job.document_id)
+            if document is None:
+                job.status = "failed"
+                job.finished_at = now
+                job.error_message = "interrupted by backend restart; document no longer exists"
+                failed += 1
+                continue
+            total = session.scalar(
+                select(func.count(DocumentChunk.id)).where(DocumentChunk.document_id == document.id)
+            ) or 0
+            unembedded = session.scalar(
+                select(func.count(DocumentChunk.id)).where(
+                    DocumentChunk.document_id == document.id,
+                    DocumentChunk.embedding.is_(None),
+                )
+            ) or 0
+            if total and unembedded == 0:
+                job.status = "partial" if (job.failed_chunks or 0) else "completed"
+                job.finished_at = now
+                document.ingestion_status = job.status
+                document.error_message = None
+            elif unembedded:
+                job.status = "pending"
+                document.ingestion_status = "processing"
+                document.error_message = None
+                resumed += 1
+            else:
+                job.status = "failed"
+                job.finished_at = now
+                job.error_message = "interrupted by backend restart; no chunks to embed"
+                document.ingestion_status = "failed"
+                document.error_message = "embedding interrupted by backend restart"
+                failed += 1
+        session.commit()
+    if resumed or failed:
+        logger.warning(
+            "reconciled interrupted jobs",
+            extra=log_data(resumed=resumed, failed=failed),
+        )
+    return failed
+
+
+def find_resumable_jobs(engine: Engine) -> list[tuple[str, str]]:
+    """Queued (job_id, document_id) pairs for the lifespan to reschedule."""
+    from sqlalchemy.orm import Session
+
+    from app.models import IngestionJob
+
+    with Session(engine) as session:
+        rows = session.execute(
+            select(IngestionJob.id, IngestionJob.document_id).where(IngestionJob.status == "pending")
+        ).all()
+    return [(str(job_id), str(document_id)) for job_id, document_id in rows]
+
+
+def requeue_running_jobs(engine: Engine) -> int:
+    """Shutdown path (U-ARCH-04): put running jobs back to ``queued`` for resume."""
+    from sqlalchemy.orm import Session
+
+    from app.models import IngestionJob
+
+    with Session(engine) as session:
+        result = session.execute(
+            update(IngestionJob).where(IngestionJob.status == "running").values(status="pending")
+        )
+        session.commit()
+        return int(result.rowcount or 0)
+
+
+def cleanup_expired_jobs(engine: Engine, retention_days: int | None = None) -> int:
+    """Delete terminal jobs older than the retention window (U-DATA-07)."""
+    from sqlalchemy.orm import Session
+
+    from app.models import IngestionJob
+
+    days = settings.job_retention_days if retention_days is None else retention_days
+    if days <= 0:
+        return 0
+    from datetime import timedelta
+
+    from sqlalchemy import delete as sa_delete
+
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    ended_at = func.coalesce(IngestionJob.finished_at, IngestionJob.started_at, IngestionJob.created_at)
+    with Session(engine) as session:
+        result = session.execute(
+            sa_delete(IngestionJob).where(
+                IngestionJob.status.in_(["completed", "partial", "failed", "cancelled"]),
+                ended_at < cutoff,
             )
         )
-        count = result.rowcount or 0
-        if count:
-            conn.execute(
-                text(
-                    """
-                    UPDATE documents d
-                       SET ingestion_status = CASE
-                               WHEN d.chunk_count > 0 THEN 'partial' ELSE 'failed' END,
-                           error_message = 'embedding interrupted by backend restart'
-                      FROM ingestion_jobs j
-                     WHERE j.document_id = d.id
-                       AND j.status = 'failed'
-                       AND d.ingestion_status IN ('queued', 'processing')
-                    """
-                )
-            )
+        session.commit()
+        count = int(result.rowcount or 0)
     if count:
-        logger.warning("reconciled interrupted jobs", extra=log_data(jobs=count))
+        logger.info("cleaned up expired ingestion jobs", extra=log_data(jobs=count, retention_days=days))
     return count
 
 
@@ -195,10 +314,11 @@ def init_db(engine: Engine | None = None) -> dict[str, object]:
     engine = engine or get_engine()
     ensure_vector_extension(engine)
     created = create_tables(engine)
-    soft_delete_column_added = ensure_soft_delete_column(engine)
+    migrations_applied = run_migrations(engine)
     index_kind = ensure_vector_index(engine)
     ensure_fts_index(engine)
     reconciled = reconcile_orphan_jobs(engine)
+    expired_jobs = cleanup_expired_jobs(engine)
 
     with engine.connect() as conn:
         documents = conn.execute(text("SELECT count(*) FROM documents")).scalar() or 0
@@ -209,11 +329,13 @@ def init_db(engine: Engine | None = None) -> dict[str, object]:
         )
     summary = {
         "tables_created": created,
+        "migrations_applied": migrations_applied,
         "vector_index": index_kind,
         "documents": int(documents),
         "chunks": int(chunks),
         "embedded_chunks": int(embedded),
         "reconciled_jobs": reconciled,
+        "expired_jobs": expired_jobs,
     }
     logger.info("database ready", extra=log_data(**{k: str(v) for k, v in summary.items()}))
     return summary

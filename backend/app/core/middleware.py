@@ -8,9 +8,12 @@ Events used by ``/api/chat/stream``.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import time
 import uuid
 
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import settings
@@ -85,6 +88,51 @@ class RequestIdMiddleware:
                         duration_ms=round((time.perf_counter() - start) * 1000, 1),
                     ),
                 )
+
+
+def app_lock_token(passphrase: str) -> str:
+    """Stateless unlock token: sha256 of the passphrase (never sent/stored raw)."""
+    return hashlib.sha256(passphrase.encode()).hexdigest()
+
+
+#: Paths reachable while locked: health probes and the unlock call itself.
+_APP_LOCK_EXEMPT_PREFIXES = ("/api/health", "/api/auth/unlock", "/openapi.json", "/docs", "/redoc")
+
+
+class AppLockMiddleware:
+    """
+    Optional passphrase gate (U-SEC-13). Pure ASGI like RequestIdMiddleware so
+    SSE streaming is untouched. Active only when ``APP_LOCK_PASSPHRASE`` is set;
+    requests must then carry ``X-App-Lock: <token>`` from ``POST /api/auth/unlock``.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        passphrase = settings.app_lock_passphrase
+        path = scope.get("path", "")
+        if not passphrase or path.startswith(_APP_LOCK_EXEMPT_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+        headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+        if hmac.compare_digest(headers.get("x-app-lock", ""), app_lock_token(passphrase)):
+            await self.app(scope, receive, send)
+            return
+        response = JSONResponse(
+            status_code=401,
+            content={
+                "error": {
+                    "code": "app_locked",
+                    "message": "App is locked. Unlock with your passphrase.",
+                    "details": {},
+                }
+            },
+        )
+        await response(scope, receive, send)
 
 
 def cors_middleware_kwargs() -> dict[str, object]:

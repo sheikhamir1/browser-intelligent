@@ -28,6 +28,7 @@ import { toast } from "sonner";
 
 import { Sidebar } from "@/components/layout/Sidebar.jsx";
 import { OfflineEmbeddingBanner } from "@/components/layout/OfflineEmbeddingBanner.jsx";
+import { AppLockScreen } from "@/components/layout/AppLockScreen.jsx";
 import { CommandPalette } from "@/components/command/CommandPalette.jsx";
 import { OnboardingWizard } from "@/components/onboarding/OnboardingWizard.jsx";
 import { DocumentPreviewDrawer } from "@/components/documents/DocumentPreviewDrawer.jsx";
@@ -45,7 +46,8 @@ import DesignLabPage from "@/pages/DesignLabPage.jsx";
 import NotFoundPage from "@/pages/NotFoundPage.jsx";
 import OfflinePage from "@/pages/OfflinePage.jsx";
 
-import { useHealth, useJobWatcher } from "@/hooks/queries.js";
+import { useHealth, useJobWatcher, useConfig } from "@/hooks/queries.js";
+import { APP_LOCK_TOKEN_KEY, appLockToken } from "@/lib/api.js";
 import { useI18n } from "@/lib/i18n.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import { useDrawerStore, useIngestStore, useSidebarStore } from "@/store/uiStore.js";
@@ -113,6 +115,11 @@ export default function App() {
   // Server-unreachable swap (U-UX-06): health probe failure replaces the
   // routed page with the offline page instead of N partial error states.
   const health = useHealth();
+  // App lock (U-SEC-13): when the backend advertises the lock and this tab
+  // has no token yet, the lock screen replaces the shell.
+  const appConfig = useConfig().data;
+  const [lockToken, setLockToken] = useState(() => appLockToken());
+  const appLocked = appConfig?.features?.app_lock === true && !lockToken;
 
   const onQueued = useCallback(
     (jobs, response) => {
@@ -262,6 +269,21 @@ export default function App() {
       </main>
     </>
   );
+
+  if (appLocked) {
+    return (
+      <AppLockScreen
+        onUnlock={(token) => {
+          try {
+            sessionStorage.setItem(APP_LOCK_TOKEN_KEY, token);
+          } catch {
+            // Private mode: token stays in memory for this mount only.
+          }
+          setLockToken(token || "unlocked");
+        }}
+      />
+    );
+  }
 
   return (
     // No opaque `bg-canvas` here on purpose: <body> already paints the canvas,

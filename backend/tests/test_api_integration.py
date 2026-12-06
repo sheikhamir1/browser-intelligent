@@ -294,8 +294,8 @@ class TestIngestion:
         assert client.get(f"/api/documents/{second_id}").json()["ingestion_status"] == "completed"
 
     def test_soft_delete_trash_restore_and_permanent(self, client) -> None:
-        keep_id, _ = ingest_text(client, title="Keep me around", body=PG_DOC)
-        drop_id, _ = ingest_text(client, title="Trash me please", body=PG_DOC)
+        keep_id, _ = ingest_text(client, title="Keep me around", body=PG_DOC + " keepmeunique")
+        drop_id, _ = ingest_text(client, title="Trash me please", body=PG_DOC + " trashmeunique")
 
         # Soft delete (the default): gone from live list/get/search, present in Trash.
         response = client.request("DELETE", f"/api/documents/{drop_id}")

@@ -233,6 +233,19 @@ def upsert_from_page(
     existing = session.scalar(select(Document).where(Document.normalized_url == normalized))
     now = datetime.now(UTC)
 
+    if existing is None and text:
+        # Cross-URL dedupe (U-DATA-06): identical extracted text under a new
+        # URL refreshes the existing row instead of storing a second copy
+        # (the normalized_url unique constraint would also block a literal
+        # duplicate URL, but same-content-different-URL needs this check).
+        by_hash = find_by_hash(session, hash_content(text))
+        if by_hash is not None:
+            existing = by_hash
+            logger.info(
+                "duplicate content under new URL; refreshing existing document",
+                extra=log_data(document_id=str(by_hash.id), url=url),
+            )
+
     if existing is not None:
         if not replace_existing:
             return existing, False

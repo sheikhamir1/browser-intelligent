@@ -6,6 +6,13 @@ caption-track extraction, and timedtext joining. The network paths themselves
 live against the configured deployment rather than in CI.
 """
 
+import asyncio
+import socket
+
+import pytest
+
+from app.core.config import settings
+from app.core.exceptions import ValidationError
 from app.services.ingestion import fetcher
 
 
@@ -73,3 +80,33 @@ def test_pick_transcript_prefers_manual_then_any():
     assert fetcher._pick_transcript([auto_first, manual_ur]) is manual_ur
     assert fetcher._pick_transcript([auto_first]) is auto_first
     assert fetcher._pick_transcript([]) is None
+
+
+def test_ssrf_guard_rejects_private_ip_literal():
+    with pytest.raises(ValidationError):
+        asyncio.run(fetcher._assert_public_target("http://10.0.0.5/secret"))
+
+
+def test_ssrf_guard_rejects_hostname_resolving_private(monkeypatch):
+    monkeypatch.setattr(
+        fetcher.socket,
+        "getaddrinfo",
+        lambda host, port, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.10", 0))],
+    )
+    assert settings.allow_private_urls is False
+    with pytest.raises(ValidationError):
+        asyncio.run(fetcher._assert_public_target("http://sneaky.example.com/"))
+
+
+def test_ssrf_guard_allows_public_resolution(monkeypatch):
+    monkeypatch.setattr(
+        fetcher.socket,
+        "getaddrinfo",
+        lambda host, port, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
+    asyncio.run(fetcher._assert_public_target("http://example.com/"))  # no raise
+
+
+def test_ssrf_guard_bypassed_when_private_urls_allowed(monkeypatch):
+    monkeypatch.setattr(settings, "allow_private_urls", True)
+    asyncio.run(fetcher._assert_public_target("http://127.0.0.1:8001/admin"))  # no raise

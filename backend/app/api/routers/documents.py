@@ -16,14 +16,21 @@ from sqlalchemy import delete, select
 
 from app.api.deps import SessionDep
 from app.api.serializers import chunk_payload, document_payload
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.logging import get_logger, log_data
 from app.db.database import session_scope
 from app.models import Document, DocumentChunk, IngestionStatus
 from app.services.ingestion import pipeline
 from app.schemas.document import (
     BulkReindexRequest,
+    CorpusExportResponse,
+    CorpusImportRequest,
+    CorpusImportResponse,
+    DeleteAllRequest,
+    DeleteAllResponse,
     DocumentDeleteResponse,
+    DocumentExportChunk,
+    DocumentExportItem,
     DocumentListResponse,
     DocumentPreviewResponse,
     DocumentRestoreResponse,
@@ -169,6 +176,53 @@ def summary(session: SessionDep) -> dict[str, Any]:
     }
 
 
+@router.get("/export", summary="Export the whole live corpus as JSON (chunks included)")
+def export_corpus(session: SessionDep) -> CorpusExportResponse:
+    """
+    Portable backup (U-DATA-04): every live document with its chunk text.
+    Embeddings are deliberately excluded — import re-embeds under the current
+    model, so an export survives provider/dimension changes.
+    """
+    from datetime import UTC, datetime
+
+    documents = session.scalars(
+        select(Document)
+        .where(Document.deleted_at.is_(None))
+        .order_by(Document.created_at.asc())
+    ).all()
+    items: list[DocumentExportItem] = []
+    for document in documents:
+        chunks = session.scalars(
+            select(DocumentChunk)
+            .where(DocumentChunk.document_id == document.id)
+            .order_by(DocumentChunk.chunk_index.asc())
+        ).all()
+        items.append(
+            DocumentExportItem(
+                url=document.url,
+                title=document.title,
+                description=document.description,
+                site_name=document.site_name,
+                author=document.author,
+                language=document.language,
+                source=document.source,
+                tags=[str(t) for t in ((document.extra_metadata or {}).get("tags") or [])],
+                chunks=[
+                    DocumentExportChunk(
+                        chunk_index=chunk.chunk_index,
+                        heading_path=chunk.heading_path,
+                        block_type=chunk.block_type,
+                        content=chunk.content,
+                        token_estimate=chunk.token_estimate or 0,
+                    )
+                    for chunk in chunks
+                ],
+            )
+        )
+    return CorpusExportResponse(exported_at=datetime.now(UTC), documents=items)
+
+
+
 @router.get("/{document_id}", response_model=dict, summary="One document (with its latest job)")
 def get_document(
     document_id: uuid.UUID,
@@ -285,6 +339,70 @@ def restore_many(payload: dict[str, Any], session: SessionDep) -> DocumentRestor
     restored = document_repo.restore_many(session, ids)
     session.commit()  # see delete_document: visibility must not race teardown
     return DocumentRestoreResponse(restored=restored, count=len(restored), failed=failed)  # type: ignore[arg-type]
+
+
+@router.post("/import", summary="Import a corpus export (re-chunk + re-embed in background)")
+async def import_corpus(payload: CorpusImportRequest) -> CorpusImportResponse:
+    """Restore an export from GET /export; duplicate URLs refresh in place."""
+    from starlette.concurrency import run_in_threadpool
+
+    if payload.version != 1:
+        raise ValidationError(f"Unsupported export version {payload.version} (expected 1)")
+    job_ids: list[uuid.UUID] = []
+    skipped: list[dict[str, Any]] = []
+    imported = 0
+    for item in payload.documents:
+        text = "\n\n".join(
+            chunk.content
+            for chunk in sorted(item.chunks, key=lambda c: c.chunk_index)
+            if chunk.content.strip()
+        )
+        if not text.strip():
+            skipped.append({"url": item.url, "error": "no chunk text"})
+            continue
+        try:
+            prepared = await run_in_threadpool(
+                pipeline.prepare_document,
+                url=item.url,
+                title=item.title,
+                text=text,
+                source="import",
+                tags=item.tags or None,
+            )
+        except Exception as exc:  # noqa: BLE001 - one bad item must not sink the import
+            logger.exception("corpus import item failed", extra=log_data(url=item.url, error=str(exc)[:200]))
+            skipped.append({"url": item.url, "error": str(exc)[:200]})
+            continue
+        imported += 1
+        if prepared.job_id:
+            pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
+            job_ids.append(uuid.UUID(prepared.job_id))
+    logger.info("corpus import finished", extra=log_data(imported=imported, skipped=len(skipped)))
+    return CorpusImportResponse(imported=imported, job_ids=job_ids, skipped=skipped)
+
+
+@router.post("/delete-all", response_model=DeleteAllResponse, summary="Delete every document (guarded; soft by default)")
+def delete_all(payload: DeleteAllRequest, session: SessionDep) -> DeleteAllResponse:
+    """
+    “Delete all my data” (U-DATA-07): requires ``{"confirm": true}``. Soft by
+    default (everything lands in Trash, restorable); ``permanent: true`` erases.
+    """
+    if payload.confirm is not True:
+        raise ValidationError('Pass {"confirm": true} to delete all documents')
+    if payload.permanent:
+        all_ids = list(session.scalars(select(Document.id)).all())
+        affected = document_repo.delete_many(session, all_ids)
+    else:
+        live_ids = list(
+            session.scalars(select(Document.id).where(Document.deleted_at.is_(None))).all()
+        )
+        affected = document_repo.soft_delete_many(session, live_ids)
+    session.commit()
+    logger.warning(
+        "delete-all executed",
+        extra=log_data(affected=len(affected), permanent=payload.permanent),
+    )
+    return DeleteAllResponse(affected=len(affected), permanent=payload.permanent)
 
 
 @router.post("/reindex", summary="Re-index selected documents, or the whole corpus with no ids")

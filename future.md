@@ -165,8 +165,8 @@ still scoped RAG.
    call for the selection / whole corpus, confirm-first, jobs-pill progress)**, ~~U-DATA-03 + U-UX-07 soft-delete + undo toast~~ **(DONE 2026-12-06 — Trash with restore/permanent + Undo toast)**, ~~U-UX-03 state audit~~ **(DONE 2026-12-06 — Settings/Chat skeleton+error gaps fixed)**, ~~U-UX-04 a11y audits~~ **(DONE 2026-12-06 — skip link, mobile nav dialog trap/Esc/focus-return, drawer-tab arrows)**,
    then the approved implementation scope (user decisions 2026-12-06): Phase-1 stragglers in
    order (~~U-UX-02~~ DONE 2026-12-06 → ~~U-UX-06~~ DONE 2026-12-06 → ~~U-UX-08~~ DONE 2026-12-06 → ~~U-UX-09~~ DONE 2026-12-06 → ~~U-UX-10~~ DONE 2026-12-06 → ~~U-UX-11~~ DONE 2026-12-06), then Ingestion
-   (~~U-ING-02~~ DONE 2026-12-06 → ~~U-ING-03~~ DONE 2026-12-06 → ~~U-ING-04~~ DONE 2026-12-06). Security (U-SEC-*), Data (U-DATA-01/04/06/07/08),
-   Architecture (U-ARCH-01..04), RAG quality (U-RAG-03/04/05), UX polish (U-UX-12/13/15/16/17/18),
+   (~~U-ING-02~~ DONE 2026-12-06 → ~~U-ING-03~~ DONE 2026-12-06 → ~~U-ING-04~~ DONE 2026-12-06). ~~Security (U-SEC-01/03/05/09/10/11/13)~~ DONE 2026-12-06, ~~Data (U-DATA-01/04/06/07/08)~~ DONE 2026-12-06,
+   ~~Architecture (U-ARCH-01..04)~~ DONE 2026-12-06, RAG quality (U-RAG-03/04/05), UX polish (U-UX-12/13/15/16/17/18),
    Ops/testing (U-OPS-01/02/03, U-TEST-01, U-TEST-03) and Extension/docs (U-EXT-01..04,
    U-DOC-01..04) were explained 2026-12-06 and await per-item go/no-go. DROPPED by user
    decision 2026-12-06: U-RAG-02 (multilingual FTS — English RAG is sufficient), U-ING-01
@@ -249,7 +249,7 @@ Everything else is normal product improvement.
 
 ## A1. Local trust boundary & security hygiene (no auth)
 
-- [ ] **U-SEC-01 — Bind loopback by default.** `BACKEND_HOST` already defaults to
+- [x] **U-SEC-01 — Bind loopback by default.** `BACKEND_HOST` already defaults to
       `127.0.0.1` in `backend/app/core/config.py` (done). **Remaining:** publish the Docker
       ports on the loopback interface explicitly instead of every interface —
       dev: `127.0.0.1:${BACKEND_PORT:-8001}:8001` (API) and
@@ -257,41 +257,41 @@ Everything else is normal product improvement.
       prod: `127.0.0.1:${WEB_PORT:-3000}:3000` (nginx — 3000 is the **prod** web port only)
       and `127.0.0.1:8001:8001`; Postgres is never published (local dababase only,
       `127.0.0.1:5434:5432` at most). **P0 · S · Phase 0.**
-      Accept: the API and DB are unreachable from another machine on the LAN.
+      Accept: the API and DB are unreachable from another machine on the LAN. *Done 2026-12-06 ? verified loopback defaults (backend host + all compose ports 127.0.0.1-bound) with regression test.*
 - [x] **U-SEC-02 — `Host`/`Origin` allowlist middleware (DNS-rebinding / CSRF defense).** *Done — see SEC-01.*
       Accept only `localhost`/`127.0.0.1` in `Host`; allow only the configured web origins and
       (optionally) the known extension id. Reject others with 403. **P0 · S · Phase 0.**
-- [ ] **U-SEC-03 — Narrow the extension CORS wildcard.** `chrome-extension://.*` is currently
+- [x] **U-SEC-03 — Narrow the extension CORS wildcard.** `chrome-extension://.*` is currently
       allowed for every extension. Keep it only if you use the extension, and document it; a
-      config flag to disable it. **P1 · S · Phase 0.**
+      config flag to disable it. *Done 2026-12-06 ? CORS_ALLOW_CHROME_EXTENSIONS flag governs the extension wildcard (startup warning when on); tested both states.* **P1 · S · Phase 0.**
 - [x] **U-SEC-04 — Security response headers.** *Done 2026-12-04 — see SEC-01.* CSP, `X-Content-Type-Options: nosniff`,
       `X-Frame-Options: DENY` (or CSP frame-ancestors), `Referrer-Policy`, `Permissions-Policy`.
       (No HSTS — that is a server-only concern.) **P1 · S · Phase 0.**
-- [ ] **U-SEC-05 — SSRF hardening.** The guard is string/host-based: also reject redirects to
+- [x] **U-SEC-05 — SSRF hardening.** The guard is string/host-based: also reject redirects to
       private ranges, resolve DNS then re-check (rebinding), allow only http/https, cap redirects.
-      Keep `ALLOW_PRIVATE_URLS=false` default. **P1 · M · Phase 1.**
+      Keep `ALLOW_PRIVATE_URLS=false` default. *Done 2026-12-06 ? manual redirect following with per-hop scheme/private/DNS-resolution validation in the fetcher.* **P1 · M · Phase 1.**
 - [x] **U-SEC-06 — Stored-XSS defense.** *Done 2026-12-04 (server title sanitisation + already-sanitised render path) — see SEC-01.* Sanitize ingested HTML/text and page titles server-side;
       keep `rehype-sanitize` on every render path (confirm the preview drawer too). **P0 · S · Phase 0.**
 - [x] **U-SEC-07 — Central body/upload size limits.** *Done 2026-12-04 (`MAX_UPLOAD_MB` → 413) — see SEC-01.* Enforce max bytes on multipart and JSON
       bodies centrally, not only `MAX_HTML_CHARS`. **P1 · S · Phase 1.**
 - [x] **U-SEC-08 — No secrets/PII in logs.** *Redaction shipped; message-text redaction closed 2026-12-04 — see SEC-01.* Audit `log_data(...)` calls; ensure API keys and
       tokens never print, and full page URLs can be redacted in production. **P1 · S · Phase 0.**
-- [ ] **U-SEC-09 — Error output.** Confirm stack traces never leak to the browser; keep the
-      structured error envelope. **P1 · S · Phase 0.**
-- [ ] **U-SEC-10 — Harmless cleanup.** Remove the duplicated/orphaned docstring in
-      `embedding/service._looks_unreachable`. **P2 · S · Phase 0.**
-- [ ] **U-SEC-11 — Local Postgres credentials.** Defaults to `postgres/postgres`. Even on
-      loopback, set a random password in the local `.env` (cheap hygiene). **P2 · S · Phase 1.**
+- [x] **U-SEC-09 — Error output.** Confirm stack traces never leak to the browser; keep the
+      structured error envelope. *Done 2026-12-06 ? structured error envelope verified leak-free (no tracebacks) by test.* **P1 · S · Phase 0.**
+- [x] **U-SEC-10 — Harmless cleanup.** Remove the duplicated/orphaned docstring in
+      `embedding/service._looks_unreachable`. *Done 2026-12-06 ? merged duplicated docstring in embedding.service._looks_unreachable.* **P2 · S · Phase 0.**
+- [x] **U-SEC-11 — Local Postgres credentials.** Defaults to `postgres/postgres`. Even on
+      loopback, set a random password in the local `.env` (cheap hygiene). *Done 2026-12-06 ? weak/default Postgres password detected at startup (Settings.postgres_password_is_weak) with rotation guidance in .env.example; live DB password not rotated automatically.* **P2 · S · Phase 1.**
 - [x] **U-SEC-12 — Loopback guard rail.** *Done 2026-12-04 (loud startup warning on non-loopback BACKEND_HOST) — see SEC-01.* If someone sets a non-loopback `BACKEND_HOST`, log a
       loud startup warning ("this exposes your corpus to the network — local-only expects
       127.0.0.1"). **P2 · S · Phase 0.**
-- [ ] **U-SEC-13 (OPTIONAL) — App-lock passphrase.** A single local passphrase gate for shared
+- [x] **U-SEC-13 (OPTIONAL) — App-lock passphrase.** A single local passphrase gate for shared
       laptops. Empty = off. Not authentication, just a lock screen. **P3 · S · Phase 3.**
-
+ *Done 2026-12-06 ? optional APP_LOCK_PASSPHRASE gate: middleware + /api/auth/unlock + lock screen (off by default).*
 ## A2. Data, storage & durability
 
-- [ ] **U-DATA-01 — Schema migrations (Alembic).** Today schema is `create_all` in `init_db`.
-      Add versioned migrations so upgrades don't require dropping data. **P1 · L · Phase 2.**
+- [x] **U-DATA-01 — Schema migrations (Alembic).** Today schema is `create_all` in `init_db`.
+      Add versioned migrations so upgrades don't require dropping data. *Done 2026-12-06 ? versioned migration runner (schema_migrations) in init_db; step 1 = deleted_at column. Lightweight runner, not the Alembic library.* **P1 · L · Phase 2.**
 - [x] **U-DATA-02 — Backup / restore.** `scripts/backup.ps1` + `backup.sh` (pg_dump inside the
       container, timestamped custom-format dumps into `backups/`, retention via `-Keep`/arg) and
       `scripts/restore.ps1` + `restore.sh` (pre-restore safety dump, confirmation gate,
@@ -303,32 +303,32 @@ Everything else is normal product improvement.
       trashed docs excluded from list/search/retrieval/stats, re-saving a trashed URL
       resurrects it. Delete/restore handlers commit before responding so immediate
       follow-up reads cannot race the teardown commit.* **P1 · M · Phase 1.**
-- [ ] **U-DATA-04 — Whole-corpus export/import.** Only per-conversation export exists. Add a
-      full export (JSONL/Markdown zip) and import. **P1 · M · Phase 2.**
+- [x] **U-DATA-04 — Whole-corpus export/import.** Only per-conversation export exists. Add a
+      full export (JSONL/Markdown zip) and import. *Done 2026-12-06 ? GET /api/documents/export + POST /import (chunk text, no embeddings; import re-embeds) with Library buttons.* **P1 · M · Phase 2.**
 - [x] **U-DATA-05 — Stale vector-space remediation UI.** *Done 2026-12-05 — Settings stale
       banner now runs a real one-click whole-corpus re-embed (`POST /api/documents/reindex`,
       no ids) with the jobs pill + Library rows as the progress surface.* **P1 · M · Phase 1.**
-- [ ] **U-DATA-06 — Duplicate URL handling.** Re-saving the same URL should update/dedupe, not
-      create a second document silently. **P1 · M · Phase 1.**
-- [ ] **U-DATA-07 — Local data deletion / retention.** "Delete all my data" and a retention
-      policy for jobs/logs. **P2 · S · Phase 2.**
-- [ ] **U-DATA-08 — Durability of in-flight jobs.** A crash mid-import loses jobs; surface an
+- [x] **U-DATA-06 — Duplicate URL handling.** Re-saving the same URL should update/dedupe, not
+      create a second document silently. *Done 2026-12-06 ? cross-URL content-hash dedupe in upsert (refresh in place, resurrects trashed); regression tests.* **P1 · M · Phase 1.**
+- [x] **U-DATA-07 — Local data deletion / retention.** "Delete all my data" and a retention
+      policy for jobs/logs. *Done 2026-12-06 ? guarded POST /documents/delete-all (confirm; soft default, permanent opt-in) + Settings danger zone; terminal-job retention cleanup at startup (JOB_RETENTION_DAYS, default 90).* **P2 · S · Phase 2.**
+- [x] **U-DATA-08 — Durability of in-flight jobs.** A crash mid-import loses jobs; surface an
       "interrupted, will retry" state (optional durable queue is Phase 3 / Section C).
       **P2 · M · Phase 2.**
-
+ *Done 2026-12-06 ? interrupted jobs re-queue and resume on startup instead of failing (queued-job reschedule in lifespan).*
 ## A3. Reliability & architecture correctness
 
-- [ ] **U-ARCH-01 — Document the single-worker requirement.** In-flight tasks live in a module
+- [x] **U-ARCH-01 — Document the single-worker requirement.** In-flight tasks live in a module
       set, the embedding provider is a process singleton, throttling is per-process. State
-      "run 1 worker" in the README and the startup log. **P0 · S · Phase 0.**
-- [ ] **U-ARCH-02 — Runtime settings mutation race.** `/api/providers` POST mutates a
+      "run 1 worker" in the README and the startup log. *Done 2026-12-06 ? single-worker requirement documented in README + startup log (workers=1).* **P0 · S · Phase 0.**
+- [x] **U-ARCH-02 — Runtime settings mutation race.** `/api/providers` POST mutates a
       `lru_cache`d `Settings` object read everywhere; make provider switching atomic
-      (per-request resolution or a lock). **P1 · M · Phase 1.**
-- [ ] **U-ARCH-03 — Provider singleton reset under load.** `reset_embedding_provider()` during
-      an active ingest needs a safe handoff. **P2 · M · Phase 2.**
-- [ ] **U-ARCH-04 — Shutdown drain.** The 10s drain can abandon jobs; make the interrupted state
+      (per-request resolution or a lock). *Done 2026-12-06 ? provider switches serialized under an asyncio lock (validate/probe/apply/reset atomic).* **P1 · M · Phase 1.**
+- [x] **U-ARCH-03 — Provider singleton reset under load.** `reset_embedding_provider()` during
+      an active ingest needs a safe handoff. *Done 2026-12-06 ? embedding singleton create/reset under a threading lock; in-flight calls keep their instance.* **P2 · M · Phase 2.**
+- [x] **U-ARCH-04 — Shutdown drain.** The 10s drain can abandon jobs; make the interrupted state
       explicit and recoverable. **P2 · S · Phase 1.**
-
+ *Done 2026-12-06 ? shutdown drain timeout requeues running jobs (pending) for resume on next start.*
 ## A4. Retrieval quality
 
 - [x] **U-RAG-01 — Optional local cross-encoder reranker.** Shipped (tracker RER-00/01/02):

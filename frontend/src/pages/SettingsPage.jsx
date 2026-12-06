@@ -24,9 +24,13 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Activity, CheckCircle2, ChevronRight, CircleDashed, ExternalLink, Loader2, Moon, PlayCircle, Sun, XCircle } from "lucide-react";
 
-import { API_BASE, chatApi, healthApi, searchApi, statsApi } from "@/lib/api.js";
+import { API_BASE, chatApi, documentsApi, healthApi, searchApi, statsApi } from "@/lib/api.js";
 import { cn, duration } from "@/lib/format.js";
 import { Button } from "@/components/ui/Button.jsx";import { Card, CardBody, CardHeader, ErrorState, SkeletonRows } from "@/components/ui/Surfaces.jsx";
+import { ConfirmDialog } from "@/components/ui/Overlays.jsx";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/queryClient.js";
+import { toastError, toastSuccess } from "@/lib/toast.js";
 import { Field, Input, Segmented, Slider, Switch } from "@/components/ui/Forms.jsx";
 import { Kbd } from "@/components/ui/Forms.jsx";
 import { Header } from "@/components/layout/Header.jsx";
@@ -97,6 +101,8 @@ export function SettingsPage() {
   const clearOverrides = useSettings((state) => state.clearOverrides);
 
   const [includeLlm, setIncludeLlm] = useState(false);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(null);
+  const queryClient = useQueryClient();
   const [steps, setSteps] = useState([]);
   const [running, setRunning] = useState(false);
   const [probe, setProbe] = useState("chunking");
@@ -427,8 +433,58 @@ export function SettingsPage() {
                 )}
               </CardBody>
             </Card>
+
+            <Card>
+              <CardHeader
+                title="Danger zone"
+                subtitle="Delete-everything actions. Moving to Trash is reversible; erasing is not."
+              />
+              <CardBody className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="danger" size="sm" onClick={() => setConfirmDeleteAll(false)}>
+                    Delete all data (to Trash)
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteAll(true)}>
+                    Erase everything permanently
+                  </Button>
+                </div>
+                <p className="text-[12px] leading-relaxed text-muted">
+                  Export a backup from the Library first if you might want this data back. Conversations keep
+                  their already-written answers either way.
+                </p>
+              </CardBody>
+            </Card>
           </div>
         </div>
+
+        <ConfirmDialog
+          open={confirmDeleteAll !== null}
+          onOpenChange={(value) => (value ? null : setConfirmDeleteAll(null))}
+          title={confirmDeleteAll ? "Erase every document permanently?" : "Delete all data?"}
+          description={
+            confirmDeleteAll
+              ? "Every document and chunk will be permanently erased. This cannot be undone."
+              : "Every document moves to Trash — hidden from search and Chat, restorable from the Trash view. Nothing is erased yet."
+          }
+          confirmLabel={confirmDeleteAll ? "Erase everything" : "Move all to Trash"}
+          onConfirm={async () => {
+            const permanent = confirmDeleteAll === true;
+            setConfirmDeleteAll(null);
+            try {
+              const result = await documentsApi.deleteAll(permanent);
+              toastSuccess(
+                permanent
+                  ? `Erased ${result.affected} document${result.affected === 1 ? "" : "s"} permanently`
+                  : `Moved ${result.affected} document${result.affected === 1 ? "" : "s"} to Trash`,
+              );
+              void queryClient.invalidateQueries({ queryKey: ["documents"] });
+              void queryClient.invalidateQueries({ queryKey: queryKeys.stats });
+              void queryClient.invalidateQueries({ queryKey: queryKeys.documentSummary });
+            } catch (error) {
+              toastError(`Delete all failed: ${errorMessage(error)}`);
+            }
+          }}
+        />
       </div>
     </div>
   );

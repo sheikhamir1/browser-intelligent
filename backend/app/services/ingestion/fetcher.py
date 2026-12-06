@@ -21,8 +21,9 @@ import html as _html
 import ipaddress
 import json
 import re
+import socket
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
@@ -293,6 +294,41 @@ async def _fetch_youtube_transcript_scrape(video_id: str) -> tuple[str, str | No
     return built, title
 
 
+async def _assert_public_target(url: str) -> None:
+    """
+    SSRF gate for one fetch hop (U-SEC-05): http(s) only, no private/loopback
+    hosts, and — for hostnames — every resolved IP must be public. The DNS
+    check defeats rebinding-style names that resolve inward; callers run it
+    for the initial URL and for every redirect hop.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValidationError(f"Only http(s) URLs can be fetched (got {parsed.scheme or 'no scheme'!r})")
+    if settings.allow_private_urls:
+        return
+    if is_private_host(url):
+        raise ValidationError(
+            f"Refusing to fetch private/loopback host {parsed.hostname!r}. "
+            "Set ALLOW_PRIVATE_URLS=true in .env if you intentionally want to index localhost pages."
+        )
+    host = parsed.hostname or ""
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, host, None)
+    except (OSError, UnicodeError) as exc:
+        raise FetchError(f"Could not resolve host {host!r}: {exc}") from exc
+    for info in infos:
+        sockaddr = info[4] if len(info) > 4 else ()
+        ip_text = str(sockaddr[0]) if sockaddr else ""
+        try:
+            ip = ipaddress.ip_address(ip_text)
+        except ValueError:
+            continue
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            raise ValidationError(
+                f"Host {host!r} resolves to a non-public address ({ip_text}); blocked by the SSRF guard."
+            )
+
+
 async def fetch_html(url: str) -> tuple[str, str | None]:
     """
     Fetch ``url`` and return ``(html, page_title)``.
@@ -301,14 +337,8 @@ async def fetch_html(url: str) -> tuple[str, str | None]:
     blocked host, non-HTML body, too large, unreachable.
     """
     target = normalize_url(url) or (url or "").strip()
+    await _assert_public_target(target)
     parsed = urlparse(target)
-    if parsed.scheme not in {"http", "https"}:
-        raise ValidationError(f"Only http(s) URLs can be fetched (got {parsed.scheme or 'no scheme'!r})")
-    if not settings.allow_private_urls and is_private_host(target):
-        raise ValidationError(
-            f"Refusing to fetch private/loopback host {parsed.hostname!r}. "
-            "Set ALLOW_PRIVATE_URLS=true in .env if you intentionally want to index localhost pages."
-        )
 
     # YouTube (U-ING-03): transcripts ingest as articles; the watch page
     # itself is a JS shell with nothing to clean.
@@ -318,22 +348,31 @@ async def fetch_html(url: str) -> tuple[str, str | None]:
 
     client_kwargs: dict[str, Any] = {
         "timeout": httpx.Timeout(settings.url_fetch_timeout_seconds, connect=10.0),
-        "follow_redirects": True,
+        # Redirects are followed manually below so every hop passes the SSRF
+        # gate (scheme + private host + DNS) before it is fetched.
+        "follow_redirects": False,
         "headers": {
             "user-agent": BROWSER_UA,
             "accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
             "accept-language": "en-US,en;q=0.9",
         },
-        # One retry: DNS blips and 503s from CDNs are common and transient.
-        # Redirect depth is a client option (Limits only caps pool size).
-        "max_redirects": 6,
     }
 
     async def attempt() -> httpx.Response:
+        current = target
         async with httpx.AsyncClient(**client_kwargs) as client:
-            response = await client.get(target)
-            await raise_for_status(response)
-            return response
+            for _hop in range(7):
+                await _assert_public_target(current)
+                response = await client.get(current)
+                if response.status_code in (301, 302, 303, 307, 308):
+                    location = response.headers.get("location")
+                    if not location:
+                        return response
+                    current = urljoin(current, location)
+                    continue
+                await raise_for_status(response)
+                return response
+        raise FetchError(f"Too many redirects fetching {target}")
 
     try:
         response = await await_with_retry(attempt, attempts=2, what=f"fetch {parsed.hostname}")

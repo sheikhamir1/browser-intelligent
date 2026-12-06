@@ -287,6 +287,12 @@ class Settings(BaseSettings):
     allowed_hosts: str = "localhost,127.0.0.1,api"
     #: The extension ships without a fixed origin, so allow all chrome-extension pages.
     cors_allow_chrome_extensions: bool = True
+    #: Optional app-lock passphrase (U-SEC-13). Empty = unlocked. When set, the
+    #: API requires the unlock token (POST /api/auth/unlock) on every request
+    #: except health/unlock itself. Local shared-laptop lock screen, not auth.
+    app_lock_passphrase: str = ""
+    #: Terminal ingestion jobs older than this are pruned at startup (U-DATA-07).
+    job_retention_days: int = 90
     #: Central request body / upload cap (U-SEC-07). Requests whose Content-Length
     #: exceeds this are rejected with 413 before reaching a handler; complements the
     #: per-field MAX_HTML_CHARS and the transcribe endpoint's own limit.
@@ -431,6 +437,12 @@ class Settings(BaseSettings):
     def max_upload_bytes(self) -> int:
         """Central request-body / upload cap in bytes (U-SEC-07)."""
         return self.max_upload_mb * 1_000_000
+
+    @property
+    def postgres_password_is_weak(self) -> bool:
+        """True for unset/default/short DB passwords (U-SEC-11 startup warning)."""
+        value = self.postgres_password or ""
+        return value in {"", "postgres", "password"} or len(value) < 12
 
     @computed_field  # type: ignore[prop-decorator]
     @property

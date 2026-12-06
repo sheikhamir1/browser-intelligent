@@ -124,6 +124,57 @@ class BulkReindexRequest(ApiModel):
     ids: list[uuid.UUID] | None = Field(default=None, max_length=1000)
 
 
+class DocumentExportChunk(ApiModel):
+    chunk_index: int
+    heading_path: str | None = None
+    block_type: str = "paragraph"
+    content: str
+    token_estimate: int = 0
+
+
+class DocumentExportItem(ApiModel):
+    url: str
+    title: str | None = None
+    description: str | None = None
+    site_name: str | None = None
+    author: str | None = None
+    language: str | None = None
+    source: str = "import"
+    tags: list[str] = Field(default_factory=list)
+    chunks: list[DocumentExportChunk] = Field(default_factory=list)
+
+
+class CorpusExportResponse(ResponseModel):
+    version: int = 1
+    exported_at: datetime
+    documents: list[DocumentExportItem] = Field(default_factory=list)
+
+
+class CorpusImportRequest(ApiModel):
+    """``{"version": 1, "documents": [...]}`` as produced by GET /export."""
+
+    version: int = 1
+    documents: list[DocumentExportItem] = Field(default_factory=list, max_length=5000)
+
+
+class CorpusImportResponse(ResponseModel):
+    imported: int = 0
+    job_ids: list[uuid.UUID] = Field(default_factory=list)
+    skipped: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DeleteAllRequest(ApiModel):
+    """Guarded delete-everything (U-DATA-07): requires explicit confirm."""
+
+    confirm: bool = False
+    permanent: bool = False
+
+
+class DeleteAllResponse(ResponseModel):
+    affected: int = 0
+    permanent: bool = False
+
+
 class SearchRequest(ApiModel):
     """Semantic/hybrid search without generation (fast, no tokens)."""
 

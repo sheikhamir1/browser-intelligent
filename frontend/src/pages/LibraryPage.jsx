@@ -8,12 +8,14 @@
  * and it doubles as the react-query cache key (see `queryParams()`), which is
  * why there is no separate "search" mutation to keep in sync.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Boxes,
   ChevronLeft,
   ChevronRight,
+  Download,
   Layers,
   MessageSquare,
   RefreshCcw,
@@ -23,10 +25,12 @@ import {
   Tags,
   Trash2,
   Undo2,
+  Upload,
   X,
 } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { toastSuccess } from "@/lib/toast.js";
+import { toastError, toastSuccess } from "@/lib/toast.js";
+import { documentsApi } from "@/lib/api.js";
 
 import { cn, number as fmtNumber, relativeTime } from "@/lib/format.js";
 import { Button, IconButton, TagChip } from "@/components/ui/Button.jsx";
@@ -38,7 +42,7 @@ import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
-import { useConfig, useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument, useReindexMany, useRestoreDocuments } from "@/hooks/queries.js";
+import { errorMessage, useConfig, useDeleteDocuments, useDocumentList, useDocumentSummary, useJobWatcher, useReindexDocument, useReindexMany, useRestoreDocuments } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
 
 const PAGE_SIZES = [15, 25, 50, 100];
@@ -101,6 +105,39 @@ export function LibraryPage() {
   const restoreMany = useRestoreDocuments();
   const reindex = useReindexDocument();
   const reindexMany = useReindexMany();
+  const queryClient = useQueryClient();
+  const importInputRef = useRef(null);
+
+  const onExport = async () => {
+    try {
+      const data = await documentsApi.exportCorpus();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "browser-intelligence-export.json";
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toastSuccess(`Exported ${data.documents?.length ?? 0} documents`);
+    } catch (error) {
+      toastError(`Export failed: ${errorMessage(error)}`);
+    }
+  };
+
+  const onImportFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const payload = JSON.parse(await file.text());
+      const result = await documentsApi.importCorpus(payload);
+      toastSuccess(`Importing ${result.imported} document${result.imported === 1 ? "" : "s"}`);
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+      void queryClient.invalidateQueries({ queryKey: ["ingest"] });
+    } catch (error) {
+      toastError(`Import failed: ${errorMessage(error)}`);
+    }
+  };
   const inTrash = store.status === "trash";
   const busyIds = useMemo(() => Object.values(watcher.progress ?? {}).filter((job) => job?.document_id).map((job) => job.document_id), [watcher.progress]);
 
@@ -349,6 +386,25 @@ export function LibraryPage() {
                       >
                         Re-index all
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<Download className="size-3.5" />}
+                        onClick={() => void onExport()}
+                        title="Download the whole library (with chunk text) as JSON"
+                      >
+                        Export
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<Upload className="size-3.5" />}
+                        onClick={() => importInputRef.current?.click()}
+                        title="Import a corpus export JSON (re-embeds in the background)"
+                      >
+                        Import
+                      </Button>
+                      <input ref={importInputRef} type="file" accept="application/json,.json" className="hidden" aria-label="Import corpus JSON file" onChange={(event) => void onImportFile(event)} />
                       {softDeleteOk && summary.data?.trashed ? (
                         <Button
                           size="sm"

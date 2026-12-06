@@ -251,6 +251,14 @@ cd backend && source .venv/bin/activate
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir app
 ```
 
+> **Single worker only (U-ARCH-01).** Run exactly one uvicorn worker (the
+> default) — never `--workers N`. In-flight embedding jobs are asyncio tasks
+> owned by this process, the embedding provider is a process-wide singleton
+> with rate-limit state, and runtime provider switches mutate in-process
+> settings. Multiple workers would split jobs/throttle state across
+> processes and lose track of running work on shutdown. Interrupted jobs are
+> re-queued and resumed on the next start instead of being lost.
+
 ```bash
 curl -s localhost:8001/api/health | python3 -m json.tool   # "status": "ok"
 open http://localhost:8001/docs                             # Swagger UI

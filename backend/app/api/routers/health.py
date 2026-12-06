@@ -255,8 +255,28 @@ def config() -> dict:
             # back to permanent-delete wording so Trash is never promised
             # by a backend that cannot keep it.
             "soft_delete": True,
+            # App-lock gate (U-SEC-13): frontend shows the lock screen only
+            # when the operator set APP_LOCK_PASSPHRASE.
+            "app_lock": bool(settings.app_lock_passphrase),
         },
     }
+
+
+@router.post("/auth/unlock", summary="Unlock the app lock with the configured passphrase")
+def unlock(payload: dict) -> dict:
+    """Exchange the passphrase for the stateless ``X-App-Lock`` token."""
+    import hmac
+
+    from fastapi import HTTPException
+
+    from app.core.middleware import app_lock_token
+
+    supplied = str(payload.get("passphrase") or "")
+    if not settings.app_lock_passphrase:
+        return {"unlocked": True, "token": ""}
+    if not hmac.compare_digest(supplied, settings.app_lock_passphrase):
+        raise HTTPException(status_code=401, detail="Incorrect passphrase")
+    return {"unlocked": True, "token": app_lock_token(supplied)}
 
 
 @router.get("/stats", summary="Corpus + job statistics")

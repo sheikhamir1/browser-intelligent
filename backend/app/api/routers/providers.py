@@ -22,6 +22,7 @@ Two deliberate limits, both stated to the caller instead of being hidden:
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Query
@@ -45,6 +46,12 @@ from app.services.retrieval.rerank import rerank_batch_size
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/providers", tags=["providers"])
+
+#: Serializes runtime provider switches (U-ARCH-02): the handler validates,
+#: probes, then mutates global settings + resets singletons as one sequence.
+#: Two concurrent POSTs could otherwise interleave probe/apply/reset and
+#: leave settings describing a provider that was never probed (or vice versa).
+_switch_lock = asyncio.Lock()
 
 
 def _chat_description() -> dict[str, Any]:
@@ -200,6 +207,18 @@ async def get_providers(
 
 @router.post("", summary="Switch the chat and/or embedding provider at runtime")
 async def patch_providers(
+    payload: ProviderPatchRequest,
+    session: SessionDep,
+    require_ready: bool = Query(
+        False,
+        description="Reject the change (409) if the chosen Ollama arm is unreachable or missing its model",
+    ),
+) -> dict:
+    async with _switch_lock:
+        return await _patch_providers_locked(payload, session, require_ready)
+
+
+async def _patch_providers_locked(
     payload: ProviderPatchRequest,
     session: SessionDep,
     require_ready: bool = Query(

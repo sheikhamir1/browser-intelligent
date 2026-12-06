@@ -34,6 +34,7 @@ import hashlib
 import itertools
 import math
 import re
+import threading
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -564,20 +565,17 @@ def _first_line(exc: BaseException) -> str:
 
 def _looks_unreachable(exc: BaseException) -> bool:
     """
-    Walk the cause chain, not just the outermost exception.
-
-    ``await_with_retry`` re-raises as ``ProviderError("... failed after 4 attempt(s):
-    <original>")``, so by the time the caller sees it the ConnectionError is two
-    levels down. Matching only the outer type is what made a dead daemon look like a
-    mysterious generic provider failure.
-    """
-    """
     Is this error "the daemon is not there" rather than "the daemon said no"?
 
-    The distinction matters because only the first is worth rewriting into setup
+    Walk the cause chain, not just the outermost exception:
+    ``await_with_retry`` re-raises as ``ProviderError("... failed after 4
+    attempt(s): <original>")``, so by the time the caller sees it the
+    ConnectionError is two levels down. Matching only the outer type is what
+    made a dead daemon look like a mysterious generic provider failure. The
+    distinction matters because only the first is worth rewriting into setup
     instructions - and because the exception type differs by transport (httpx
-    ``ConnectError`` vs ``ollama``'s wrapped ``ConnectionError``), so we also match
-    on the message text of any ConnectionError.
+    ``ConnectError`` vs ``ollama``'s wrapped ``ConnectionError``), so we also
+    match on the message text of any ConnectionError.
     """
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -615,7 +613,11 @@ def _l2_normalize(vector: Sequence[float]) -> list[float]:
 
 
 _provider: EmbeddingProvider | None = None
-_provider_lock = asyncio.Lock()
+#: Guards the singleton swap (create/reset). Threading (not asyncio) lock: the
+#: critical sections are synchronous, and reset must stay safe to call from
+#: sync handlers too. In-flight embed calls keep their own provider reference,
+#: so a reset never disturbs work already running (U-ARCH-03).
+_provider_lock = threading.Lock()
 
 
 async def get_embedding_provider() -> EmbeddingProvider:
@@ -623,7 +625,7 @@ async def get_embedding_provider() -> EmbeddingProvider:
     global _provider
     if _provider is not None:
         return _provider
-    async with _provider_lock:
+    with _provider_lock:
         if _provider is None:
             _provider = create_embedding_provider()
     return _provider
@@ -676,10 +678,13 @@ def reset_embedding_provider() -> None:
 
     Used by tests, and by ``POST /api/providers`` after a provider/model change -
     the singleton caches dimension and batching decisions, so keeping it alive across
-    a switch would mix two vector spaces.
+    a switch would mix two vector spaces. Swap happens under the same lock as
+    creation (U-ARCH-03): concurrent get/reset calls can never observe a
+    half-built singleton, and in-flight calls keep the instance they started with.
     """
     global _provider
-    _provider = None
+    with _provider_lock:
+        _provider = None
 
 
 def vector_to_pgsql(vector: Iterable[float]) -> str:

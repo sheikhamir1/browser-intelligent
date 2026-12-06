@@ -45,12 +45,13 @@ from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import get_logger, log_data, setup_logging
 from app.core.middleware import (
+    AppLockMiddleware,
     HostOriginGuardMiddleware,
     RequestIdMiddleware,
     SecurityHeadersAndSizeMiddleware,
     cors_middleware_kwargs,
 )
-from app.db.database import dispose_engine
+from app.db.database import dispose_engine, get_engine
 from app.db.init_db import init_db
 
 logger = get_logger(__name__)
@@ -84,6 +85,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
             extra=log_data(backend_host=settings.backend_host),
         )
 
+    # U-SEC-11: the shipped default Postgres password is public knowledge; warn
+    # (without ever logging the value) until the operator sets a real one.
+    if settings.postgres_password_is_weak:
+        logger.warning(
+            "POSTGRES_PASSWORD is unset, the well-known default, or shorter than 12 chars - "
+            "set a random password in .env (rotate with ALTER USER on the live DB, then update .env; "
+            "see .env.example)",
+        )
+
+    # U-SEC-03: the extension-origin wildcard is convenient but broad.
+    if settings.cors_allow_chrome_extensions:
+        logger.warning(
+            "chrome-extension CORS wildcard enabled (CORS_ALLOW_CHROME_EXTENSIONS=true) - "
+            "any installed extension may call this API; disable it if you do not use the extension"
+        )
+
     app.state.started_at = time.time()
     app.state.schema_summary = None
     app.state.embedding_provider = None
@@ -110,6 +127,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001 - surfaced by /api/health and on first use
         logger.error("embedding provider unavailable", extra=log_data(error=str(exc)[:400]))
 
+    # U-DATA-08: resume jobs a previous process left queued (reconcile requeues
+    # interrupted ones with unembedded chunks; shutdown requeues its own).
+    try:
+        from app.db.init_db import find_resumable_jobs
+        from app.services.ingestion import pipeline
+
+        resumable = await asyncio.to_thread(find_resumable_jobs, get_engine())
+        for job_id, document_id in resumable:
+            pipeline.schedule_embedding_job(job_id, document_id)
+        if resumable:
+            logger.info("resumed interrupted jobs", extra=log_data(jobs=len(resumable)))
+    except Exception as exc:  # noqa: BLE001 - resume is best-effort; jobs stay queued for retry
+        logger.debug("queued-job resume skipped", extra=log_data(error=str(exc)[:160]))
+
     from app.services.providers.llm import active_model_name, resolve_provider
 
     logger.info(
@@ -126,6 +157,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
             else settings.vector_space,
             database=settings.postgres_db,
             docs="/docs" if settings.enable_api_docs else "disabled",
+            # U-ARCH-01: in-flight jobs and provider singletons live in process
+            # memory, so exactly one worker may run (uvicorn --workers 1).
+            workers=1,
         ),
     )
     try:
@@ -139,8 +173,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
             await asyncio.wait_for(pipeline.await_pending_jobs(timeout=10.0), timeout=12.0)
         except TimeoutError:
             logger.warning(
-                "background ingestion jobs still running at shutdown; leaving them to be reconciled"
+                "background ingestion jobs still running at shutdown; requeueing them for resume on next start"
             )
+            try:
+                from app.db.init_db import requeue_running_jobs
+
+                requeued = await asyncio.to_thread(requeue_running_jobs, get_engine())
+                logger.info("requeued interrupted jobs", extra=log_data(jobs=requeued))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("shutdown requeue skipped", extra=log_data(error=str(exc)[:160]))
         except Exception as exc:  # noqa: BLE001
             logger.debug("shutdown drain skipped", extra=log_data(error=str(exc)[:160]))
         dispose_engine()
@@ -179,6 +220,8 @@ def create_app() -> FastAPI:
     # NOTE: GZipMiddleware streams SSE through un-buffered for
     # text/event-stream, so token streaming is unaffected.
     app.add_middleware(HostOriginGuardMiddleware)
+    # App lock (U-SEC-13): no-op unless APP_LOCK_PASSPHRASE is set.
+    app.add_middleware(AppLockMiddleware)
     # Just inside the host guard so its 413/403 and every API response both get the
     # hardening headers, and oversized uploads are refused before any work happens.
     app.add_middleware(SecurityHeadersAndSizeMiddleware)
