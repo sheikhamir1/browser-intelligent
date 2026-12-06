@@ -166,10 +166,11 @@ still scoped RAG.
    then the approved implementation scope (user decisions 2026-12-06): Phase-1 stragglers in
    order (~~U-UX-02~~ DONE 2026-12-06 → ~~U-UX-06~~ DONE 2026-12-06 → ~~U-UX-08~~ DONE 2026-12-06 → ~~U-UX-09~~ DONE 2026-12-06 → ~~U-UX-10~~ DONE 2026-12-06 → ~~U-UX-11~~ DONE 2026-12-06), then Ingestion
    (~~U-ING-02~~ DONE 2026-12-06 → ~~U-ING-03~~ DONE 2026-12-06 → ~~U-ING-04~~ DONE 2026-12-06). ~~Security (U-SEC-01/03/05/09/10/11/13)~~ DONE 2026-12-06, ~~Data (U-DATA-01/04/06/07/08)~~ DONE 2026-12-06,
-   ~~Architecture (U-ARCH-01..04)~~ DONE 2026-12-06, RAG quality (U-RAG-03/04/05), UX polish (U-UX-12/13/15/16/17/18),
+   ~~Architecture (U-ARCH-01..04)~~ DONE 2026-12-06, RAG quality (~~U-RAG-03~~ DONE 2026-12-06, U-RAG-04 pending decision, ~~U-RAG-05~~ DROPPED 2026-12-06), UX polish (U-UX-12/13/15/16/17/18),
    Ops/testing (U-OPS-01/02/03, U-TEST-01, U-TEST-03) and Extension/docs (U-EXT-01..04,
    U-DOC-01..04) were explained 2026-12-06 and await per-item go/no-go. DROPPED by user
-   decision 2026-12-06: U-RAG-02 (multilingual FTS — English RAG is sufficient), U-ING-01
+   decision 2026-12-06: U-RAG-02 (multilingual FTS — English RAG is sufficient), U-RAG-05
+   (multilingual embeddings preset — no multilingual RAG), U-ING-01
    (PDF/Office ingestion), U-TEST-02 (Playwright E2E).
 
 **Port reference (corrected 2026-12-02):** dev frontend **5174** in Docker / **5173** native ·
@@ -337,16 +338,18 @@ Everything else is normal product improvement.
 - [ ] **U-RAG-02 — Keyword arm is English-hardcoded. DROPPED 2026-12-06 (user decision: English RAG is sufficient for this deployment).** `to_tsvector('english')` + English
       stopwords. Add language-aware FTS and a `simple`/trigram fallback so Arabic/Urdu/Chinese
       keyword search works. **P1 · L · Phase 2.**
-- [ ] **U-RAG-03 — Surface weak answers.** When the similarity floor kills all hits, the code
-      silently falls back to raw fused hits. Show a **low-confidence badge** in chat instead of
-      pretending the answer is grounded. **P1 · S · Phase 1.**
+- [x] **U-RAG-03 — Surface weak answers.** *Done (verified 2026-12-06) — backend
+      ``low_confidence`` (similarity floor dropped every candidate) rides the
+      debug payload into a warn badge on the answer ("low confidence" + tooltip)
+      instead of pretending the answer is grounded. Pinned by ChatMessage test.*
+      **P1 · S · Phase 1.**
 - [ ] **U-RAG-04 — Optional query expansion / HyDE** for vague questions (opt-in).
       **P2 · M · Phase 3.**
 - [x] **U-RAG-06 — Adaptive routing (LLM router).** The model decides per question:
       `retrieve` / `direct` / `clarify`, with a greeting fast-path. Shipped 2026-12-03
       (`chains.route_query`, `service._prepare`, `enable_adaptive_routing`, Settings
       toggle). Fixes the "greeting → garbage RAG wall" bug. **P1 · M · Phase 1.**
-- [ ] **U-RAG-05 — Multilingual embeddings preset.** Add a documented BGE-M3 / multilingual-e5
+- [ ] **U-RAG-05 — Multilingual embeddings preset. DROPPED 2026-12-06 (user decision: no multilingual RAG support; the incumbent BGE-M3 already covers the deployment's needs).** Add a documented BGE-M3 / multilingual-e5
       option (works locally via Ollama) for Urdu/Arabic/Chinese. **P1 · M · Phase 2.**
 
 ## A5. Ingestion coverage

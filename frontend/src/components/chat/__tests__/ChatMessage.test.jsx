@@ -66,6 +66,11 @@ describe("ChatMessage", () => {
     expect(screen.queryByText(/not grounded in your saved pages/i)).not.toBeInTheDocument();
   });
 
+  it("badges low-confidence answers grounded on weak fallback hits (U-RAG-03)", () => {
+    render({ retrieval_meta: { low_confidence: true } });
+    expect(screen.getByText(/low confidence/i)).toBeInTheDocument();
+  });
+
   it("offers Retry on the errored last message", async () => {
     const onRetry = vi.fn();
     render({ content: "", error_message: "Upstream model timed out", status: "error" }, { isLast: true, onRetry });
