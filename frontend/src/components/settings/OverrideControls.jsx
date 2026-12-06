@@ -138,6 +138,14 @@ export function OverrideControls({ config, overrides = {}, onChange, onReset, sh
             onCheckedChange={(value) => onChange("rewrite_query", value)}
           />
         </Row>
+        <Row configDefault={retrieval.query_expansion_enabled ?? false} value={values.hyde} onRevert={() => onChange("hyde", undefined)}>
+          <Switch
+            label="HyDE expansion"
+            description="Embed a hypothetical answer instead of the question (extra model call)"
+            checked={Boolean(values.hyde)}
+            onCheckedChange={(value) => onChange("hyde", value)}
+          />
+        </Row>
       </section>
 
       {showGeneration ? (
