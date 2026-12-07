@@ -42,7 +42,7 @@ class Settings(BaseSettings):
 
     # ------------------------------------------------------------------ app ---
     app_name: str = "Browser Intelligence RAG"
-    app_version: str = "2.0.0"
+    app_version: str = "1.0.0"
     environment: Environment = "development"
     log_level: LogLevel = "INFO"
     #: Emit one JSON object per log line (good for docker logs / log shippers).

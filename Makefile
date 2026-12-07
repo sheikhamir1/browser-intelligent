@@ -113,9 +113,9 @@ check: ## every static gate that does not need a browser or a database
 # --------------------------------------------------------------------- docker --
 
 .PHONY: docker-up
-docker-up: env ## full dev stack (postgres + api + vite) with hot reload
-	docker compose up -d --build
-	@echo "app      http://localhost:$(WEB_PORT)"
+docker-up: env ## dev stack (postgres + hot-reload api + vite)
+	docker compose --profile dev up -d --build postgres api-dev frontend
+	@echo "frontend http://localhost:$${FRONTEND_PORT:-5174}"
 	@echo "api      http://localhost:$${BACKEND_PORT:-8001}/docs"
 
 .PHONY: docker-logs
@@ -135,27 +135,9 @@ docker-reset: ## stop and DELETE all indexed data
 	docker compose down -v
 	docker volume rm -f browser-intelligence-pgdata || true
 
-# Local models: layer the Ollama override onto either compose file. The models are
-# pulled into a named volume once, then survive every `down`.
-.PHONY: docker-ollama
-docker-ollama: env ## dev stack + a local Ollama daemon (no API key needed)
-	docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build
-	@echo "api      http://localhost:$${BACKEND_PORT:-8001}/docs"
-	@echo "ollama   http://localhost:$${OLLAMA_PORT:-11434}  (models live in the ollama_models volume)"
-	@echo "next:    make ollama-pull   then set LLM_PROVIDER/EMBEDDING_PROVIDER=ollama in .env"
-
-.PHONY: ollama-pull
-ollama-pull: ## pull a chat model + nomic-embed-text into the ollama container
-	docker compose -f docker-compose.yml -f docker-compose.ollama.yml exec ollama ollama pull nomic-embed-text
-	docker compose -f docker-compose.yml -f docker-compose.ollama.yml exec ollama ollama pull llama3.1:8b
-
-.PHONY: ollama-list
-ollama-list: ## what the daemon has installed (also shown by GET /api/providers)
-	docker compose -f docker-compose.yml -f docker-compose.ollama.yml exec ollama ollama list
-
-.PHONY: docker-ollama-down
-docker-ollama-down: ## stop the stack including ollama (model volume kept)
-	docker compose -f docker-compose.yml -f docker-compose.ollama.yml down
+# Local models: run Ollama natively on the host and set
+# OLLAMA_BASE_URL=http://host.docker.internal:11434 in .env (no compose override).
+# A containerized Ollama exists only in the ephemeral test stack (docker-compose.e2e.yml).
 
 .PHONY: docker-seed
 docker-seed: ## ingest sample pages into the running stack
@@ -163,12 +145,12 @@ docker-seed: ## ingest sample pages into the running stack
 
 .PHONY: docker-prod
 docker-prod: env ## built SPA behind nginx on port 3000 (override with WEB_PORT=)
-	docker compose -f docker-compose.prod.yml up -d --build
+	docker compose up -d --build
 	@echo "one origin now: http://localhost:$${WEB_PORT:-3000} (app, /api, /docs)"
 
 .PHONY: docker-prod-down
 docker-prod-down:
-	docker compose -f docker-compose.prod.yml down
+	docker compose down
 
 .PHONY: docker-test
 docker-test: ## run the backend test suite inside the api container

@@ -1,7 +1,7 @@
 # Backend project config: pytest + ruff (no build step needed for FastAPI).
 [project]
 name = "browser-intelligence-rag-backend"
-version = "2.0.0"
+version = "1.0.0"
 description = "Local-first RAG over saved web pages (FastAPI + LangChain + pgvector)"
 requires-python = ">=3.11"
 

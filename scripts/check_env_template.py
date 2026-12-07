@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "backend" / "app" / "core" / "config.py"
 ENV_TEMPLATE = ROOT / ".env.example"
-COMPOSE_FILES = [ROOT / "docker-compose.yml", ROOT / "docker-compose.prod.yml"] + sorted(ROOT.glob("docker-compose.*.yml"))
+COMPOSE_FILES = [ROOT / "docker-compose.yml", *sorted(ROOT.glob("docker-compose.*.yml"))]
 
 #: Keys that are consumed by something other than Settings (image build args, the
 #: postgres image's own env, frontend proxy targets, compose-level ports).

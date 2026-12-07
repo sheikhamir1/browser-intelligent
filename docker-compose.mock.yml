@@ -60,7 +60,7 @@ services:
     #   docker compose -p bi-mock -f docker-compose.mock.yml exec ollama ollama pull bge-m3)
 
   api:
-    image: browser-intelligence-api:2.0.0
+    image: browser-intelligence-api:1.0.0
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -99,7 +99,7 @@ services:
       start_period: 60s
 
   web:
-    image: browser-intelligence-web:2.0.0
+    image: browser-intelligence-web:1.0.0
     build:
       context: .
       dockerfile: frontend/Dockerfile.prod

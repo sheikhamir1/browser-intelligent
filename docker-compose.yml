@@ -16,7 +16,7 @@
 # `docker compose up` adopts the running bi-postgres and its data as-is.
 #
 # Image discipline: every built image carries an explicit name AND the app
-# version tag (browser-intelligence-api:2.0.0 etc.) — never bare :latest, in
+# version tag (browser-intelligence-api:1.0.0 etc.) — never bare :latest, in
 # production or testing, so an artifact's identity is never ambiguous.
 #
 # --- Development (opt-in profile) ---------------------------------------------
@@ -55,7 +55,7 @@ services:
     # (The dev profile below publishes it on loopback for psql/DBeaver.)
 
   api:
-    image: browser-intelligence-api:2.0.0
+    image: browser-intelligence-api:1.0.0
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -84,7 +84,7 @@ services:
       start_period: 60s
 
   web:
-    image: browser-intelligence-web:2.0.0
+    image: browser-intelligence-web:1.0.0
     build:
       context: .
       dockerfile: frontend/Dockerfile.prod
@@ -107,7 +107,7 @@ services:
   # --- dev profile: hot-reload API (same image, bind-mounted source) ----------
   api-dev:
     profiles: ["dev"]
-    image: browser-intelligence-api-dev:2.0.0
+    image: browser-intelligence-api-dev:1.0.0
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -144,7 +144,7 @@ services:
   # --- dev profile: Vite dev server with HMR -----------------------------------
   frontend:
     profiles: ["dev"]
-    image: browser-intelligence-frontend:2.0.0
+    image: browser-intelligence-frontend:1.0.0
     build:
       context: .
       dockerfile: frontend/Dockerfile

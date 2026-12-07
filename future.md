@@ -1,9 +1,9 @@
 # Browser Intelligence RAG — Local-First Improvement & Feature Roadmap
 
-> **Status (2026-12-07): ** **implementation complete.** `F-UX-16 (Installable PWA)`
-> was built and browser-verified — every roadmap item is now done or explicitly
-> dropped. Everything below marked DROPPED was closed by user decision; Section C is
-> a closed parking lot.
+> **Status (2026-12-08): v1.0.0 released.** **Implementation complete.** `F-UX-16
+> (Installable PWA)` was built and browser-verified and F-DEV-08's ephemeral E2E
+> runner shipped — every roadmap item is now done or explicitly dropped. Everything
+> below marked DROPPED was closed by user decision; Section C is a closed parking lot.
 > **Scope decision (confirmed): LOCAL-ONLY.** This product is a personal, single-user,
 > local-first tool. It runs on the user's own machine and is never exposed to the public
 > internet. There is **no** accounts/sign-in/multi-user/VPS scope.
@@ -607,10 +607,11 @@ Everything else is normal product improvement.
 - [x] **F-DEV-07 — Opt-in local webhooks** (ingest-complete) for personal automation.
       **P3 · M · Phase 3.**
 - [x] **F-DEV-08 — Ephemeral Docker E2E environment (one-click, self-destructing).**
-      Discussed + designed 2026-12-06, implementation deferred — do not forget. One command
-      (`scripts\e2e.ps1`) brings up a fully isolated stack, seeds data through the real API,
-      runs Playwright end-to-end tests in a real browser, emits a report, and destroys
-      everything. Design:
+      Shipped 2026-12-07. One command (`backend\venv\Scripts\python.exe scripts\e2e.py`)
+      brings up a fully isolated stack, seeds data through the real API, runs Playwright
+      end-to-end tests in a real browser, emits a report, and destroys everything
+      (`end-to-end-testing.md` is the manual reproduction path). Flags: `--seed N`,
+      `--headed`, `--keep-alive`, `--skip-browser`. Design (as built):
       - `docker-compose.e2e.yml` with its **own compose project name, volume, and database
         name** (`browser_intelligence_e2e`) — never shares the prod stack's `pgdata` volume,
         so `down -v` physically cannot touch production data. Loopback ports that don't
@@ -636,8 +637,8 @@ Everything else is normal product improvement.
         reuses the existing prod images/entrypoints but with project name `bi-e2e`, its own
         pgvector block, own volume, `POSTGRES_DB=browser_intelligence_e2e`, loopback-only
         ports (API 18001 / frontend 15174, increment-if-busy); the running production stack
-        (:8001/:5174 + its `pgdata` volume) is never named, shared, or stopped. (2) A seed
-        script (`scripts\seed_e2e.py`, API-only) generates 20–30 varied mock documents
+        (:8001/:5174 + its `pgdata` volume) is never named, shared, or stopped. (2) A built-in
+        seeder (API-only) generates 20–30 varied mock documents
         (default 25; topics/tags/folders, some deliberately duplicate/dead-link edge cases)
         and ingests them via `POST /api/ingest/text` so chunking, jobs, the embedding gate,
         and search are all exercised for real; fast profile uses hash embeddings
@@ -645,25 +646,26 @@ Everything else is normal product improvement.
         (bge-m3, several minutes). (3) Playwright (official container image or host npx,
         matching our probe pattern) drives the E2E frontend through the flows above plus
         theme-contrast spot checks, writing an HTML report, JUnit XML, and failure
-        screenshots to `e2e-report/`. (4) `scripts\e2e.ps1` orchestrates: preflight
+        screenshots to `e2e-report/`. (4) `scripts/e2e.py` orchestrates: preflight
         (docker present, ports free) → `compose up -d --build` → wait healthy → seed →
         run tests → print summary → **always** `down -v` in `finally`.
       - **Automation + visibility (clarified 2026-12-06):** fully automated — one command
         runs the whole lifecycle with no manual steps; the runner streams a timestamped
         transcript live (stack start → seed counts → each flow PASS/FAIL as it happens).
-        Default browser mode is headless (fast, logs only), but `-Headed` opens a real
+        Default browser mode is headless (fast, logs only), but `--headed` opens a real
         Chromium window on your screen visibly clicking through every flow, and
-        `-KeepAlive` leaves the stack running afterwards for manual poking. Screenshots
+        `--keep-alive` leaves the stack running afterwards for manual poking. Screenshots
         are captured per flow regardless of mode and kept in the report.
-      - **How it will be used / what you will observe:** you run one command
-        (`.\scripts\e2e.ps1`, optionally `-RealOllama`, `-SeedCount 25`, `-Headed`,
-        `-KeepAlive`). You observe a numbered, timestamped transcript (stack starting →
-        25 docs ingested with job progress → each Playwright flow passing or failing with
-        its step name; with `-Headed` you additionally *watch* the browser do it), then a
-        final report path and PASS/FAIL exit code. Total wall-clock target: **5–10 minutes**
-        end-to-end (fast profile). Because the database is throwaway, every run starts from
-        absolute zero — a failure can never be "leftover state", and production data is
-        structurally unreachable from         this stack (separate project/volume/DB name/ports).
+      - **How it is used / what you observe:** run one command
+        (`backend\venv\Scripts\python.exe scripts\e2e.py`, optionally `--seed 25`,
+        `--headed`, `--keep-alive`, `--skip-browser`). You observe a numbered, timestamped
+        transcript (stack starting → 25 docs ingested with job progress → each Playwright
+        flow passing or failing with its step name; with `--headed` you additionally
+        *watch* the browser do it), then a final report path and PASS/FAIL exit code.
+        Total wall-clock target: **5–10 minutes** end-to-end. Because the database is
+        throwaway, every run starts from absolute zero — a failure can never be "leftover
+        state", and production data is structurally unreachable from this stack (separate
+        project/volume/DB name/ports).
       - **Status 2026-12-07:** stack built and smoke-proven (`docker-compose.e2e.yml` +
         consolidated 2-file Docker layout; real Ollama bge-m3 embeddings + real Gemini API
         chat verified inside it, then torn down with production untouched). Built since:

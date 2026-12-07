@@ -7,8 +7,8 @@
 #   1. Checks if Ollama is installed (opens download page if not)
 #   2. Starts Ollama if not running
 #   3. Pulls required models from .env (or uses defaults)
-#   4. Starts 3 Docker containers: postgres, api, frontend
-#   5. Restarts API to pick up .env settings
+#   4. Starts 3 Docker containers (dev profile): postgres, api-dev, frontend
+#   5. Points the Dockerized API at the host daemon and restarts it to pick up .env
 #
 # GPU: Ollama runs natively on Windows, so it gets full GPU access automatically.
 
@@ -216,27 +216,33 @@ if ($embeddingProvider -eq "ollama") {
 }
 
 # ---------------------------------------------------------------------------
-# 5. Start Docker containers
+# 5. Start Docker containers (dev profile: hot-reload api + vite)
 # ---------------------------------------------------------------------------
 Write-Host ""
 Write-Host "[5/6] Starting Docker containers..." -ForegroundColor Cyan
 
 Set-Location $repoRoot
 
-$composeArgs = @(
-    "-f", "docker-compose.yml"
-    "-f", "docker-compose.local.yml"
-    "up", "-d", "--build"
-)
+# The Dockerized API reaches natively-running Ollama via the host gateway. The old
+# docker-compose.local.yml override was folded into docker-compose.yml, so this .env
+# key is the supported way to point the API at the host daemon.
+$ollamaBaseUrl = "http://host.docker.internal:11434"
+$envLines = Get-Content $envPath
+if (-not ($envLines -match "^\s*OLLAMA_BASE_URL\s*=")) {
+    Add-Content -Path $envPath -Value ""
+    Add-Content -Path $envPath -Value "# Dockerized API -> native Ollama on the host"
+    Add-Content -Path $envPath -Value "OLLAMA_BASE_URL=$ollamaBaseUrl"
+    Write-Host "  Added OLLAMA_BASE_URL=$ollamaBaseUrl to .env" -ForegroundColor Gray
+}
 
-& docker compose @composeArgs
+& docker compose --profile dev up -d --build postgres api-dev frontend
 if ($LASTEXITCODE -ne 0) {
     Write-Host "  ERROR: Docker Compose failed" -ForegroundColor Red
     exit 1
 }
 
-Write-Host "  Restarting API to pick up .env..." -ForegroundColor Gray
-docker compose -f docker-compose.yml -f docker-compose.local.yml restart api
+Write-Host "  Restarting the API container to pick up .env..." -ForegroundColor Gray
+docker compose restart api-dev
 
 # ---------------------------------------------------------------------------
 # 6. Done
@@ -246,13 +252,13 @@ Write-Host "========================================" -ForegroundColor Green
 Write-Host "  Setup Complete!" -ForegroundColor Green
 Write-Host "========================================" -ForegroundColor Green
 Write-Host ""
-Write-Host "  Frontend:  http://localhost:5173" -ForegroundColor Cyan
+Write-Host "  Frontend:  http://localhost:5174" -ForegroundColor Cyan
 Write-Host "  API:       http://localhost:8001" -ForegroundColor Cyan
 Write-Host "  Health:    http://localhost:8001/api/health" -ForegroundColor Cyan
-Write-Host "  Postgres:  localhost:5432" -ForegroundColor Cyan
+Write-Host "  Postgres:  internal to the compose network (not published)" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  Ollama is running natively with GPU access." -ForegroundColor Green
-Write-Host "  Docker containers have live-reload enabled." -ForegroundColor Gray
+Write-Host "  Docker containers have live-reload enabled (dev profile)." -ForegroundColor Gray
 Write-Host ""
-Write-Host "  To stop: docker compose -f docker-compose.yml -f docker-compose.local.yml down" -ForegroundColor Gray
+Write-Host "  To stop: docker compose --profile dev down" -ForegroundColor Gray
 Write-Host ""

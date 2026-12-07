@@ -7,7 +7,7 @@ misspelled (silently ignored, so the setting never applies), or that an nginx
 config buffers SSE. All of that is checkable from the source files, so this script
 checks it:
 
-    python3 scripts/check_docker.py            # both compose files
+    python3 scripts/check_docker.py            # every compose file
     python3 scripts/check_docker.py --quiet
 
 Exit code 0 = everything resolves; 1 = at least one problem printed.
@@ -27,11 +27,11 @@ except ImportError:  # pragma: no cover - dependency of the dev extra
     raise SystemExit(2)
 
 ROOT = Path(__file__).resolve().parents[1]
-#: Every compose file the repo ships, including optional overrides such as
-#: docker-compose.ollama.yml. Overrides are checked with the same rules as the base
-#: files, because an override can break the stack just as reliably (a replaced
-#: `depends_on`, an unbacked named volume, a typo in a service name).
-COMPOSE_FILES = ["docker-compose.yml", "docker-compose.prod.yml", *[p.name for p in sorted(ROOT.glob("docker-compose.*.yml"))]]
+#: Every compose file the repo ships: the single production file plus optional
+#: overlay/isolated stacks (e2e, mock). Overrides are checked with the same rules as
+#: the base files, because an override can break the stack just as reliably (a
+#: replaced `depends_on`, an unbacked named volume, a typo in a service name).
+COMPOSE_FILES = ["docker-compose.yml", *[p.name for p in sorted(ROOT.glob("docker-compose.*.yml"))]]
 CONFIG_PY = ROOT / "backend" / "app" / "core" / "config.py"
 
 # Settings keys that come from the container runtime rather than the app.
@@ -156,10 +156,10 @@ def base_service_names(path: Path) -> set[str]:
     """
     Services defined by the file this one layers onto.
 
-    ``docker-compose.ollama.yml`` legitimately says ``depends_on: postgres`` without
-    defining postgres - compose resolves it against ``docker-compose.yml`` at run
-    time. Validating an override in isolation would call that an error, so the base
-    names are folded in.
+    An override (e.g. ``docker-compose.mock.yml``) legitimately says
+    ``depends_on: postgres`` without defining postgres - compose resolves it against
+    ``docker-compose.yml`` at run time. Validating an override in isolation would call
+    that an error, so the base names are folded in.
     """
     base = ROOT / "docker-compose.yml"
     if path.name == base.name or not base.exists():
@@ -281,7 +281,7 @@ def main() -> int:
     if not args.quiet:
         for note in findings.notes:
             print(f"  note: {note}")
-        print(f"\u2713 docker setup: {findings.checks} checks passed (compose files, Dockerfile COPY paths, mounts, env keys, nginx SSE + SPA rules).")
+        print(f"OK docker setup: {findings.checks} checks passed (compose files, Dockerfile COPY paths, mounts, env keys, nginx SSE + SPA rules).")
     return 0
 
 

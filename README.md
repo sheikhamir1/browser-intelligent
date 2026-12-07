@@ -440,24 +440,24 @@ docker compose --profile dev down
 # Ollama keeps running natively (no Docker to stop)
 ```
 
-### Fully-local Ollama in Docker (no GPU)
+### Fully-local Ollama in Docker
 
-If you do not want Ollama on your host at all, use the Docker-based override:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build
-```
-
-Ollama runs in a container (CPU only, unless you add the GPU override below). Models are auto-pulled
-on first run by the entrypoint script.
-
-### GPU passthrough for Docker-based Ollama (experimental)
-
-If you have NVIDIA Container Toolkit set up in WSL2, layer this file on top:
+The production stack (`docker-compose.yml`) does not bundle Ollama. For day-to-day
+use, run Ollama natively on the host and point the API at it via `.env`:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.ollama.yml -f docker-compose.ollama.gpu.yml up -d --build
+# .env
+OLLAMA_BASE_URL=http://host.docker.internal:11434
 ```
+
+```bash
+docker compose up -d --build
+```
+
+For a throwaway, fully containerised run (including an Ollama service for bge-m3
+embeddings), use the ephemeral E2E stack in `docker-compose.e2e.yml` — see
+`end-to-end-testing.md`. The old `docker-compose.ollama*.yml` overrides were folded
+into the single production file and no longer exist.
 
 ### Environment inside containers
 
@@ -705,27 +705,22 @@ curl -s localhost:8001/api/providers | python3 -c "import json,sys; print(json.l
 
 ### Run it fully local (Docker)
 
-`docker-compose.ollama.yml` is an *override*: it adds an Ollama service (weights in a
-named volume so `down` keeps them) and points the API at it over the compose network.
-`make` targets exist for each step:
+The single production file (`docker-compose.yml`) has no bundled Ollama. Run Ollama
+natively on the host and point the API at it from inside the containers:
 
 ```bash
-make docker-ollama        # postgres + api + vite + ollama, --build included
-make ollama-pull          # docker exec … ollama pull bge-m3 + llama3.2:1b
-make ollama-list          # what that daemon actually has
-make docker-ollama-down   # stop; the ollama_models volume survives
+# .env
+OLLAMA_BASE_URL=http://host.docker.internal:11434
 ```
 
-Without `make`, use a natively running Ollama from inside the containers by
-pointing the API at the host (`OLLAMA_BASE_URL=http://host.docker.internal:11434`
-in `.env`, then `docker compose up -d` to re-read it). A containerised Ollama
-service exists in the ephemeral test stack (`docker-compose.e2e.yml`), which is
-the supported way to run the whole thing in Docker for testing:
+```bash
+docker compose up -d --build   # re-reads .env
+```
 
-Inside the network the API must use `OLLAMA_BASE_URL=http://ollama:11434`, which the
-override sets for you; `localhost:11434` from your host still works because the port is
-published for `ollama pull`. To keep the daemon off your LAN, delete the `ports:` block —
-containers reach each other by service name without it.
+The API then talks to your host daemon over `host.docker.internal`. For a fully
+containerised, throwaway stack (including an Ollama service for bge-m3 embeddings),
+use the ephemeral E2E stack in `docker-compose.e2e.yml`; inside that network the API
+uses `OLLAMA_BASE_URL=http://ollama:11434` automatically. See `end-to-end-testing.md`.
 
 First answer after a cold start is slow (model load). That is `OLLAMA_KEEP_ALIVE`, not a
 bug: raise it (`30m` default) or send a throwaway question after `up`.
@@ -816,7 +811,7 @@ python3 scripts/check_env_template.py    # every .env.example / compose key is a
 
 `check_env_template.py` exists because settings load with `extra="ignore"`: a stale or
 misspelt key in a template is not an error, it is a setting that silently does nothing. Both
-checkers also validate the optional `docker-compose.ollama.yml` override.
+checkers also validate every compose file the repo ships (production, e2e, mock).
 
 What the tests actually pin down (rather than "coverage for its own sake"):
 
@@ -1061,7 +1056,7 @@ Notes that matter when you actually need it:
 | `could not connect to server ... localhost:5432` while inside a container | `localhost` inside a container is the container | use `POSTGRES_HOST=postgres` (the compose files already override this for you) |
 | Health says `checks.embeddings.ok=false: 429` | Gemini free-tier rate limit during a big ingest | raise `EMBEDDING_MIN_DELAY_SECONDS`, lower `EMBEDDING_BATCH_SIZE`/`EMBEDDING_MAX_CONCURRENCY`; the re-embed job is retry-safe (already-embedded chunks are skipped) |
 | Answers cite `[4]` but only 3 sources are shown | working as intended: the normaliser drops out-of-range markers, and `grounded` reflects what survived | check the `normalized` frame/debug panel; loosen `MIN_SIMILARITY` or raise `TOP_K_RESULTS` |
-| `Cannot reach Ollama at http://127.0.0.1:11434` | daemon not running, or on another host/port; inside a container `localhost` is the container itself | `ollama serve` (or `make docker-ollama`, whose override sets `OLLAMA_BASE_URL=http://ollama:11434`); confirm with `curl localhost:11434/api/version` |
+| `Cannot reach Ollama at http://127.0.0.1:11434` | daemon not running, or on another host/port; inside a container `localhost` is the container itself | `ollama serve`; for a Dockerized API set `OLLAMA_BASE_URL=http://host.docker.internal:11434` in `.env` and `docker compose up -d`; confirm with `curl localhost:11434/api/version` |
 | health says `model 'x' is not installed`, or the switch returns `409` | name differs from `ollama list`, or it was pulled by a different daemon/user | `ollama pull <name>`; `GET /api/providers` lists what the *configured* daemon reports, and the Settings card turns those into one-click chips |
 | Answers ignore half of the retrieved sources | Ollama's 2048-token `num_ctx` dropped the oldest prompt tokens — reads like a model problem, is a config one | keep `OLLAMA_NUM_CTX` above `CONTEXT_TOKEN_BUDGET` (the 16384 default is) |
 | First question after start takes 10-30 s, later ones are fast | model cold load | raise `OLLAMA_KEEP_ALIVE` (`30m` by default) or send a throwaway question after `up` |

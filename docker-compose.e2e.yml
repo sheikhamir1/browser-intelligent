@@ -19,7 +19,7 @@
 #     but inference is REAL — embeddings run on the in-compose Ollama (bge-m3) and
 #     chat uses the actual API key/model from .env (env_file below; keys are never
 #     printed or committed). No local LLM model is installed in this stack.
-#   - Images carry explicit version tags (browser-intelligence-api:2.0.0 — the
+#   - Images carry explicit version tags (browser-intelligence-api:1.0.0 — the
 #     same artifact as production), never bare :latest, even for testing.
 #   - The ollama image is pinned to the locally cached 0.35.0 tag (no pull needed
 #     if you already have it); model weights (~3.2 GB) live in bi-e2e-ollama and are
@@ -57,7 +57,7 @@ services:
 
   api:
     # Same versioned artifact as production (promote, don't rebuild differently).
-    image: browser-intelligence-api:2.0.0
+    image: browser-intelligence-api:1.0.0
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -104,7 +104,7 @@ services:
       start_period: 60s
 
   web:
-    image: browser-intelligence-web:2.0.0
+    image: browser-intelligence-web:1.0.0
     build:
       context: .
       dockerfile: frontend/Dockerfile.prod

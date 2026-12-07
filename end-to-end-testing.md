@@ -22,8 +22,8 @@ Pick **one** — they do the same things, in the same order:
   model this stack installs — there is intentionally **no local chat LLM**), chat
   by the real API key/model from your `.env`. Data is mock (sample docs + generated
   notes), never your real corpus.
-- Every built image is version-tagged (`browser-intelligence-api:2.0.0`,
-  `browser-intelligence-web:2.0.0`) — never bare `:latest`.
+- Every built image is version-tagged (`browser-intelligence-api:1.0.0`,
+  `browser-intelligence-web:1.0.0`) — never bare `:latest`.
 - Disk: first run downloads bge-m3 (~1.2 GB) into the E2E volume and builds two
   images (layers mostly cached/shared with production). Teardown deletes the
   volumes; images stay cached for the next run.
@@ -268,8 +268,8 @@ Invoke-RestMethod http://localhost:8001/api/health   # production still ok, real
 
 ## Disk footprint (measured 2026-12-07)
 
-- Images: `browser-intelligence-api:2.0.0` (6.42 GB incl. shared layers with the
-  production build cache) and `browser-intelligence-web:2.0.0` (58 MB); the
+- Images: `browser-intelligence-api:1.0.0` (6.42 GB incl. shared layers with the
+  production build cache) and `browser-intelligence-web:1.0.0` (58 MB); the
   Ollama image (`ollama/ollama:0.35.0`, 5.5 GB) is reused from your local cache.
 - While running: E2E volumes hold bge-m3 (~1.2 GB) + a small throwaway database.
 - After `down -v`: volumes/containers gone (~1.2 GB reclaimed); cached images
