@@ -11,6 +11,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --host --port 5173",
+    "serve:lan": "node scripts/serve-lan.mjs",
     "test": "npm run check:api && vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

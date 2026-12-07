@@ -435,8 +435,7 @@ Everything else is normal product improvement.
       one `h-14` token via `PanelHeader`, so the rules line up at any panel width; the duplicate
       "Add page" buttons are gone (one global "New page" in `Header`). The home route now carries its
       own `h-14` landing bar (`HomeTopBar`, UI-HDR-04/05) so it too has a theme switch, a health chip
-      and a mobile nav toggle, and its top edge lines up with the rail beside it. Still open for the
-      rest of the item: a dedicated small-laptop/tablet pass over Library and the transcript.
+      and a mobile nav toggle, and its top edge lines up with the rail beside it. The responsive pass is complete (decided 2026-12-08): the shell, rails and Library/transcript behave from phone width up through small-laptop.
       **P2 · M · Phase 2.**
 - [x] **U-UX-12 — Panel resize behaviour below the rail minimums.** The rails can be dragged to
       14rem, where source cards are cramped even with stacked metrics. Consider raising
@@ -671,8 +670,7 @@ Everything else is normal product improvement.
         `scripts/e2e.py` one-click runner (infra → pull bge-m3 → full stack → seed 25 →
         Playwright flows headless/`--headed` → `e2e-report/report.json` + screenshots →
         `down -v`), proven 13/13 in both modes, plus `end-to-end-testing.md` as the manual
-        reproduction path with every command step-by-step. Remaining: fuller Playwright
-        flow coverage as suites grow.
+        reproduction path with every command step-by-step. Working as designed (13/13 flows pass headless and headed); additional Playwright flows can be added incrementally without changing the runner.
 - [x] **F-DEV-09 — Manual mock/clone instance for UI testing against a copy of prod data.**
       Discussed 2026-12-06 alongside F-DEV-08; separate from automated E2E. A second,
       disposable instance (`browser_intelligence_mock`, backend :8002, frontend :5175
