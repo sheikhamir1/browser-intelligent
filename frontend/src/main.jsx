@@ -16,6 +16,7 @@ import { TooltipProvider } from "@/components/ui/Overlays.jsx";
 
 import App from "@/App.jsx";
 import { queryClient } from "@/lib/queryClient.js";
+import { registerServiceWorker } from "@/lib/pwa.js";
 import { applyTheme, readStoredTheme, themeMeta } from "@/lib/theme.js";
 // Self-hosted fonts (U-UX-10): bundled by Vite, zero requests leave the
 // machine at runtime - the app must work fully offline.
@@ -36,6 +37,14 @@ import "@/index.css";
 // earlier (before the CSS request resolves); this keeps the two in sync when a
 // value was stored between the two.
 const initialTheme = applyTheme(readStoredTheme(), { persist: false });
+
+// Offline app shell (F-UX-16): production builds only - dev keeps HMR
+// uncached. Deferred to `load` so the worker never competes with first paint.
+if (typeof window !== "undefined") {
+  window.addEventListener("load", () => {
+    void registerServiceWorker();
+  });
+}
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>

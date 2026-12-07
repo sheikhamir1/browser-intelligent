@@ -1,22 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <!-- Browser Intelligence mark: browser window + knowledge graph, filled node = grounded passage.
-       Same geometry as src/components/ui/Logo.jsx; PNG siblings are rasterized from this shape. -->
+  <!-- Browser Intelligence mark: a browser window holding two source passages
+       (outline nodes) that feed one haloed, sparking answer node - the grounded
+       passage. Same geometry as src/components/ui/Logo.jsx; the PNG siblings
+       (favicons, apple-touch, PWA and extension icons) are rasterized from this
+       viewBox, so keep them in sync when editing. -->
   <defs>
     <linearGradient id="bi-badge" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#111c31"/>
       <stop offset="1" stop-color="#020617"/>
     </linearGradient>
+    <radialGradient id="bi-light" cx="0.26" cy="0.16" r="0.9">
+      <stop offset="0" stop-color="#7dd3fc" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#7dd3fc" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="bi-mark" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#5eead4"/>
       <stop offset="1" stop-color="#22d3ee"/>
     </linearGradient>
   </defs>
-  <rect x="2.5" y="2.5" width="43" height="43" rx="13" fill="url(#bi-badge)"/>
-  <rect x="2.5" y="2.5" width="43" height="43" rx="13" fill="none" stroke="#22d3ee" stroke-opacity="0.35" stroke-width="1.5"/>
-  <rect x="12" y="11.5" width="24" height="25" rx="4.5" fill="none" stroke="url(#bi-mark)" stroke-width="2.4"/>
-  <path d="M12 18.5h24" stroke="url(#bi-mark)" stroke-width="1.8" stroke-opacity="0.5" stroke-linecap="round"/>
-  <path d="M18.6 25.2 28.4 23.2M18.6 25.2 22.6 30.8M28.4 23.2 22.6 30.8" stroke="#5eead4" stroke-width="1.5" stroke-opacity="0.75" stroke-linecap="round"/>
-  <circle cx="18.6" cy="25.2" r="1.9" fill="#5eead4"/>
-  <circle cx="28.4" cy="23.2" r="1.9" fill="#5eead4"/>
-  <circle cx="22.6" cy="30.8" r="2.8" fill="url(#bi-mark)"/>
+  <rect x="2.5" y="2.5" width="43" height="43" rx="12" fill="url(#bi-badge)"/>
+  <rect x="2.5" y="2.5" width="43" height="43" rx="12" fill="url(#bi-light)"/>
+  <rect x="2.5" y="2.5" width="43" height="43" rx="12" fill="none" stroke="#22d3ee" stroke-opacity="0.32" stroke-width="1.4"/>
+
+  <!-- Browser window -->
+  <rect x="8.5" y="9.5" width="31" height="29" rx="5.5" fill="none" stroke="url(#bi-mark)" stroke-width="2.3"/>
+  <path d="M8.5 16.6h31" stroke="url(#bi-mark)" stroke-width="1.6" stroke-opacity="0.45" stroke-linecap="round"/>
+  <circle cx="13.4" cy="13" r="1.35" fill="#5eead4"/>
+  <circle cx="17.6" cy="13" r="1.35" fill="#5eead4" fill-opacity="0.5"/>
+
+  <!-- Two source passages feeding the grounded answer -->
+  <path d="M12.8 23.6 18.78 26.48M35.2 23.6 29.22 26.48" stroke="#5eead4" stroke-width="1.8" stroke-opacity="0.8" stroke-linecap="round"/>
+  <circle cx="12.8" cy="23.6" r="2.5" fill="#5eead4"/>
+  <circle cx="35.2" cy="23.6" r="2.5" fill="#5eead4"/>
+
+  <!-- The answer node: halo (retrieval reach), filled core (grounded), spark (intelligence) -->
+  <circle cx="24" cy="29" r="8.2" fill="none" stroke="#22d3ee" stroke-opacity="0.3" stroke-width="1.6"/>
+  <circle cx="24" cy="29" r="4.9" fill="url(#bi-mark)"/>
+  <path d="M24 26.3 24.81 28.19 26.7 29 24.81 29.81 24 31.7 23.19 29.81 21.3 29 23.19 28.19 Z" fill="#072a2e" stroke-linejoin="round"/>
 </svg>

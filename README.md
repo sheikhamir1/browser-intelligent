@@ -1122,7 +1122,7 @@ that caused it.
 │   ├── eslint.config.js             flat config: @eslint/js + react-hooks + react-refresh
 │   ├── package.json                 scripts: dev/build/preview/test/lint/check:api/verify
 │   ├── .env / .env.example          VITE_API_URL (empty = proxy mode), VITE_PROXY_TARGET
-│   ├── public/                      logo.svg + favicon PNGs (the same mark as the sidebar and extension icons)
+│   ├── public/                      logo.svg + favicon/apple-touch/PWA icon PNGs + manifest.webmanifest + sw.js (offline app shell; the same mark as the sidebar and extension icons)
 │   ├── scripts/check_api_paths.mjs  every client path must exist on the server
 │   └── src/
 │       ├── main.jsx, App.jsx         providers, routes, resizable app shell (panels, drawer, dialog), hotkeys

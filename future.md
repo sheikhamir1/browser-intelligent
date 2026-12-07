@@ -1,6 +1,9 @@
 # Browser Intelligence RAG — Local-First Improvement & Feature Roadmap
 
-> **Status:** planning / source of truth. **No code has been changed yet.**
+> **Status (2026-12-07): ** **implementation complete.** `F-UX-16 (Installable PWA)`
+> was built and browser-verified — every roadmap item is now done or explicitly
+> dropped. Everything below marked DROPPED was closed by user decision; Section C is
+> a closed parking lot.
 > **Scope decision (confirmed): LOCAL-ONLY.** This product is a personal, single-user,
 > local-first tool. It runs on the user's own machine and is never exposed to the public
 > internet. There is **no** accounts/sign-in/multi-user/VPS scope.
@@ -527,7 +530,25 @@ Everything else is normal product improvement.
 - [x] **F-UX-13 — Dark / light / system theme toggle** (verify + persist). **P2 · S · Phase 1.**
 - [x] **F-UX-14 — Keyboard shortcut cheat-sheet (press `?`).** **P2 · S · Phase 1.**
 - [x] **F-UX-15 — Activity/timeline feed** of recent saves/imports/answers. **P2 · M · Phase 2.**
-- [ ] **F-UX-16 — Installable PWA** (offline app shell + add-to-homescreen). **P2 · M · Phase 3.**
+- [x] **F-UX-16 — Installable PWA** (offline app shell + add-to-homescreen). **P2 · M · Phase 3.**
+      *Done 2026-12-07 — `public/manifest.webmanifest` (standalone, `/` scope, `#070b14`
+      Midnight theme/background, 192/512 any + 512 maskable icons) + hand-written
+      `public/sw.js` (no build plugin): versioned shell cache discovered from the
+      served HTML (hashed JS/CSS/fonts), skipWaiting + claim, old caches pruned,
+      navigations network-first → cached shell offline, static assets cache-first;
+      **`/api/*` bypassed entirely** (never stale, never buffered SSE) along with
+      Vite dev paths. Registration is production-only (`src/lib/pwa.js` on
+      `window load`) so `npm run dev` keeps HMR. nginx serves `/sw.js` `no-cache`
+      (so the immutable-asset regex cannot pin a stale worker) and the manifest as
+      `application/manifest+json`. Browser-verified in Chromium 17/17: SW active at
+      root scope, 69 shell entries precached (woff2-only fonts), manifest valid + icons 200,
+      offline reload **and** offline deep-links open the shell, offline `/api` is
+      a genuine network error, online flows unaffected, no console errors. A
+      post-review hardening pass (shell-only navigation re-cache, bounded-parallel
+      install, font-URL resolution, nginx security headers on both new locations,
+      drift-guard tests) is regression-proven in-browser — see tracker.md. Also
+      refreshed the product mark (see UI-LOGO-01 in tracker.md), whose geometry
+      the PWA icons are rasterized from.*
 
 ## B2. Safety & privacy for a local user (no auth)
 
@@ -661,7 +682,8 @@ Everything else is normal product improvement.
       **P1 · L · Phase 2.** DROPPED 2026-12-06 (user decision: the lightweight versioned
       migration runner stands; Alembic not adopted).
 - [ ] **F-PLAT-03 — Multilingual retrieval profile** (BGE-M3) as a first-class preset.
-      **P1 · M · Phase 2.**
+      **P1 · M · Phase 2.** DROPPED 2026-12-07 (user decision: English-only retrieval
+      stands; no multilingual profile).
 - [ ] **F-PLAT-04 — PDF / Office ingestion pipeline.** Ties to `U-ING-01`.
       **P1 · L · Phase 2.** DROPPED 2026-12-07 (user decision: no PDF/Office pipeline;
       dropped-file PDFs via the dropzone remain the only PDF path).
@@ -678,23 +700,25 @@ Everything else is normal product improvement.
 
 These are intentionally **not** part of the local-only product. Preserved here so we don't
 re-litigate them and so a future fork *could* adopt them.
+**Closed 2026-12-07 (user decision): every X item below is DROPPED — not planned, not
+to be built. They are kept as a record only.**
 
-- [ ] **X-01 — Authentication for a public server** (accounts, sessions, roles, API keys,
+- [x] **X-01 (DROPPED) — Authentication for a public server** (accounts, sessions, roles, API keys,
       password reset, 2FA). Only relevant if the product ever becomes online/VPS.
-- [ ] **X-02 — Multi-user / shared instance / SSO (OIDC/SAML)/RBAC.**
-- [ ] **X-03 — TLS reverse proxy, HSTS, secure-cookie deployment guide.**
-- [ ] **X-04 — Kubernetes / Helm / cloud scaling.** (Single local node only.)
-- [ ] **X-05 — Desktop wrapper (Tauri/Electron)** — the web app + extension already covers it.
-- [ ] **X-06 — Native mobile app.** PWA (`F-UX-16`) is enough.
-- [ ] **X-07 — Real-time collaboration / shared cursors.**
-- [ ] **X-08 — GraphRAG / knowledge graph.** Heavy; not core.
-- [ ] **X-09 — Podcast / audio-overview generation.** Competitor feature, not the mission.
-- [ ] **X-10 — Dwell-time auto-capture of browsing** (RECAP-style) — privacy-sensitive, opt-in.
-- [ ] **X-11 — Agentic workflows / tool-using agents / MCP server.**
-- [ ] **X-12 — Content connectors (Slack, Notion, Confluence, Drive).**
-- [ ] **X-13 — Billing / multi-tenant SaaS.**
-- [ ] **X-14 — Load-testing harness.**
-- [ ] **X-15 — At-rest database encryption (pgcrypto)** — evaluate with `F-SAFE-04`.
+- [x] **X-02 (DROPPED) — Multi-user / shared instance / SSO (OIDC/SAML)/RBAC.**
+- [x] **X-03 (DROPPED) — TLS reverse proxy, HSTS, secure-cookie deployment guide.**
+- [x] **X-04 (DROPPED) — Kubernetes / Helm / cloud scaling.** (Single local node only.)
+- [x] **X-05 (DROPPED) — Desktop wrapper (Tauri/Electron)** — the web app + extension already covers it.
+- [x] **X-06 (DROPPED) — Native mobile app.** PWA (`F-UX-16`) is enough.
+- [x] **X-07 (DROPPED) — Real-time collaboration / shared cursors.**
+- [x] **X-08 (DROPPED) — GraphRAG / knowledge graph.** Heavy; not core.
+- [x] **X-09 (DROPPED) — Podcast / audio-overview generation.** Competitor feature, not the mission.
+- [x] **X-10 (DROPPED) — Dwell-time auto-capture of browsing** (RECAP-style) — privacy-sensitive, opt-in.
+- [x] **X-11 (DROPPED) — Agentic workflows / tool-using agents / MCP server.**
+- [x] **X-12 (DROPPED) — Content connectors (Slack, Notion, Confluence, Drive).**
+- [x] **X-13 (DROPPED) — Billing / multi-tenant SaaS.**
+- [x] **X-14 (DROPPED) — Load-testing harness.**
+- [x] **X-15 (DROPPED) — At-rest database encryption (pgcrypto)** — evaluate with `F-SAFE-04`.
 
 ---
 

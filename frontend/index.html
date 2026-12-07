@@ -39,6 +39,18 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Installable PWA (F-UX-16): manifest + theme colours matching the
+         default Midnight canvas (#070b14); the service worker itself is
+         registered from src/lib/pwa.js in production builds only. The
+         theme-color metas cover both schemes; the manifest carries the
+         dark default used by the installed app. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#070b14" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f8fb" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Browser Intel" />
   </head>
   <body>
     <div id="root"></div>
