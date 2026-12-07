@@ -1,0 +1,124 @@
+# =============================================================================
+# Manual mock/clone instance (F-DEV-09) — a disposable COPY of production for
+# UI testing and bug reproduction, never for real use.
+#
+#   docker compose -p bi-mock -f docker-compose.mock.yml up -d --build
+#   open http://localhost:5175
+#
+# Clone production data into it (pg_dump custom format preserves vectors, so
+# no re-embedding is needed). From PowerShell at the repo root, keeping the
+# dump in gitignored .kilo-temp\ (it contains your real data — never commit):
+#
+#   docker exec bi-postgres pg_dump -U postgres -d browser_intelligence -Fc -f /tmp/prod.dump
+#   docker cp bi-postgres:/tmp/prod.dump .\.kilo-temp\prod-clone.dump
+#   docker cp .\.kilo-temp\prod-clone.dump bi-mock-postgres:/tmp/prod.dump
+#   docker exec bi-mock-postgres pg_restore -U postgres -d browser_intelligence_mock --clean --if-exists /tmp/prod.dump
+#   docker compose -p bi-mock -f docker-compose.mock.yml restart api
+#
+# Isolation contract:
+#   - own project (bi-mock), own volume (bi-mock-pgdata), own database
+#     (browser_intelligence_mock), loopback ports 8002/5175/15432.
+#   - Production (:8001/:5174 + bi-postgres + browser-intelligence-pgdata) is
+#     never named here; destroying this stack cannot touch real data:
+#   - Teardown: docker compose -p bi-mock -f docker-compose.mock.yml down -v
+#   - Rule of use: test/break things HERE; apply verified fixes to production
+#     code (identical images), restart production normally. Delete the dump
+#     file in .kilo-temp\ when the clone is no longer needed.
+# =============================================================================
+
+name: bi-mock
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: bi-mock-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: mock-only-throwaway
+      POSTGRES_DB: browser_intelligence_mock
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      - mock-pgdata:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${MOCK_PG_PORT:-15432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d browser_intelligence_mock"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+  ollama:
+    image: ollama/ollama:0.35.0
+    container_name: bi-mock-ollama
+    volumes:
+      - mock-ollama:/root/.ollama
+    # Not published: the API reaches it as ollama:11434 inside the network.
+    # (Host-native Ollama binds loopback only and is unreliable from containers,
+    # so the mock carries its own — pull bge-m3 once per fresh volume:
+    #   docker compose -p bi-mock -f docker-compose.mock.yml exec ollama ollama pull bge-m3)
+
+  api:
+    image: browser-intelligence-api:2.0.0
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: bi-mock-api
+    restart: unless-stopped
+    # Image CMD binds 127.0.0.1 (fine behind nginx in prod); the published host
+    # port needs an all-interfaces bind inside the container.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --proxy-headers
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: mock-only-throwaway
+      POSTGRES_DB: browser_intelligence_mock
+      DATABASE_URL: ""
+      AUTO_INIT_SCHEMA: "true"
+      ENVIRONMENT: development
+      LOG_JSON: "false"
+      # Embeddings: in-compose Ollama bge-m3 (same model as prod → cloned vectors stay valid).
+      OLLAMA_BASE_URL: http://ollama:11434
+    expose:
+      - "8001"
+    ports:
+      - "127.0.0.1:${MOCK_API_PORT:-8002}:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/api/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+
+  web:
+    image: browser-intelligence-web:2.0.0
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.prod
+    container_name: bi-mock-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MOCK_WEB_PORT:-5175}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  mock-pgdata:
+    name: bi-mock-pgdata
+  mock-ollama:
+    name: bi-mock-ollama

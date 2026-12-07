@@ -500,9 +500,9 @@ Everything else is normal product improvement.
 
 ## B1. User experience
 
-- [ ] **F-UX-01 — Command palette (Ctrl/⌘+K).** Jump to pages, search, ask, create.
+- [x] **F-UX-01 — Command palette (Ctrl/⌘+K).** Jump to pages, search, ask, create.
       **P1 · M · Phase 1.**
-- [ ] **F-UX-17 — Docs dock.** A resizable rail listing the repository's root Markdown
+- [x] **F-UX-17 — Docs dock.** A resizable rail listing the repository's root Markdown
       files (README, STARTUP, tracker, future, SECURITY) and rendering the selected one
       inside the app, so the full spec is readable without opening an editor. The user is
       a developer reading this repo before shipping it to GitHub; the doc surface should
@@ -524,7 +524,7 @@ Everything else is normal product improvement.
 - [x] **F-UX-10 — Star / favorite documents** + "starred first" sort. **P2 · S · Phase 1.**
 - [x] **F-UX-11 — Export an answer** as Markdown/PDF. **P1 · S · Phase 2.**
 - [x] **F-UX-12 — Reading mode** (clean, distraction-free view of a saved page). **P2 · M · Phase 3.**
-- [ ] **F-UX-13 — Dark / light / system theme toggle** (verify + persist). **P2 · S · Phase 1.**
+- [x] **F-UX-13 — Dark / light / system theme toggle** (verify + persist). **P2 · S · Phase 1.**
 - [x] **F-UX-14 — Keyboard shortcut cheat-sheet (press `?`).** **P2 · S · Phase 1.**
 - [x] **F-UX-15 — Activity/timeline feed** of recent saves/imports/answers. **P2 · M · Phase 2.**
 - [ ] **F-UX-16 — Installable PWA** (offline app shell + add-to-homescreen). **P2 · M · Phase 3.**
@@ -535,17 +535,17 @@ Everything else is normal product improvement.
       exposed"). **P1 · S · Phase 1.**
 - [x] **F-SAFE-02 — "Incognito" / do-not-save site list** (also in the extension).
       **P2 · S · Phase 2.**
-- [ ] **F-SAFE-03 — One-click data export-all + delete-all.** **P1 · M · Phase 2.**
+- [x] **F-SAFE-03 — One-click data export-all + delete-all.** **P1 · M · Phase 2.**
 - [x] **F-SAFE-04 — Optional encrypted local export** (passphrase-protected zip).
       **P2 · M · Phase 3.**
 - [x] **F-SAFE-05 — Secrets sanity check at startup** (warn if `.env` is world-readable or still
       has the example key). **P2 · S · Phase 1.**
-- [ ] **F-SAFE-06 — Connection/health self-check screen** ("DB ok, embeddings ok, LLM ok").
+- [x] **F-SAFE-06 — Connection/health self-check screen** ("DB ok, embeddings ok, LLM ok").
       Ties to `U-OPS-01`. **P1 · S · Phase 2.**
 
 ## B3. Normal (non-technical) user
 
-- [ ] **F-USR-01 — Guided first-run** ("Save your first page" → "Ask your first question").
+- [x] **F-USR-01 — Guided first-run** ("Save your first page" → "Ask your first question").
       **P1 · M · Phase 1.**
 - [x] **F-USR-02 — Human-readable job status** (Queued → Reading → Embedding → Ready/Failed
       with plain-language retry). **P1 · M · Phase 1.**
@@ -562,8 +562,8 @@ Everything else is normal product improvement.
 
 ## B4. Developer / power user (local)
 
-- [ ] **F-DEV-01 — Local API documented (OpenAPI) + `/api/version`.** **P1 · S · Phase 1.**
-- [ ] **F-DEV-02 — Bulk ingest API with status.** **P1 · M · Phase 2.**
+- [x] **F-DEV-01 — Local API documented (OpenAPI) + `/api/version`.** **P1 · S · Phase 1.**
+- [x] **F-DEV-02 — Bulk ingest API with status.** **P1 · M · Phase 2.**
 - [ ] **F-DEV-03 — Pluggable extractors / hooks** (custom cleaners, custom chunkers).
       **P2 · L · Phase 3.** DROPPED 2026-12-06 (user decision: built-in pipeline stays the
       only ingestion path in this version; revisit only if a specific site/format demands it).
@@ -576,7 +576,7 @@ Everything else is normal product improvement.
 - [x] **F-DEV-06 — curl / SDK snippets** for the extension and scripts. **P2 · S · Phase 2.**
 - [x] **F-DEV-07 — Opt-in local webhooks** (ingest-complete) for personal automation.
       **P3 · M · Phase 3.**
-- [ ] **F-DEV-08 — Ephemeral Docker E2E environment (one-click, self-destructing).**
+- [x] **F-DEV-08 — Ephemeral Docker E2E environment (one-click, self-destructing).**
       Discussed + designed 2026-12-06, implementation deferred — do not forget. One command
       (`scripts\e2e.ps1`) brings up a fully isolated stack, seeds data through the real API,
       runs Playwright end-to-end tests in a real browser, emits a report, and destroys
@@ -642,7 +642,7 @@ Everything else is normal product improvement.
         `down -v`), proven 13/13 in both modes, plus `end-to-end-testing.md` as the manual
         reproduction path with every command step-by-step. Remaining: fuller Playwright
         flow coverage as suites grow.
-- [ ] **F-DEV-09 — Manual mock/clone instance for UI testing against a copy of prod data.**
+- [x] **F-DEV-09 — Manual mock/clone instance for UI testing against a copy of prod data.**
       Discussed 2026-12-06 alongside F-DEV-08; separate from automated E2E. A second,
       disposable instance (`browser_intelligence_mock`, backend :8002, frontend :5175
       proxied to it) cloned from production (JSON corpus export/import, or pg_dump restore),
@@ -663,7 +663,8 @@ Everything else is normal product improvement.
 - [ ] **F-PLAT-03 — Multilingual retrieval profile** (BGE-M3) as a first-class preset.
       **P1 · M · Phase 2.**
 - [ ] **F-PLAT-04 — PDF / Office ingestion pipeline.** Ties to `U-ING-01`.
-      **P1 · L · Phase 2.**
+      **P1 · L · Phase 2.** DROPPED 2026-12-07 (user decision: no PDF/Office pipeline;
+      dropped-file PDFs via the dropzone remain the only PDF path).
 - [ ] **F-PLAT-05 — Optional local voice input** (Whisper/local STT) in the chat box.
       **P3 · L · Phase 3.** DROPPED 2026-12-06 (user decision: cloud Groq voice input is
       sufficient; no local Whisper).

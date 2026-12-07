@@ -193,6 +193,68 @@ is deleted too — next run re-pulls it); production health `ok`.
 
 ---
 
+## Part C — Manual mock/clone instance (F-DEV-09): test against a copy of production
+
+For reproducing a bug that only happens with *your* real data, without ever
+touching production. The mock is a second, disposable stack
+(`docker-compose.mock.yml`, project `bi-mock`) with its own database
+(`browser_intelligence_mock`), volumes, and ports (API **8002**, web **5175**,
+Postgres **15432** — increment if busy, never kill anything). Embeddings run
+on its own in-compose Ollama (bge-m3 only); chat uses your real `.env`
+API key/model. The clone is made with `pg_dump`, so vectors copy exactly —
+no re-embedding, counts match production byte-for-byte.
+
+### C1. Bring the mock stack up
+
+```powershell
+docker compose -p bi-mock -f docker-compose.mock.yml up -d postgres ollama
+docker compose -p bi-mock -f docker-compose.mock.yml exec ollama ollama pull bge-m3
+docker compose -p bi-mock -f docker-compose.mock.yml up -d --build
+```
+
+*Observe:* postgres healthy, api/web healthy (the API only becomes ready
+once bge-m3 exists — same ordering rule as Part B).
+
+### C2. Clone production into it
+
+```powershell
+docker exec bi-postgres pg_dump -U postgres -d browser_intelligence -Fc -f /tmp/prod.dump
+docker cp bi-postgres:/tmp/prod.dump .\.kilo-temp\prod-clone.dump
+docker cp .\.kilo-temp\prod-clone.dump bi-mock-postgres:/tmp/prod.dump
+docker exec bi-mock-postgres pg_restore -U postgres -d browser_intelligence_mock --clean --if-exists /tmp/prod.dump
+docker compose -p bi-mock -f docker-compose.mock.yml restart api
+```
+
+*Observe:* restore completes (a `--clean` warning about dropping not-yet-existing
+objects on first clone is normal). The dump file contains your real data —
+it lives in gitignored `.kilo-temp\`; delete it when done (Step C4).
+
+### C3. Use and verify the clone
+
+Open **http://localhost:5175/** — a byte-identical copy of your library
+(verified 2026-12-07: 249 docs / 2,611 embedded chunks on both sides), or:
+
+```powershell
+Invoke-RestMethod http://localhost:8002/api/stats
+Invoke-RestMethod -Method Post -Uri http://localhost:8002/api/chat -ContentType "application/json" -Body '{"message": "What did I save about chunk overlaps?"}'
+```
+
+*Observe:* stats match production; chat answers from the cloned corpus.
+Break/fix things here freely. When a fix is verified on the mock, the same
+code restart on production applies it there — production data was never
+mounted, named, or stopped by this stack.
+
+### C4. Destroy the clone
+
+```powershell
+docker compose -p bi-mock -f docker-compose.mock.yml down -v --remove-orphans
+Remove-Item .\.kilo-temp\prod-clone.dump
+docker volume ls --filter name=bi-mock     # expect: (nothing)
+Invoke-RestMethod http://localhost:8001/api/health   # production still ok, real counts unchanged
+```
+
+---
+
 ## Troubleshooting (both parts)
 
 | Symptom | Meaning / fix |

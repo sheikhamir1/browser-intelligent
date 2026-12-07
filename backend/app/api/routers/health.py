@@ -316,6 +316,19 @@ def unlock(payload: dict) -> dict:
     return {"unlocked": True, "token": app_lock_token(supplied)}
 
 
+@router.get("/version", summary="Application and API version (F-DEV-01)")
+def version_info() -> dict:
+    """Deployment identity for scripts/clients: what is running and where its docs live."""
+    return {
+        "name": settings.app_name,
+        "version": settings.app_version,
+        "environment": settings.environment,
+        "api_prefix": "/api",
+        "docs_enabled": settings.enable_api_docs,
+        "docs_url": "/docs" if settings.enable_api_docs else None,
+    }
+
+
 @router.get("/security/env-check", summary="Secrets sanity findings for the .env in use (F-SAFE-05)")
 def env_security_check() -> dict:
     findings = settings.env_security_findings()

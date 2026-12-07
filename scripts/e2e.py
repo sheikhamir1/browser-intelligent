@@ -225,7 +225,7 @@ def find_chromium() -> str | None:
     return None
 
 
-def browser_flows(web_base: str, headed: bool) -> None:
+def browser_flows(web_base: str, headed: bool, api_base: str) -> None:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -278,9 +278,12 @@ def browser_flows(web_base: str, headed: bool) -> None:
             box.click()
             page.keyboard.type("What do my notes say about chunk overlap?")
             page.keyboard.press("Enter")
-            page.get_by_text("15").first.wait_for(timeout=120000)
-            check("chat answer cites the 15 percent overlap", True)
+            # The feedback buttons only render on a COMPLETED answer, so their
+            # appearance is the reliable done-signal (bare text matches race it).
             good = page.get_by_role("button", name="Good answer").last
+            good.wait_for(timeout=120000)
+            body_text = page.evaluate("document.body.innerText")
+            check("chat answer cites the 15 percent overlap", "15" in body_text)
             good.scroll_into_view_if_needed()
             good.click()
             page.wait_for_timeout(1200)
@@ -293,6 +296,67 @@ def browser_flows(web_base: str, headed: bool) -> None:
             page.get_by_text("Never save these sites").wait_for(timeout=30000)
             check("settings security cards render", page.get_by_text("API recipes").count() > 0)
             page.screenshot(path=str(REPORT_DIR / "settings.png"))
+
+            # --- expanded coverage (F-DEV-08 remainder) ----------------------
+            # Theme switch applies from storage on reload (bootstrap path).
+            page.evaluate(
+                "localStorage.setItem('browser-intelligence:theme', 'contrast')"
+            )
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_timeout(800)
+            themed = page.evaluate("document.documentElement.getAttribute('data-theme')")
+            check("theme persists + applies on reload (contrast)", themed == "contrast", themed or "")
+            page.evaluate(
+                "localStorage.setItem('browser-intelligence:theme', 'dark')"
+            )
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_timeout(800)
+
+            # Retrieval lab: a real query returns the chunking doc.
+            page.goto(f"{web_base}/search", wait_until="domcontentloaded")
+            query = page.get_by_placeholder("how does the chunker decide boundaries").first
+            query.wait_for(timeout=30000)
+            query.fill("chunk overlap")
+            query.press("Enter")
+            page.get_by_text("Chunking, explained").first.wait_for(timeout=60000)
+            check("retrieval lab returns seeded chunking doc", True)
+            page.screenshot(path=str(REPORT_DIR / "search.png"))
+
+            # Status: unified activity feed shows the seeding saves.
+            page.goto(f"{web_base}/status", wait_until="domcontentloaded")
+            page.get_by_text("Activity").first.wait_for(timeout=30000)
+            page.wait_for_timeout(1500)
+            check("status activity feed shows saves", page.get_by_text("Saved “").count() > 0)
+
+            # Bookmarks upload via the Library file input (tiny fixture file).
+            page.goto(f"{web_base}/library", wait_until="domcontentloaded")
+            page.get_by_label("Search the library").wait_for(timeout=30000)
+            fixture = REPORT_DIR / "e2e-bookmarks.html"
+            fixture.write_text(
+                "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<TITLE>Bookmarks</TITLE><H1>Bookmarks</H1>\n"
+                "<DL><p>\n<DT><H3>E2E Folder</H3><DL><p>\n"
+                '<DT><A HREF="https://en.wikipedia.org/wiki/Cat">Cat - Wikipedia</A>\n'
+                '<DT><A HREF="https://en.wikipedia.org/wiki/Dog">Dog - Wikipedia</A>\n'
+                "</DL><p>\n</DL><p>\n",
+                encoding="utf-8",
+            )
+            page.get_by_label("Import browser bookmarks HTML file").set_input_files(str(fixture))
+            page.get_by_text("Queued 2 bookmark").wait_for(timeout=30000)
+            check("bookmark import queues via UI", True)
+
+            # Never-save probe: rule exists via API, Settings probe reports blocked.
+            http_json("POST", f"{api_base}/api/never-save", {"pattern": "blocked.example.com"}, timeout=30)
+            page.goto(f"{web_base}/settings", wait_until="domcontentloaded")
+            page.get_by_text("Never save these sites").wait_for(timeout=30000)
+            page.wait_for_timeout(1000)
+            page.get_by_label("URL to test against the never-save list").fill("https://blocked.example.com/x")
+            page.get_by_role("button", name="Test", exact=True).click()
+            page.get_by_text("Blocked —").wait_for(timeout=15000)
+            check("never-save probe reports blocked in UI", True)
+            _s, rules = http_json("GET", f"{api_base}/api/never-save", timeout=30)
+            for rule in rules.get("items") or []:
+                if rule.get("pattern") == "blocked.example.com":
+                    http_json("DELETE", f"{api_base}/api/never-save/{rule['id']}", timeout=30)
             browser.close()
     except Exception as exc:  # noqa: BLE001 - flows report failures; env issues are data too
         check("browser flows complete", False, str(exc)[:240])
@@ -352,7 +416,7 @@ def main() -> int:
 
         log("step 5/6 — browser flows" + (" (HEADED — watch the Chromium window)" if args.headed else " (headless — no window; use --headed to watch)"))
         if not args.skip_browser:
-            browser_flows(web_base, headed=args.headed)
+            browser_flows(web_base, headed=args.headed, api_base=api_base)
 
         log("step 6/6 — report")
         proc = compose("exec", "-T", "ollama", "ollama", "list", env=env, timeout=120)

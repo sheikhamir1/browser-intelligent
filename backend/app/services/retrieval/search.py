@@ -199,7 +199,9 @@ def vector_search(
         # very query we are trying to tune.
         try:
             with conn.begin_nested():
-                conn.execute(text("SET LOCAL hnsw.ef_search = :ef"), {"ef": max(40, k * 2)})
+                # SET doesn't accept bound parameters in PostgreSQL; the value is
+                # an int() here, so interpolating it is safe and intentional.
+                conn.execute(text(f"SET LOCAL hnsw.ef_search = {int(max(40, k * 2))}"))
         except Exception as exc:  # noqa: BLE001 - tuning is optional, search is not
             logger.debug("hnsw.ef_search not set", extra=log_data(error=str(exc)[:120]))
         rows = (

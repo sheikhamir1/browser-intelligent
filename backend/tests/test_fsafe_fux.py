@@ -194,6 +194,20 @@ def test_env_check_endpoint_shape(client, clean_tables):
         assert set(finding) >= {"id", "severity", "title", "detail", "fix"}
 
 
+def test_version_endpoint_reports_app_identity(client, clean_tables):
+    from app.core.config import settings
+
+    response = client.get("/api/version")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["name"] == settings.app_name
+    assert body["version"] == settings.app_version
+    assert body["environment"] == settings.environment
+    assert body["api_prefix"] == "/api"
+    assert body["docs_enabled"] == settings.enable_api_docs
+    assert body["docs_url"] == ("/docs" if settings.enable_api_docs else None)
+
+
 # --------------------------------------------------------------------------- #
 # F-UX-15 unified activity timeline
 # --------------------------------------------------------------------------- #

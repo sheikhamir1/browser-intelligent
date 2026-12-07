@@ -48,11 +48,18 @@ def test_loopback_defaults_and_compose_bindings():
     from app.core.config import settings
 
     assert settings.backend_host in {"127.0.0.1", "localhost", "::1", "[::1]"}
+    # Consolidated layout: docker-compose.yml is production (web published on
+    # loopback; dev-profile services publish api/frontend on loopback too).
     compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "127.0.0.1:${POSTGRES_PORT" in compose
+    assert "127.0.0.1:${WEB_PORT" in compose
     assert "127.0.0.1:${BACKEND_PORT" in compose
     assert "127.0.0.1:${FRONTEND_PORT" in compose
     assert "0.0.0.0:" not in compose
+    # The ephemeral testing stack binds loopback only as well.
+    e2e = (REPO_ROOT / "docker-compose.e2e.yml").read_text(encoding="utf-8")
+    assert "127.0.0.1:${E2E_API_PORT" in e2e
+    assert "127.0.0.1:${E2E_WEB_PORT" in e2e
+    assert "0.0.0.0:" not in e2e
 
 
 def test_weak_postgres_password_detection():
