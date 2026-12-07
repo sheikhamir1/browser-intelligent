@@ -102,6 +102,22 @@ export const useSettings = create(
         set({ overrides: {} });
       },
 
+      /**
+       * Drop only the engine pin (`provider` + `model`), keeping retrieval knobs.
+       *
+       * This is what makes "the server default moved" win over a pin made
+       * earlier: the pin survived a provider switch, kept the chat bar showing
+       * the OLD engine, and silently overrode the new default on every
+       * question. A deliberate pin is still a pin - this only runs when the
+       * server's own arm changes, and the caller says so in a toast.
+       */
+      resetProviderPin() {
+        const next = { ...get().overrides };
+        delete next.provider;
+        delete next.model;
+        set({ overrides: next });
+      },
+
       /** Just the retrieval subset, which is what ChatRequest.retrieval accepts. */
       retrievalPayload() {
         const { overrides } = get();

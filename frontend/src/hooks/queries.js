@@ -90,13 +90,18 @@ export function useProviders({ probe = false } = {}) {
  * it takes for it to appear in Settings - nothing is hardcoded in the frontend.
  * `probe: true` additionally reports which Ollama models are installed, which is
  * why it is opt-in rather than polled.
+ *
+ * Staleness is deliberately short and refetch-on-focus is on: the chat composer
+ * renders the engine/model from THIS query, so a 60s window here is 60s of
+ * labelling the wrong engine after a switch (or after `curl` switched it from
+ * another shell). A refetch is one cheap GET, no generation.
  */
 export function useModelCatalog({ probe = false } = {}) {
   return useQuery({
     queryKey: queryKeys.modelCatalog(probe),
     queryFn: () => providersApi.models(probe ? { probe: true } : undefined),
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -106,23 +111,37 @@ export function useModelCatalog({ probe = false } = {}) {
  * The response IS the new provider state, so it is written straight into the cache
  * instead of refetched - that keeps the UI consistent with what the server applied
  * even if a second browser tab is looking at the old value. Everything derived from
- * the provider (config, health badges, stats, and the library's embedded counts) is
- * invalidated alongside it.
+ * the provider (the model catalog the chat bar renders, config, health badges,
+ * stats, and the library's embedded counts) is invalidated alongside it.
+ *
+ * The engine pin is also reset: a `provider`/`model` override picked earlier lived
+ * in localStorage and silently overrode the NEW default on every question - the
+ * chat bar kept naming the old engine while the request went somewhere else.
+ * The pin is dropped (retrieval knobs stay) and the toast says so, so "Apply to
+ * this process" is exactly that: this browser follows the server default too.
  */
 export function useSwitchProviders() {
   const client = useQueryClient();
+  const resetProviderPin = useSettings((state) => state.resetProviderPin);
   return useMutation({
     mutationFn: ({ patch, requireReady = true }) =>
       providersApi.set(patch, { require_ready: requireReady ? "true" : "false" }),
     onSuccess: (data) => {
       client.setQueryData(queryKeys.providers(false), data);
+      // Both probe variants: the composer reads probe=true, Settings probe=false.
+      client.invalidateQueries({ queryKey: queryKeys.modelCatalog(false) });
+      client.invalidateQueries({ queryKey: queryKeys.modelCatalog(true) });
       client.invalidateQueries({ queryKey: queryKeys.config });
       client.invalidateQueries({ queryKey: queryKeys.health });
       client.invalidateQueries({ queryKey: queryKeys.stats });
       client.invalidateQueries({ queryKey: ["documents"] });
+      resetProviderPin();
       const warnings = data?.warnings ?? [];
       if (warnings.length) toastWarning(`Switched, with ${warnings.length} warning(s): ${warnings[0]}`, { duration: 9000 });
-      else toastSuccess(`Providers applied: ${data?.chat?.provider ?? "?"} answers, ${data?.embedding?.provider ?? "?"} vectors`);
+      else
+        toastSuccess(
+          `Providers applied: ${data?.chat?.provider ?? "?"} answers, ${data?.embedding?.provider ?? "?"} vectors — chat now follows this default`,
+        );
     },
     // A refused switch (409) must be as informative as a successful one: the API
     // body already contains the daemon's model list and the exact fix command.

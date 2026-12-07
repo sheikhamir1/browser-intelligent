@@ -14,8 +14,20 @@
  * that engine via the `provider` + `model` request fields (see useChatStream), so
  * switching when one engine is down is a two-click change in the composer, not a trip
  * into Settings.
+ *
+ * Two correctness rules this component now owns, both reported as "the bar shows an
+ * engine that is not the one answering":
+ *   1. **A pin is always visible as a pin.** The engine/model override persists in
+ *      localStorage, so without a marker it looks identical to the server default -
+ *      and it keeps overriding the default after the default has moved. When a pin is
+ *      active the label says so and "Use server default" clears it in one click.
+ *   2. **A dead pin heals itself.** A pin whose engine is no longer offered (or whose
+ *      model is not in that engine's list) is dropped on sight: an override the
+ *      backend cannot honour is stale data, not intent, and leaving it makes the bar
+ *      lie until someone notices.
  */
-import { TriangleAlert } from "lucide-react";
+import { useEffect } from "react";
+import { RotateCcw, TriangleAlert } from "lucide-react";
 
 import { cn } from "@/lib/format.js";
 import { Select } from "@/components/ui/Forms.jsx";
@@ -39,6 +51,7 @@ export function ProviderModelControls({ className }) {
   const provider = useSettings((state) => state.overrides.provider ?? "");
   const model = useSettings((state) => state.overrides.model ?? "");
   const setOverride = useSettings((state) => state.setOverride);
+  const resetProviderPin = useSettings((state) => state.resetProviderPin);
 
   const arms = catalog.data?.chat?.arms ?? [];
   // Which engine's models to show: the explicit choice, else the configured arm.
@@ -48,11 +61,31 @@ export function ProviderModelControls({ className }) {
   const options = arm?.options ?? [];
   const hasOptions = options.length > 0;
 
+  // A pin the backend cannot honour is stale, not intent: an engine that is no
+  // longer offered, or a model that engine does not list, is dropped on sight so
+  // the bar can never keep naming a dead engine.
+  //
+  // Only judge once the catalog that defines valid engines/models is actually
+  // here: an empty `arms` means "still loading", not "this engine is gone".
+  // Treating a loading catalog as dead dropped a *valid* pin on the first render,
+  // before the catalog arrived - the opposite of the intent, and invisible in the
+  // tests that pre-seeded the catalog. A pin is reset only when we can prove it
+  // dead: the engine is known and absent, or the engine's model list is known and
+  // does not contain it.
+  const engineDead = Boolean(provider) && arms.length > 0 && !arms.some((a) => a.provider === provider);
+  const modelDead = Boolean(model) && hasOptions && !options.some((o) => o.id === model);
+  const pinIsStale = engineDead || modelDead;
+  useEffect(() => {
+    if (pinIsStale) resetProviderPin();
+  }, [pinIsStale, resetProviderPin]);
+
   const defaultModelLabel = arm?.current
     ? `${arm.current} (default)`
     : arm?.provider === "offline"
       ? "extractive (no model)"
       : "no models configured";
+
+  const pinned = Boolean(provider || model);
 
   const onProviderChange = (value) => {
     // "" = follow the server's configured arm. Selecting an engine makes it explicit
@@ -113,6 +146,26 @@ export function ProviderModelControls({ className }) {
           </option>
         ))}
       </Select>
+
+      {pinned ? (
+        <>
+          <span
+            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[10.5px] whitespace-nowrap text-muted"
+            title="This browser is answering with a specific engine instead of the server default"
+          >
+            override
+          </span>
+          <button
+            type="button"
+            onClick={resetProviderPin}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] whitespace-nowrap text-[color:var(--accent)] hover:underline"
+            title="Answer with the server default again"
+          >
+            <RotateCcw className="size-3 shrink-0" aria-hidden />
+            Use server default
+          </button>
+        </>
+      ) : null}
 
       {arm?.available === false ? (
         <span

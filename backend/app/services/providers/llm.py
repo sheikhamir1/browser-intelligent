@@ -168,6 +168,32 @@ def active_model_name(provider: str | None = None) -> str:
     return settings.gemini_llm_model
 
 
+def fast_model_name(provider: str | None = None) -> str:
+    """
+    The model the *cheap* background calls (query rewrite, titles, suggestions)
+    will really use on this arm.
+
+    Same contract as :func:`active_model_name` and the same reason it exists:
+    the nvidia/openai arms have no separate fast entry point - ``get_chat_model``
+    ignores ``fast`` for them and uses the arm's own model - so reporting
+    ``settings.gemini_fast_model`` for an nvidia deployment made ``/api/config``
+    name a model that was never called. Reported here once so ``/api/config``,
+    ``/api/providers`` and any future surface cannot disagree.
+    """
+    resolved = effective_provider(provider)
+    if resolved == "ollama":
+        from app.services.providers import ollama as ollama_support
+
+        return ollama_support.chat_model(fast=True)
+    if resolved == "offline":
+        return "extractive-offline"
+    if resolved == "nvidia":
+        return settings.nvidia_model
+    if resolved == "openai":
+        return settings.openai_model
+    return settings.gemini_fast_model or settings.gemini_llm_model
+
+
 def supports_extras(provider: str | None = None) -> bool:
     """
     Can the current chat arm be trusted with the optional quality steps?

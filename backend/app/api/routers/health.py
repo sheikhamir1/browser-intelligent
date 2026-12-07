@@ -27,8 +27,7 @@ from app.core.config import settings
 from app.core.logging import get_logger, log_data
 from app.services import documents as document_repo
 from app.services.embedding.service import active_vector_space, get_embedding_provider
-from app.services.providers.llm import active_model_name, llm_healthcheck, resolve_provider
-from app.services.providers.ollama import chat_model as ollama_fast_model
+from app.services.providers.llm import active_model_name, fast_model_name, llm_healthcheck, resolve_provider
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["health"])
@@ -233,11 +232,12 @@ def config() -> dict:
         "llm": {
             "provider": resolve_provider(),
             # Model name of the ARM IN USE: an Ollama deployment reporting
-            # "gemini-2.5-flash" here would make the UI lie to the user.
+            # "gemini-2.5-flash" here would make the UI lie to the user. The same
+            # applies to the fast model: the nvidia/openai arms have no separate
+            # fast entry point, so naming a Gemini model for them reported a
+            # model that was never called (fast_model_name is the one source).
             "model": active_model_name(),
-            "fast_model": ollama_fast_model(fast=True)
-            if resolve_provider() == "ollama"
-            else settings.gemini_fast_model,
+            "fast_model": fast_model_name(),
             "temperature": settings.llm_temperature,
             "max_tokens": settings.llm_max_tokens,
             "top_p": settings.llm_top_p,

@@ -92,6 +92,16 @@ chat header say "asking N chunk(s)", and the retrieval preview uses the same ids
 end-to-end through the Vite proxy: the outgoing `/api/chat/stream` body carried
 `chunk_ids` (one selected id) and no `document_ids`.
 
+**Completed 2026-12-08 (CHAT-PIN-01):** the chat bar now always names the engine that
+will really answer. A stale `provider`/`model` pin in localStorage was overriding a moved
+server default forever (and survived a refresh); it is now shown as a visible "override"
+with a one-click "Use server default", cleared automatically when "Apply to this process"
+changes the arm, and self-healed only when the backend provably cannot honour it (not while
+the model catalog is still loading). The model catalog refreshes in 15s / on window focus and
+is invalidated on a switch (was up to 60s stale), and `/api/config`'s `llm.fast_model` no
+longer reports a Gemini model for the nvidia/openai arms (new `fast_model_name()` single
+source). Details in `tracker.md`.
+
 **Completed 2026-12-05 (SEARCH-TRIGGER-01 + RERANK-GPU-01):** the retrieval lab no
 longer searches while you type. The query is held locally and submitted only by the
 Search button or Enter (changing strategy/top_k/scope/rerank also no longer refetches);
