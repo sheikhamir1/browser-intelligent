@@ -24,4 +24,5 @@ descriptive name (`<screen>-<variant>.png`).
 | `settings-lower.png` / `settings-narrow.png` / `settings-two-column.png` | Settings lower sections / narrow / two-column layouts |
 
 Temporary verification screenshots that are not design references live in
-`temp/root-screenshots/` (repo root) — review and delete from there.
+`.kilo-temp/temp-archive/temp/root-screenshots/` (gitignored scratch) — review
+and delete from there.

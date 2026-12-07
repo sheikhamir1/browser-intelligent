@@ -7,6 +7,9 @@
 # --- Kilo scratch/temp (per-project, see global AGENTS.md) ---
 .kilo-temp/
 
+# --- Ephemeral E2E reports (F-DEV-08, never committed) ---
+e2e-report/
+
 # --- Python ---
 __pycache__/
 *.py[cod]

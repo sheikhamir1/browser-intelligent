@@ -585,12 +585,14 @@ Everything else is normal product improvement.
         name** (`browser_intelligence_e2e`) — never shares the prod stack's `pgdata` volume,
         so `down -v` physically cannot touch production data. Loopback ports that don't
         clash with prod (e.g. API 18001), following the increment-if-busy port rule.
-      - Mock data: a generator producing ~100 varied documents (parameterised count),
-        ingested **through the API** (real fetch-simulation → chunking → jobs → embeddings),
-        not direct DB inserts — the pipeline itself is under test.
+      - Mock data: a generator producing **20–30 varied documents** (parameterised,
+        default 25 — sized so a full run finishes in a genuine 5–10 minutes, not a
+        marathon), ingested **through the API** (real fetch-simulation → chunking →
+        jobs → embeddings), not direct DB inserts — the pipeline itself is under test.
       - Embedding profiles: **fast** (default, `EMBEDDING_PROVIDER=local` hash vectors —
-        deterministic, 100 docs in under a minute) and **real** (manual/nightly profile with
-        an `ollama` service in the same compose file, true bge-m3 vectors, several minutes).
+        deterministic, 25 docs ingested in well under a minute) and **real**
+        (manual/nightly profile with an `ollama` service in the same compose file, true
+        bge-m3 vectors, several minutes).
       - Playwright flows: library loads → collection create/move/copy → file dropzone →
         bookmark import → ask with citations + highlight → feedback persists → never-save
         blocks → encrypted export round-trip → activity feed → settings security cards.
@@ -600,6 +602,46 @@ Everything else is normal product improvement.
         --remove-orphans` runs even when tests fail; prod containers/volumes are never named
         or referenced. **P2 · L · Phase 2.** (Build order agreed 2026-12-06: fast profile
         first, real-Ollama profile second.)
+      - **How it will be built (agreed design, 2026-12-06):** (1) `docker-compose.e2e.yml`
+        reuses the existing prod images/entrypoints but with project name `bi-e2e`, its own
+        pgvector block, own volume, `POSTGRES_DB=browser_intelligence_e2e`, loopback-only
+        ports (API 18001 / frontend 15174, increment-if-busy); the running production stack
+        (:8001/:5174 + its `pgdata` volume) is never named, shared, or stopped. (2) A seed
+        script (`scripts\seed_e2e.py`, API-only) generates 20–30 varied mock documents
+        (default 25; topics/tags/folders, some deliberately duplicate/dead-link edge cases)
+        and ingests them via `POST /api/ingest/text` so chunking, jobs, the embedding gate,
+        and search are all exercised for real; fast profile uses hash embeddings
+        (deterministic, ~1 min for the seed), real profile adds an `ollama` service
+        (bge-m3, several minutes). (3) Playwright (official container image or host npx,
+        matching our probe pattern) drives the E2E frontend through the flows above plus
+        theme-contrast spot checks, writing an HTML report, JUnit XML, and failure
+        screenshots to `e2e-report/`. (4) `scripts\e2e.ps1` orchestrates: preflight
+        (docker present, ports free) → `compose up -d --build` → wait healthy → seed →
+        run tests → print summary → **always** `down -v` in `finally`.
+      - **Automation + visibility (clarified 2026-12-06):** fully automated — one command
+        runs the whole lifecycle with no manual steps; the runner streams a timestamped
+        transcript live (stack start → seed counts → each flow PASS/FAIL as it happens).
+        Default browser mode is headless (fast, logs only), but `-Headed` opens a real
+        Chromium window on your screen visibly clicking through every flow, and
+        `-KeepAlive` leaves the stack running afterwards for manual poking. Screenshots
+        are captured per flow regardless of mode and kept in the report.
+      - **How it will be used / what you will observe:** you run one command
+        (`.\scripts\e2e.ps1`, optionally `-RealOllama`, `-SeedCount 25`, `-Headed`,
+        `-KeepAlive`). You observe a numbered, timestamped transcript (stack starting →
+        25 docs ingested with job progress → each Playwright flow passing or failing with
+        its step name; with `-Headed` you additionally *watch* the browser do it), then a
+        final report path and PASS/FAIL exit code. Total wall-clock target: **5–10 minutes**
+        end-to-end (fast profile). Because the database is throwaway, every run starts from
+        absolute zero — a failure can never be "leftover state", and production data is
+        structurally unreachable from         this stack (separate project/volume/DB name/ports).
+      - **Status 2026-12-07:** stack built and smoke-proven (`docker-compose.e2e.yml` +
+        consolidated 2-file Docker layout; real Ollama bge-m3 embeddings + real Gemini API
+        chat verified inside it, then torn down with production untouched). Built since:
+        `scripts/e2e.py` one-click runner (infra → pull bge-m3 → full stack → seed 25 →
+        Playwright flows headless/`--headed` → `e2e-report/report.json` + screenshots →
+        `down -v`), proven 13/13 in both modes, plus `end-to-end-testing.md` as the manual
+        reproduction path with every command step-by-step. Remaining: fuller Playwright
+        flow coverage as suites grow.
 - [ ] **F-DEV-09 — Manual mock/clone instance for UI testing against a copy of prod data.**
       Discussed 2026-12-06 alongside F-DEV-08; separate from automated E2E. A second,
       disposable instance (`browser_intelligence_mock`, backend :8002, frontend :5175
@@ -613,15 +655,18 @@ Everything else is normal product improvement.
 ## B5. Platform (local)
 
 - [ ] **F-PLAT-01 — Scheduled local backups** (`make backup` + restore test). Ties to
-      `U-DATA-02`. **P1 · M · Phase 1.**
+      `U-DATA-02`. **P1 · M · Phase 1.** DROPPED 2026-12-06 (user decision: manual
+      backup/restore scripts + exports are sufficient; no scheduler).
 - [ ] **F-PLAT-02 — Versioned migrations** (Alembic). Ties to `U-DATA-01`.
-      **P1 · L · Phase 2.**
+      **P1 · L · Phase 2.** DROPPED 2026-12-06 (user decision: the lightweight versioned
+      migration runner stands; Alembic not adopted).
 - [ ] **F-PLAT-03 — Multilingual retrieval profile** (BGE-M3) as a first-class preset.
       **P1 · M · Phase 2.**
 - [ ] **F-PLAT-04 — PDF / Office ingestion pipeline.** Ties to `U-ING-01`.
       **P1 · L · Phase 2.**
 - [ ] **F-PLAT-05 — Optional local voice input** (Whisper/local STT) in the chat box.
-      **P3 · L · Phase 3.**
+      **P3 · L · Phase 3.** DROPPED 2026-12-06 (user decision: cloud Groq voice input is
+      sufficient; no local Whisper).
 - [ ] **F-PLAT-06 — Optional durable job queue** (DB-backed or Redis/ARQ) for very large
       imports. **P3 · L · Phase 3.** DROPPED 2026-12-06 (user decision: in-process jobs are
       sufficient for this local deployment).

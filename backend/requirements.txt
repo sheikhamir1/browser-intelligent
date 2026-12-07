@@ -35,7 +35,7 @@ readability-lxml==0.8.1           # main-content extraction (article detection)
 
 # --- LangChain (orchestration layer, no LangGraph) ---------------------------
 langchain==1.4.3
-langchain-core==1.6.5
+langchain-core==1.9.1
 langchain-text-splitters==1.1.2
 # Local (no-key, no-egress) provider arm: chat + embeddings against an Ollama daemon.
 # Optional at runtime - the code imports it only when a provider is set to 'ollama' - but

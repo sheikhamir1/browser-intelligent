@@ -33,8 +33,9 @@ docker compose up -d        # Postgres + API (--reload) + Vite dev server
 # API http://localhost:8001 · Frontend http://localhost:5174 · Postgres 127.0.0.1:5434
 ```
 
-Production-shaped stack: `docker-compose.prod.yml` (built frontend served by
-nginx on `:3000`, `/api` proxied). Both compose files bind ports to loopback.
+Production-shaped stack: `docker-compose.yml` (the default file; built frontend served by
+nginx on `:3000`, `/api` proxied; `--profile dev` adds the hot-reload services). Both compose
+files (`docker-compose.yml`, `docker-compose.e2e.yml` for ephemeral testing) bind ports to loopback.
 
 ## Offline / private mode
 

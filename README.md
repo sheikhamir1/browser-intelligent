@@ -326,16 +326,16 @@ Two files, same `.env`, same Postgres volume:
 
 | File | What you get | URL |
 | --- | --- | --- |
-| `docker-compose.yml` | dev: Vite dev server with HMR + `uvicorn --reload`, source bind-mounted | `http://localhost:5173` (API on `:8001`) |
-| `docker-compose.prod.yml` | real build: `vite build` output served by nginx, which also proxies `/api` | `http://localhost:3000` (single origin) |
+| `docker-compose.yml` | **production (default):** real build, `vite build` output served by nginx which also proxies `/api`; add `--profile dev` for the hot-reload dev services (`api-dev` + Vite `frontend`) on the same database | `http://localhost:3000` (dev profile: `:5174` + API `:8001`) |
+| `docker-compose.e2e.yml` | ephemeral testing stack (F-DEV-08): isolated project/volume/database with a real in-compose Ollama; destroyed with `down -v` | `http://localhost:15174` (API `:18001`) |
 
 ### Development stack
 
 ```bash
 cp .env.example .env            # compose fails with a clear message without it
-docker compose up -d --build
-docker compose ps               # wait for api/frontend  ->  healthy
-open http://localhost:5173
+docker compose --profile dev up -d --build
+docker compose ps               # wait for api-dev/frontend  ->  healthy
+open http://localhost:5174
 ```
 
 What that starts:
@@ -349,13 +349,13 @@ What that starts:
 Day-to-day:
 
 ```bash
-docker compose logs -f api frontend       # streaming logs
-docker compose exec api python -m pytest -q
-docker compose exec api python -m app.db.init_db     # only after model changes
+docker compose --profile dev logs -f api-dev frontend       # streaming logs
+docker compose --profile dev exec api-dev python -m pytest -q
+docker compose --profile dev exec api-dev python -m app.db.init_db     # only after model changes
 bash scripts/seed_samples.sh                          # host curl -> published :8001
-docker compose restart api                            # nudge (rarely needed: --reload is on)
-docker compose down                                     # stops; data survives
-docker compose down -v                                  # DELETES the indexed documents
+docker compose --profile dev restart api-dev          # nudge (rarely needed: --reload is on)
+docker compose --profile dev down                     # stops dev profile; data survives
+docker compose --profile dev down -v                  # DELETES the indexed documents
 ```
 
 Hot reload works out of the box (both source trees are mounted); you only need `up -d --build` after
@@ -365,11 +365,11 @@ macOS/Windows, `VITE_USE_POLLING=true` is already set in the image — `docker c
 ### Production-style stack (nginx serves the SPA)
 
 ```bash
-docker compose -f docker-compose.prod.yml up -d --build
+docker compose up -d --build
 open http://localhost:3000
 curl -s localhost:3000/api/health | python3 -m json.tool   # same origin, proxied
-docker compose -f docker-compose.prod.yml logs -f web api
-docker compose -f docker-compose.prod.yml down
+docker compose logs -f web api
+docker compose down
 ```
 
 This is the closest thing to "deployed": `vite build` output in `/usr/share/nginx/html`, no dev
@@ -435,7 +435,8 @@ After the first run, models are cached by Ollama. Re-running the script just res
 #### Stop everything
 
 ```powershell
-docker compose -f docker-compose.yml -f docker-compose.local.yml down
+docker compose down
+docker compose --profile dev down
 # Ollama keeps running natively (no Docker to stop)
 ```
 
@@ -715,19 +716,11 @@ make ollama-list          # what that daemon actually has
 make docker-ollama-down   # stop; the ollama_models volume survives
 ```
 
-Without `make`, and layered onto the production file instead:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build
-docker compose -f docker-compose.yml -f docker-compose.ollama.yml \
-  exec ollama ollama pull bge-m3
-printf 'LLM_PROVIDER=ollama\nEMBEDDING_PROVIDER=ollama\n' >> .env
-docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d api   # re-read .env
-curl -s localhost:8001/api/providers | python3 -m json.tool
-
-# production stack, same idea (nginx on :3000, no vite):
-docker compose -f docker-compose.prod.yml -f docker-compose.ollama.yml up -d --build
-```
+Without `make`, use a natively running Ollama from inside the containers by
+pointing the API at the host (`OLLAMA_BASE_URL=http://host.docker.internal:11434`
+in `.env`, then `docker compose up -d` to re-read it). A containerised Ollama
+service exists in the ephemeral test stack (`docker-compose.e2e.yml`), which is
+the supported way to run the whole thing in Docker for testing:
 
 Inside the network the API must use `OLLAMA_BASE_URL=http://ollama:11434`, which the
 override sets for you; `localhost:11434` from your host still works because the port is
@@ -1160,9 +1153,8 @@ that caused it.
 ├── docker/
 │   ├── nginx.conf                   SPA fallback + SSE-safe /api proxy (resolver + 1h timeouts)
 │   └── init/01-pgvector.sql         CREATE EXTENSION on first volume creation
-├── docker-compose.yml               dev: postgres + api(--reload) + frontend(vite)
-├── docker-compose.prod.yml          postgres + api + web(nginx :3000, single origin)
-├── docker-compose.local.yml         local override: native Ollama on the host, ports published on 127.0.0.1
+├── docker-compose.yml               production: postgres + api + web(nginx :3000, single origin); --profile dev adds api-dev + frontend(vite :5174)
+├── docker-compose.e2e.yml           ephemeral testing: isolated project/volume/db + in-compose Ollama (real inference, mock data only)
 ├── scripts/
 │   ├── seed_samples.sh              real pages through the full pipeline
 │   ├── dev_provision.sh             Debian/Ubuntu native postgres+pgvector+venv (idempotent)

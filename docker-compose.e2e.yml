@@ -1,0 +1,128 @@
+# =============================================================================
+# Ephemeral E2E testing stack (F-DEV-08) — fully isolated, real Ollama.
+#
+#   docker compose -p bi-e2e -f docker-compose.e2e.yml up -d --build
+#   # pull the embedding model once per fresh volume (only bge-m3 — no local LLM):
+#   docker compose -p bi-e2e -f docker-compose.e2e.yml exec ollama ollama pull bge-m3
+#   # seed + smoke it:
+#   curl -X POST http://localhost:18001/api/sample/load
+#   curl http://localhost:15174/
+#   # destroy everything (images stay cached; volumes/models are deleted):
+#   docker compose -p bi-e2e -f docker-compose.e2e.yml down -v
+#
+# Isolation contract:
+#   - own project (bi-e2e), own volumes (bi-e2e-pgdata, bi-e2e-ollama), own database
+#     (browser_intelligence_e2e), loopback ports 18001/15174 that never clash with
+#     production (8001/5174/3000). Production containers/volumes are never named here,
+#     so `down -v` on THIS file cannot touch real data.
+#   - NO user data: the database is throwaway and seeded with mock documents only,
+#     but inference is REAL — embeddings run on the in-compose Ollama (bge-m3) and
+#     chat uses the actual API key/model from .env (env_file below; keys are never
+#     printed or committed). No local LLM model is installed in this stack.
+#   - Images carry explicit version tags (browser-intelligence-api:2.0.0 — the
+#     same artifact as production), never bare :latest, even for testing.
+#   - The ollama image is pinned to the locally cached 0.35.0 tag (no pull needed
+#     if you already have it); model weights (~3.2 GB) live in bi-e2e-ollama and are
+#     deleted with the teardown.
+# =============================================================================
+
+name: bi-e2e
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: bi-e2e-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: e2e-only-throwaway
+      POSTGRES_DB: browser_intelligence_e2e
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      - e2e-pgdata:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d browser_intelligence_e2e"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    # Not published: internal network only.
+
+  ollama:
+    image: ollama/ollama:0.35.0
+    container_name: bi-e2e-ollama
+    volumes:
+      - e2e-ollama:/root/.ollama
+    # Not published: the API reaches it as ollama:11434 inside the network.
+
+  api:
+    # Same versioned artifact as production (promote, don't rebuild differently).
+    image: browser-intelligence-api:2.0.0
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: bi-e2e-api
+    # The image CMD binds 127.0.0.1 (right for prod, where only nginx talks to it);
+    # here the host must reach the published port, so bind all interfaces inside
+    # the container — the host side stays loopback-only via the port mapping.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --proxy-headers
+    # The real .env (gitignored, never committed): GOOGLE_API_KEY + model choices
+    # drive actual API chat calls. Environment below overrides only the wiring
+    # (DB coordinates + provider selection), never the keys themselves.
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: e2e-only-throwaway
+      POSTGRES_DB: browser_intelligence_e2e
+      DATABASE_URL: ""
+      AUTO_INIT_SCHEMA: "true"
+      ENVIRONMENT: development
+      LOG_JSON: "false"
+      # Embeddings: real bge-m3 on the in-compose Ollama. Chat: the actual
+      # configured API provider/model from .env (Gemini by default today).
+      EMBEDDING_PROVIDER: ollama
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_EMBEDDING_MODEL: bge-m3
+      EMBEDDING_DIMENSION: "1024"
+      LLM_PROVIDER: gemini
+      GEMINI_LLM_MODEL: ${GEMINI_LLM_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_FAST_MODEL: ${GEMINI_FAST_MODEL:-gemini-3.5-flash-lite}
+    expose:
+      - "8001"
+    ports:
+      - "127.0.0.1:${E2E_API_PORT:-18001}:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/api/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  web:
+    image: browser-intelligence-web:2.0.0
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.prod
+    container_name: bi-e2e-web
+    ports:
+      - "127.0.0.1:${E2E_WEB_PORT:-15174}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+volumes:
+  e2e-pgdata:
+    name: bi-e2e-pgdata
+  e2e-ollama:
+    name: bi-e2e-ollama

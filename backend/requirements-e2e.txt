@@ -1,0 +1,5 @@
+# E2E test tooling only (scripts/e2e.py) — NOT part of the runtime image.
+# Install into your host venv:  pip install -r backend/requirements-e2e.txt
+# Browsers: python -m playwright install chromium   (or reuse an existing
+# ms-playwright cache — the runner auto-detects a compatible Chromium binary).
+playwright==1.65.3

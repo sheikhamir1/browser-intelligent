@@ -1,25 +1,34 @@
 # =============================================================================
-# Local development stack: PostgreSQL + pgvector, FastAPI with --reload, and the
-# Vite dev server with HMR.
+# THE production stack (the one real deployment) — plus an opt-in dev profile.
+# Testing lives in docker-compose.e2e.yml; there is no third compose file.
 #
 #   cp .env.example .env      # then put your key in GOOGLE_API_KEY
 #   docker compose up -d --build
-#   open http://localhost:5173
+#   open http://localhost:3000           # app, /docs, and /api all from here
 #
-# Daily loop: edit files under backend/ or frontend/src - both are bind-mounted,
-# so the API restarts and the page hot-reloads with no docker commands at all.
-# `docker compose up -d` is only needed after changing dependencies, the Dockerfile
-# or this file.
+# Production shape: built SPA served by nginx (web) + API + Postgres.
+# One origin, one port, no dev servers, no bind mounts, no reload.
+# Point the Chrome extension at http://localhost:3000 (its options page),
+# because nginx proxies /api to the api container - the API needs no own port.
 #
-# Ports mirror the native setup script (scripts/dev_provision.sh) so you can run
-# either way and use the same URLs:
-#   frontend  http://localhost:5173     (Vite)
-#   api       http://localhost:8001      (FastAPI, docs at /docs)
-#   postgres  localhost:5432             (published, so psql/DBeaver work)
+# Existing data is preserved: this file keeps the project name and the
+# `browser-intelligence-pgdata` volume the previous dev/prod files shared, so
+# `docker compose up` adopts the running bi-postgres and its data as-is.
 #
-# The browser only ever talks to same-origin /api/...: in dev Vite proxies it to
-# http://api:8001, in the prod file nginx does the same thing. That is why no CORS
-# setting and no VITE_API_URL matter here.
+# Image discipline: every built image carries an explicit name AND the app
+# version tag (browser-intelligence-api:2.0.0 etc.) — never bare :latest, in
+# production or testing, so an artifact's identity is never ambiguous.
+#
+# --- Development (opt-in profile) ---------------------------------------------
+#   docker compose --profile dev up -d --build
+# adds hot-reload services on top of the same database:
+#   - api-dev   FastAPI with --reload + bind-mounted backend/app, host :8001
+#   - frontend  Vite dev server with HMR, host :5174
+# Stop the production web/api first if you don't want both stacks answering.
+# (The old docker-compose.local.yml override is folded in here: to use a
+# NATIVELY installed Ollama on the host for the Dockerized API, set
+# OLLAMA_BASE_URL=http://host.docker.internal:11434 in .env and restart.
+# No separate file needed.)
 # =============================================================================
 
 name: browser-intelligence-rag
@@ -33,44 +42,81 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-browser_intelligence}
-      # Larger shared_buffers help an HNSW index on a laptop; harmless otherwise.
-      POSTGRES_INITDB_ARGS: "--data-checksums"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # Applied only when the volume is empty, i.e. on first start or after
-      # `docker compose down -v`.
       - ./docker/init:/docker-entrypoint-initdb.d:ro
-    ports:
-      # Loopback only: the DB must not be reachable from the LAN (U-SEC-01).
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
-      # The API waits on this instead of sleeping: schema init is fast, but a cold
-      # volume with checksums is not.
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-browser_intelligence}"]
       interval: 5s
       timeout: 5s
       retries: 24
       start_period: 20s
+    # Not published: nothing outside the compose network should reach the database.
+    # (The dev profile below publishes it on loopback for psql/DBeaver.)
 
   api:
+    image: browser-intelligence-api:2.0.0
     build:
-      # Context is the repo root so both backend/ and .env-relative paths work;
-      # .dockerignore is what keeps node_modules and .env out of the image.
       context: .
       dockerfile: backend/Dockerfile
     container_name: bi-api
     restart: unless-stopped
-    # One .env for the whole project (git-ignored). Compose fails with a clear
-    # message if it is missing - `cp .env.example .env` fixes that.
     env_file: .env
     environment:
-      # Inside the network the database is reachable as `postgres`, not
-      # `localhost`; overriding these is what makes the same .env work for a
-      # native run and a containerised one.
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      # Empty means "build the URL from POSTGRES_*". Leaving a localhost
-      # DATABASE_URL in .env would otherwise win and fail from inside the network.
+      DATABASE_URL: ""
+      AUTO_INIT_SCHEMA: "true"
+      ENVIRONMENT: production
+      LOG_JSON: "true"
+      ENABLE_API_DOCS: "${ENABLE_API_DOCS:-true}"
+    # No --reload and no volume mounts: the image is the artifact.
+    expose:
+      - "8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/api/health/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+
+  web:
+    image: browser-intelligence-web:2.0.0
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.prod
+    container_name: bi-web
+    restart: unless-stopped
+    ports:
+      # Loopback only (U-SEC-01): the app is for the local machine unless you put
+      # a real reverse proxy in front of it.
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # --- dev profile: hot-reload API (same image, bind-mounted source) ----------
+  api-dev:
+    profiles: ["dev"]
+    image: browser-intelligence-api-dev:2.0.0
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: bi-api-dev
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
       DATABASE_URL: ""
       AUTO_INIT_SCHEMA: "true"
       ENVIRONMENT: development
@@ -81,52 +127,42 @@ services:
       uvicorn app.main:app --host 0.0.0.0 --port 8001
       --reload --reload-dir app --proxy-headers
     volumes:
-      # Hot reload without rebuilding: only the source tree is mounted, never
-      # .venv or __pycache__ (which is why .dockerignore lists them too).
       - ./backend/app:/app/app:delegated
-      # Persist the JSON-lines audit trail on the host so logs survive restarts
-      # and rotate incrementally (app.log → app.log.1 → app.log.2 …) at 10k lines.
       - ./logs:/app/logs:delegated
     ports:
-      # Loopback only (U-SEC-01): the API is not reachable from other machines.
       - "127.0.0.1:${BACKEND_PORT:-8001}:8001"
     depends_on:
       postgres:
         condition: service_healthy
     healthcheck:
-      # /api/health/ready answers 503 until the DB (and the providers it needs)
-      # are usable, which is exactly the gate `docker compose ps` should show.
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/api/health/ready"]
       interval: 15s
       timeout: 5s
       retries: 8
       start_period: 60s
 
+  # --- dev profile: Vite dev server with HMR -----------------------------------
   frontend:
+    profiles: ["dev"]
+    image: browser-intelligence-frontend:2.0.0
     build:
       context: .
       dockerfile: frontend/Dockerfile
     container_name: bi-frontend
     restart: unless-stopped
     environment:
-      # The dev server always listens on 5174 *inside* the container; FRONTEND_PORT
-      # only changes the host side of the mapping below.
       VITE_PORT: "5174"
-      VITE_PROXY_TARGET: http://api:8001
-      # File watching over a bind mount needs polling outside Linux.
+      VITE_PROXY_TARGET: http://api-dev:8001
       VITE_USE_POLLING: "true"
     volumes:
-      # `node_modules` is deliberately NOT mounted: it was installed for Linux in
-      # the image, and shadowing it with the host's copy breaks rolldown/vite.
       - ./frontend/src:/app/src:delegated
       - ./frontend/index.html:/app/index.html:delegated
       - ./frontend/vite.config.js:/app/vite.config.js:delegated
       - ./frontend/eslint.config.js:/app/eslint.config.js:delegated
     ports:
-      # Loopback only (U-SEC-01): the dev server is for the local developer.
       - "127.0.0.1:${FRONTEND_PORT:-5174}:5174"
     depends_on:
-      - api
+      - api-dev
 
 volumes:
   pgdata:
