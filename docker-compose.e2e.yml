@@ -30,7 +30,7 @@ name: bi-e2e
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg17
     container_name: bi-e2e-postgres
     environment:
       POSTGRES_USER: postgres

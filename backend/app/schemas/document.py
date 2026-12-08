@@ -204,6 +204,11 @@ class DeleteAllRequest(ApiModel):
 class DeleteAllResponse(ResponseModel):
     affected: int = 0
     permanent: bool = False
+    #: Chat history is user content too; a permanent erase reports how much of it
+    #: went with the corpus. Zero on the soft (Trash) path, which only touches
+    #: documents.
+    conversations: int = 0
+    messages: int = 0
 
 
 class SearchRequest(ApiModel):

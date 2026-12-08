@@ -45,7 +45,7 @@ db: ## postgres + pgvector in a container, in the background (data survives)
 		-e POSTGRES_DB=$${POSTGRES_DB:-browser_intelligence} \
 		-v bi-pgdata:/var/lib/postgresql/data \
 		--health-cmd "pg_isready -U $${POSTGRES_USER:-postgres}" --health-interval 5s \
-		pgvector/pgvector:pg16
+		pgvector/pgvector:pg17
 	@echo "waiting for pg_isready..."
 	@until docker exec bi-postgres pg_isready -U $${POSTGRES_USER:-postgres} >/dev/null 2>&1; do sleep 1; done
 	@echo "postgres ready on localhost:5432"

@@ -591,6 +591,25 @@ def test_llm_healthcheck_per_arm(daemon):
 
 
 @ollama_only
+def test_llm_healthcheck_does_not_cold_load(daemon):
+    """A cold daemon (model installed, nothing resident) is healthy, not 'timed out'.
+
+    This is the regression that made a perfectly working Ollama show as degraded
+    for minutes: the old probe cold-loaded the model inside a 6s health budget.
+    """
+    from app.services.providers import ollama as ollama_support
+
+    ollama_support.clear_probe_cache()
+    daemon.state["running"] = []
+    idle = run(llm_module.llm_healthcheck())
+    assert idle["ok"] is True
+    assert idle["model_loaded"] is False
+    assert "idle" in idle["detail"]
+    # No generation was attempted → no cold load, so no timeout can occur.
+    assert daemon.calls("/api/chat") == []
+
+
+@ollama_only
 @pytest.mark.integration
 def test_switch_endpoint_probes_applies_and_reports(client, daemon, clean_tables):
     """

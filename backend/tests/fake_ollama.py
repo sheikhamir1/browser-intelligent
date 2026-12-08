@@ -83,6 +83,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"version": self.server.state["version"]})
         elif self.path == "/api/tags":
             self._json({"models": [{"name": name} for name in self.server.state["models"]]})
+        elif self.path == "/api/ps":
+            # Models resident in memory. Tests can set ``state["running"] = []`` to
+            # simulate a cold daemon (installed but not loaded) and prove that the
+            # LLM health probe does not cold-load a model.
+            self._json({"models": [{"name": name} for name in self.server.state["running"]]})
         else:
             self._json({"error": "not found"}, 404)
 
@@ -201,6 +206,8 @@ class FakeOllamaServer:
         self.httpd.state: dict[str, Any] = {  # type: ignore[attr-defined]
             "version": "0.9.9-fake",
             "models": list(models),
+            #: Models currently "loaded". Default: the installed set (a warm daemon).
+            "running": list(models),
             "reply": reply,
             "embed_dim": embed_dim,
             "fail_embed_times": 0,

@@ -488,9 +488,24 @@ async def llm_healthcheck() -> dict[str, object]:
                     f"ollama pull {ollama_support.chat_model()}"
                 ),
             }
+        loaded = ollama_support.model_is_loaded(probe, ollama_support.chat_model())
+        if loaded is not True:
+            # Do NOT cold-load a model inside a health poll. Loading an LLM can
+            # exceed the /health budget (6s) and the probe then reports "timed
+            # out" for a daemon that is perfectly healthy - exactly the false
+            # "degraded" (that self-heals minutes later once the model warms).
+            # "Daemon reachable + model installed" is the same readiness rule the
+            # embedding probe uses; the live generation runs only when the model
+            # is already resident, so it validates generation cheaply.
+            return {
+                **base,
+                "ok": True,
+                "model_loaded": bool(loaded),
+                "detail": f"{probe['detail']}; model installed, idle (loads on first question)",
+            }
         try:
-            # A 3-token generation also warms the model, so the user's first real
-            # question is not the one that pays the load cost.
+            # The model is already resident, so this 3-token generation is cheap
+            # and proves the arm works without paying a cold-load cost.
             model = get_chat_model(model=ollama_support.chat_model(), max_tokens=8, fast=False)
             result = await asyncio.wait_for(
                 model.ainvoke("Reply with exactly: OK"), timeout=ollama_support.timeout_seconds()

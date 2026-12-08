@@ -23,7 +23,7 @@ React app ──SSE /api/chat/stream──▶ RAG service: rewrite → hybrid re
 | Piece | Stack |
 | --- | --- |
 | Backend | Python 3.11+ · FastAPI · SQLAlchemy · psycopg 3 · **LangChain** (orchestration only — LangGraph is deliberately not used) · `google-genai` |
-| Database | PostgreSQL 16 · pgvector (HNSW) · `tsvector` GIN for keyword search |
+| Database | PostgreSQL 17 · pgvector (HNSW) · `tsvector` GIN for keyword search |
 | Frontend | React 19 + Vite 8 + Tailwind v4, plain **JavaScript/JSX** (no TypeScript), react-query, zustand, Radix, framer-motion, react-markdown, **react-resizable-panels v4** (the panel shell) |
 | Extension | Manifest V3, zero dependencies, load-unpacked |
 | Providers | Chosen per arm: `gemini` (hosted) or `ollama` (local) or `offline`. The current working copy runs **Ollama end-to-end** — chat `llama3.2:1b`, embeddings `bge-m3` (1024-d) — plus a local cross-encoder reranker |
@@ -161,7 +161,7 @@ docker run -d --name bi-postgres -p 5432:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=browser_intelligence \
   -v bi-pgdata:/var/lib/postgresql/data \
   --health-cmd "pg_isready -U postgres" --health-interval 5s \
-  pgvector/pgvector:pg16
+  pgvector/pgvector:pg17
 
 # wait until it is actually accepting connections
 until docker exec bi-postgres pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done
@@ -177,8 +177,8 @@ survive).
 <summary><b>Option 2 — fully native on macOS (Homebrew)</b></summary>
 
 ```bash
-brew install postgresql@16 pgvector
-brew services start postgresql@16
+brew install postgresql@17 pgvector
+brew services start postgresql@17
 createdb browser_intelligence                      # uses your macOS user; see the note below
 psql -d browser_intelligence -c "create extension if not exists vector"
 psql -d browser_intelligence -c "select extversion from pg_extension where extname='vector'"
@@ -213,13 +213,13 @@ database used by the integration tests) — it assumes a Debian-ish host with `s
 <details>
 <summary><b>Option 4 — Windows native</b></summary>
 
-Install PostgreSQL 16 from the EDB installer, then pgvector from
+Install PostgreSQL 17 from the EDB installer, then pgvector from
 <https://github.com/anisNayeb/PostgreSQL-Windows-pgvector/releases> (copy the `vector` files into the
 install's `lib/` and `share/extension/` directories), then:
 
 ```powershell
-& "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -c "create database browser_intelligence"
-& "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -d browser_intelligence -c "create extension vector"
+& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "create database browser_intelligence"
+& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -d browser_intelligence -c "create extension vector"
 ```
 
 Realistically, Option 1 is less work on Windows and gives identical URLs.
@@ -342,7 +342,7 @@ What that starts:
 
 | Service | Image / build | Host port | Notes |
 | --- | --- | --- | --- |
-| `postgres` | `pgvector/pgvector:pg16` | `5432` (`POSTGRES_PORT`) | volume `browser-intelligence-pgdata`; `docker/init/01-pgvector.sql` enables the extension on first create |
+| `postgres` | `pgvector/pgvector:pg17` | `5432` (`POSTGRES_PORT`) | volume `browser-intelligence-pgdata`; `docker/init/01-pgvector.sql` enables the extension on first create |
 | `api` | `backend/Dockerfile` | `8001` (`BACKEND_PORT`) | `--reload`, `./backend/app` mounted, schema auto-init on boot |
 | `frontend` | `frontend/Dockerfile` | `5173` (`FRONTEND_PORT`) | `npm run dev --host`, `./frontend/src` mounted, `/api` proxied to `http://api:8001` |
 
@@ -649,7 +649,9 @@ Ollama's defaults are tuned for chat, not retrieval:
 * `num_predict`, filled from `LLM_MAX_TOKENS` — without an output limit a reasoning model
   can spend the entire window thinking and return nothing.
 * `OLLAMA_KEEP_ALIVE` — a cold multi-GB load costs 10–30 s and looks exactly like a hang,
-  so the model is kept resident (and the health probe warms it, for the same reason). `nomic-embed-text` also gets its
+  so the model is kept resident after the first question. The `/api/health` probe deliberately
+  does **not** trigger a cold load (it reports the model as installed-but-idle) so a first
+  visit never shows a false "degraded". `nomic-embed-text` also gets its
 `search_document:` / `search_query:` prefixes only when the model name says so — adding
 them to a model trained without them measurably hurts recall.
 
@@ -1052,7 +1054,7 @@ Notes that matter when you actually need it:
 | Popup/Settings show **"Cannot reach the API on this origin"** or a 502 with *"Dev proxy cannot reach the backend"* | backend not running, or `VITE_PROXY_TARGET` pointing at a dead port | `curl -s localhost:8001/api/health/live`; start `make api` / `docker compose up -d api` |
 | `curl: ... Expecting value: line 1 column 1` | you hit the *frontend* port (it returns HTML) or the server is down | use `:8001` for the API; in the prod stack use `:3000/api/...` |
 | Browser console: **CORS** error | `VITE_API_URL` is set to an absolute origin not listed in `CORS_ORIGINS` | leave `VITE_API_URL` empty (proxy mode), or add `http://localhost:5173` to `CORS_ORIGINS` and restart uvicorn |
-| `type "vector" does not exist` | pgvector missing from that database | `CREATE EXTENSION vector` (or `python -m app.db.init_db`); confirm you are not pointed at a plain `postgres:16` image |
+| `type "vector" does not exist` | pgvector missing from that database | `CREATE EXTENSION vector` (or `python -m app.db.init_db`); confirm you are not pointed at a plain `postgres:17` image |
 | `could not connect to server ... localhost:5432` while inside a container | `localhost` inside a container is the container | use `POSTGRES_HOST=postgres` (the compose files already override this for you) |
 | Health says `checks.embeddings.ok=false: 429` | Gemini free-tier rate limit during a big ingest | raise `EMBEDDING_MIN_DELAY_SECONDS`, lower `EMBEDDING_BATCH_SIZE`/`EMBEDDING_MAX_CONCURRENCY`; the re-embed job is retry-safe (already-embedded chunks are skipped) |
 | Answers cite `[4]` but only 3 sources are shown | working as intended: the normaliser drops out-of-range markers, and `grounded` reflects what survived | check the `normalized` frame/debug panel; loosen `MIN_SIMILARITY` or raise `TOP_K_RESULTS` |

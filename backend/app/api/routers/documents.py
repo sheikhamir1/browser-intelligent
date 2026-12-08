@@ -12,14 +12,14 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app.api.deps import SessionDep
 from app.api.serializers import chunk_payload, document_payload
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.logging import get_logger, log_data
 from app.db.database import session_scope
-from app.models import Document, DocumentChunk, IngestionStatus
+from app.models import Conversation, Document, DocumentChunk, IngestionStatus, Message
 from app.services.ingestion import pipeline
 from app.schemas.document import (
     BulkReindexRequest,
@@ -577,13 +577,23 @@ async def _run_corpus_import(items: list[DocumentExportItem]) -> CorpusImportRes
 def delete_all(payload: DeleteAllRequest, session: SessionDep) -> DeleteAllResponse:
     """
     “Delete all my data” (U-DATA-07): requires ``{"confirm": true}``. Soft by
-    default (everything lands in Trash, restorable); ``permanent: true`` erases.
+    default (everything lands in Trash, restorable); ``permanent: true`` erases
+    the corpus **and the chat history**. Chat threads are user content too, so
+    "erase everything" must not leave conversations behind while their cited
+    documents are gone.
     """
     if payload.confirm is not True:
         raise ValidationError('Pass {"confirm": true} to delete all documents')
+    conversations = 0
+    messages = 0
     if payload.permanent:
         all_ids = list(session.scalars(select(Document.id)).all())
         affected = document_repo.delete_many(session, all_ids)
+        # Messages disappear with their conversation (ON DELETE CASCADE).
+        conversations = int(session.scalar(select(func.count(Conversation.id))) or 0)
+        messages = int(session.scalar(select(func.count(Message.id))) or 0)
+        if conversations:
+            session.execute(delete(Conversation))
     else:
         live_ids = list(
             session.scalars(select(Document.id).where(Document.deleted_at.is_(None))).all()
@@ -594,14 +604,29 @@ def delete_all(payload: DeleteAllRequest, session: SessionDep) -> DeleteAllRespo
         "documents.delete_all",
         "corpus",
         "corpus",
-        {"affected": len(affected), "permanent": payload.permanent},
+        {
+            "affected": len(affected),
+            "permanent": payload.permanent,
+            "conversations": conversations,
+            "messages": messages,
+        },
     )
     session.commit()
     logger.warning(
         "delete-all executed",
-        extra=log_data(affected=len(affected), permanent=payload.permanent),
+        extra=log_data(
+            affected=len(affected),
+            permanent=payload.permanent,
+            conversations=conversations,
+            messages=messages,
+        ),
     )
-    return DeleteAllResponse(affected=len(affected), permanent=payload.permanent)
+    return DeleteAllResponse(
+        affected=len(affected),
+        permanent=payload.permanent,
+        conversations=conversations,
+        messages=messages,
+    )
 
 
 @router.post("/reindex", summary="Re-index selected documents, or the whole corpus with no ids")

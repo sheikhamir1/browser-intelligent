@@ -170,6 +170,7 @@ def test_duplicate_url_and_hash_dedupe(client, clean_tables):
 def test_delete_all_requires_confirm_and_soft_default(client, clean_tables):
     _ingest(client, title="Delete All A", body=BODY + " alphaunique")
     _ingest(client, title="Delete All B", body=BODY + " betaunique")
+    thread = client.post("/api/conversations", json={"title": "Erase me too"}).json()
 
     refused = client.post("/api/documents/delete-all", json={})
     assert refused.status_code == 422
@@ -179,10 +180,16 @@ def test_delete_all_requires_confirm_and_soft_default(client, clean_tables):
     assert done.json()["affected"] == 2
     assert client.get("/api/documents").json()["total"] == 0
     assert client.get("/api/documents", params={"deleted": "true"}).json()["total"] == 2
+    # Soft delete is about documents: chat history is untouched.
+    assert any(item["id"] == thread["id"] for item in client.get("/api/conversations").json()["items"])
 
     erased = client.post("/api/documents/delete-all", json={"confirm": True, "permanent": True})
-    assert erased.json()["affected"] == 2
+    body = erased.json()
+    assert body["affected"] == 2
+    # "Erase everything" leaves no user content behind: chat threads go too.
+    assert body["conversations"] == 1
     assert client.get("/api/documents", params={"deleted": "true"}).json()["total"] == 0
+    assert client.get("/api/conversations").json()["items"] == []
 
 
 def test_interrupted_jobs_resume_and_retention(engine, clean_tables):

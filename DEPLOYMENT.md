@@ -5,12 +5,12 @@ no supported public-internet deployment (see `SECURITY.md`).
 
 ## Option A — Native (Ollama + backend venv + Vite)
 
-Requirements: Python 3.11+, Node 20+, PostgreSQL 16 with pgvector (or via
+Requirements: Python 3.11+, Node 20+, PostgreSQL 17 with pgvector (or via
 Docker below), Ollama with the models pulled.
 
 ```bash
 # 1. Database (Docker just for Postgres is the easiest path)
-docker compose up -d postgres        # pgvector/pgvector:pg16 on 127.0.0.1:5434
+docker compose up -d postgres        # pgvector/pgvector:pg17 (internal to the compose network)
 
 # 2. Backend
 cp .env.example .env                 # set POSTGRES_PASSWORD + provider choices

@@ -174,6 +174,9 @@ async def probe(
         "base_url": target,
         "version": None,
         "models": [],
+        #: Models currently resident in memory (``/api/ps``). ``None`` = could not
+        #: tell (old daemon); ``[]`` = daemon answered and nothing is loaded.
+        "running": None,
         "error": None,
     }
     try:
@@ -185,6 +188,19 @@ async def probe(
             tags.raise_for_status()
             payload = tags.json() or {}
             result["models"] = sorted({m["name"] for m in payload.get("models", []) if m.get("name")})
+            # /api/ps is a second cheap GET (no generation, no model load) that
+            # tells us whether the chat model is already in memory. Health uses
+            # this to avoid cold-starting a model inside a probe. Failure is not
+            # fatal: fall back to "unknown" and keep the daemon reachable.
+            try:
+                ps = await client.get(f"{target}/api/ps")
+                ps.raise_for_status()
+                ps_payload = ps.json() or {}
+                result["running"] = sorted(
+                    {m["name"] for m in ps_payload.get("models", []) if m.get("name")}
+                )
+            except Exception:  # noqa: BLE001 - optional endpoint, never fail the probe
+                result["running"] = None
             result["reachable"] = True
     except httpx.HTTPStatusError as exc:
         result["error"] = f"Ollama answered HTTP {exc.response.status_code} from {target}"
@@ -205,6 +221,17 @@ async def probe(
     return result
 
 
+def _model_matches(names: list[str], model: str) -> bool | None:
+    """Prefix-aware match: ``llama3.1`` also matches ``llama3.1:latest``."""
+    wanted = (model or "").strip()
+    if not wanted:
+        return None
+    if wanted in names:
+        return True
+    base = wanted.split(":")[0]
+    return any(name == f"{base}:latest" or name.split(":")[0] == base for name in names)
+
+
 def model_is_installed(probe_result: dict, model: str) -> bool | None:
     """
     ``True``/``False`` when the daemon answered, ``None`` when we cannot tell.
@@ -214,14 +241,19 @@ def model_is_installed(probe_result: dict, model: str) -> bool | None:
     """
     if not probe_result.get("reachable"):
         return None
-    names = probe_result.get("models") or []
-    wanted = (model or "").strip()
-    if not wanted:
+    return _model_matches(probe_result.get("models") or [], model)
+
+
+def model_is_loaded(probe_result: dict, model: str) -> bool | None:
+    """
+    Is ``model`` already resident in memory (``/api/ps``)?
+
+    ``None`` when the daemon cannot tell us (old Ollama without ``/api/ps``).
+    """
+    running = probe_result.get("running")
+    if running is None:
         return None
-    if wanted in names:
-        return True
-    base = wanted.split(":")[0]
-    return any(name == f"{base}:latest" or name.split(":")[0] == base for name in names)
+    return _model_matches(running, model)
 
 
 def describe(kind: str, probe_result: dict | None = None) -> dict:

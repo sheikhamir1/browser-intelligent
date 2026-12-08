@@ -459,8 +459,8 @@ export function SettingsPage() {
                   </Button>
                 </div>
                 <p className="text-[12px] leading-relaxed text-muted">
-                  Export a backup from the Library first if you might want this data back. Conversations keep
-                  their already-written answers either way.
+                  Export a backup from the Library first if you might want this data back. Moving to Trash only
+                  affects documents; erasing permanently also deletes every chat conversation.
                 </p>
               </CardBody>
             </Card>
@@ -470,10 +470,10 @@ export function SettingsPage() {
         <ConfirmDialog
           open={confirmDeleteAll !== null}
           onOpenChange={(value) => (value ? null : setConfirmDeleteAll(null))}
-          title={confirmDeleteAll ? "Erase every document permanently?" : "Delete all data?"}
+          title={confirmDeleteAll ? "Erase all data permanently?" : "Delete all data?"}
           description={
             confirmDeleteAll
-              ? "Every document and chunk will be permanently erased. This cannot be undone."
+              ? "Every document, chunk, and chat conversation (with its messages) will be permanently erased. This cannot be undone."
               : "Every document moves to Trash — hidden from search and Chat, restorable from the Trash view. Nothing is erased yet."
           }
           confirmLabel={confirmDeleteAll ? "Erase everything" : "Move all to Trash"}
@@ -482,12 +482,14 @@ export function SettingsPage() {
             setConfirmDeleteAll(null);
             try {
               const result = await documentsApi.deleteAll(permanent);
+              const conversations = result.conversations ?? 0;
               toastSuccess(
                 permanent
-                  ? `Erased ${result.affected} document${result.affected === 1 ? "" : "s"} permanently`
+                  ? `Erased ${result.affected} document${result.affected === 1 ? "" : "s"} and ${conversations} conversation${conversations === 1 ? "" : "s"} permanently`
                   : `Moved ${result.affected} document${result.affected === 1 ? "" : "s"} to Trash`,
               );
               void queryClient.invalidateQueries({ queryKey: ["documents"] });
+              void queryClient.invalidateQueries({ queryKey: ["conversations"] });
               void queryClient.invalidateQueries({ queryKey: queryKeys.stats });
               void queryClient.invalidateQueries({ queryKey: queryKeys.documentSummary });
             } catch (error) {

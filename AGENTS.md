@@ -51,3 +51,42 @@ its own launch time, and old instances are never killed (rule 1), so several
 frontends can be alive at once serving the *new* UI against *stale* backends —
 the exact mismatch behind the re-index and soft-delete/Undo incidents. One
 prominent frontend URL per hand-over prevents testing against the wrong stack.
+
+## 6. Docker: never bind a busy host port — use `scripts/docker-up.ps1`
+
+Container host ports follow the same "never kill, always increment" rule as
+rule 1. If a published port (production `3000`, dev `8001`/`5174`, mock
+`8002`/`5175`/`15432`) is busy, the next free port is **base + 1, + 2, …**
+until one is free.
+
+- **Start Docker stacks with `scripts/docker-up.ps1`**, not a bare
+  `docker compose up` on a possibly-busy port:
+  - `.\scripts\docker-up.ps1` — production
+  - `.\scripts\docker-up.ps1 -Mode dev` — hot-reload dev
+  - `.\scripts\docker-up.ps1 -Mode mock` — disposable clone
+  It probes Windows, increments until free, reuses the port of an
+  already-running stack, then prints and opens the URL. (`-NoBuild`, `-NoOpen`,
+  `-DryRun` are available.)
+- All published ports stay **loopback-only** (`127.0.0.1:<host>:<container>`).
+  Do not use bare `"3000:3000"` / `0.0.0.0` — that exposes private docs to the
+  LAN. `127.0.0.1::3000` (random) or a range (`127.0.0.1:3000-3010:3000`) is fine
+  only when you just need *a* free port; use the wrapper when you need
+  sequential base, base+1, base+2, ….
+- Docker binds ports at `docker compose up`, never at `docker build`. Never kill
+  or stop another stack (or the Playwright MCP on `:8931`) to reclaim a port.
+- The E2E runner (`scripts/e2e.py`) already auto-increments its own ports — do
+  not wrap it or change its compose file to `::`.
+- The release-pinning exception in rule 1 still applies when finalizing a ship.
+
+## 7. PostgreSQL image is pinned to `pgvector/pgvector:pg17`
+
+Every stack (`docker-compose.yml`, `docker-compose.e2e.yml`,
+`docker-compose.mock.yml`, the Makefile, and CI) uses
+**`pgvector/pgvector:pg17`** (PostgreSQL 17 + pgvector). Do not pin `pg16` or
+`postgres:16` anywhere.
+
+- PG17 cannot open a PG16 data directory. Switching an existing volume needs a
+  dump/restore (`pg_dump` → fresh volume → `pg_restore`) or wiping the volume.
+  Never wipe the production volume without explicit user confirmation.
+- Do **not** jump to pg18+: it moved `PGDATA` to `/var/lib/postgresql` and
+  changes the volume mount; staying on 17 avoids that.

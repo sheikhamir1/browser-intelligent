@@ -325,7 +325,7 @@ Everything else is normal product improvement.
 - [x] **U-DATA-06 — Duplicate URL handling.** Re-saving the same URL should update/dedupe, not
       create a second document silently. *Done 2026-12-06 ? cross-URL content-hash dedupe in upsert (refresh in place, resurrects trashed); regression tests.* **P1 · M · Phase 1.**
 - [x] **U-DATA-07 — Local data deletion / retention.** "Delete all my data" and a retention
-      policy for jobs/logs. *Done 2026-12-06 ? guarded POST /documents/delete-all (confirm; soft default, permanent opt-in) + Settings danger zone; terminal-job retention cleanup at startup (JOB_RETENTION_DAYS, default 90).* **P2 · S · Phase 2.**
+      policy for jobs/logs. *Done 2026-12-06 ? guarded POST /documents/delete-all (confirm; soft default, permanent opt-in) + Settings danger zone; terminal-job retention cleanup at startup (JOB_RETENTION_DAYS, default 90).* Permanent erase now also wipes chat conversations/messages (previously documents only) and reports their counts — user-reported 2026-12-08. **P2 · S · Phase 2.**
 - [x] **U-DATA-08 — Durability of in-flight jobs.** A crash mid-import loses jobs; surface an
       "interrupted, will retry" state (optional durable queue is Phase 3 / Section C).
       **P2 · M · Phase 2.**

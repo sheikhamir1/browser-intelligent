@@ -42,7 +42,7 @@ IGNORED_EXACT = {
 
 def settings_fields() -> set[str]:
     """Field names declared on Settings, scraped from the module text."""
-    source = CONFIG.read_text()
+    source = CONFIG.read_text(encoding="utf-8")
     names = set(re.findall(r"^    ([a-z][a-z0-9_]*): [^=]+(?:=.*)?$", source, re.MULTILINE))
     # computed_field properties are readable too (e.g. ollama_embedding_url).
     names |= set(re.findall(r"^    def ([a-z][a-z0-9_]*)\(self\)", source, re.MULTILINE))
@@ -60,7 +60,7 @@ def env_keys(path: Path, *, compose: bool) -> list[tuple[int, str]]:
     """
     out: list[tuple[int, str]] = []
     in_foreign_service = False
-    for number, line in enumerate(path.read_text().splitlines(), start=1):
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue

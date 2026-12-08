@@ -241,8 +241,8 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-Write-Host "  Restarting the API container to pick up .env..." -ForegroundColor Gray
-docker compose restart api-dev
+Write-Host "  Recreating the API container so it re-reads .env..." -ForegroundColor Gray
+docker compose up -d --force-recreate api-dev
 
 # ---------------------------------------------------------------------------
 # 6. Done
