@@ -113,6 +113,30 @@ def _never_save_reason(url: str) -> str | None:
         return never_save_service.blocked_reason(url, never_save_service.load_patterns(session))
 
 
+def _assert_html_within_limits(html: str) -> None:
+    """
+    Size guard that measures *readable text*, not raw markup.
+
+    A normal article carries several times its text length in markup (a Wikipedia
+    page is ~150k chars of text inside ~2.3M chars of HTML), so a raw-char cap
+    rejected pages the user could actually use (reported 2026-12-08). We cap the
+    text we will embed, and keep a separate hard ceiling so a pathological
+    document cannot exhaust memory.
+    """
+    raw_len = len(html)
+    readable = fetcher.visible_text_estimate(html) if raw_len > settings.max_html_chars else raw_len
+    if readable > settings.max_html_chars:
+        raise ValidationError(
+            f"page has {readable} chars of readable text, above MAX_HTML_CHARS={settings.max_html_chars}"
+        )
+    hard_cap = max(settings.max_html_chars * 8, settings.url_fetch_max_bytes)
+    if raw_len > hard_cap:
+        raise ValidationError(
+            f"html_content is {raw_len} chars, above the hard cap of {hard_cap} "
+            "(markup this large is refused even when the readable text is small)"
+        )
+
+
 def prepare_document(
     *,
     url: str,
@@ -137,10 +161,8 @@ def prepare_document(
         reason = _never_save_reason(url)
         if reason:
             raise ValidationError(reason)
-    if html and len(html) > settings.max_html_chars:
-        raise ValidationError(
-            f"html_content is {len(html)} chars, above MAX_HTML_CHARS={settings.max_html_chars}"
-        )
+    if html:
+        _assert_html_within_limits(html)
 
     cleaner, extractor, chunker = _components()
     started = time.perf_counter()

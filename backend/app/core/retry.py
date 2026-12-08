@@ -41,10 +41,14 @@ _STATUS_TEXT_RE = re.compile(r"status(?: code)?:?\s*(\d{3})", re.I)
 class RetryableHTTPStatus(Exception):
     """Raised by :func:`raise_for_status` when the response should be retried."""
 
-    def __init__(self, status_code: int, body: str = "") -> None:
+    def __init__(
+        self, status_code: int, body: str = "", headers: dict[str, str] | None = None
+    ) -> None:
         super().__init__(f"HTTP {status_code}")
         self.status_code = status_code
         self.body = body[:1000]
+        # Lower-cased so callers can read ``retry-after`` regardless of casing.
+        self.headers = {key.lower(): value for key, value in (headers or {}).items()}
 
 
 async def raise_for_status(response: httpx.Response) -> httpx.Response:
@@ -52,7 +56,7 @@ async def raise_for_status(response: httpx.Response) -> httpx.Response:
     if response.status_code < 400:
         return response
     if response.status_code in RETRYABLE_STATUS:
-        raise RetryableHTTPStatus(response.status_code, response.text)
+        raise RetryableHTTPStatus(response.status_code, response.text, dict(response.headers))
     response.raise_for_status()  # -> httpx.HTTPStatusError (not retried)
     return response
 
@@ -144,6 +148,15 @@ def suggested_wait(exc: BaseException) -> float | None:
     """Return the server's requested delay in seconds, if it told us one."""
     raw: str | None = None
     if isinstance(exc, RetryableHTTPStatus):
+        # Honour the standard HTTP ``Retry-After`` header first; only fall back to
+        # a body-embedded delay (Google-style) when the header is absent. Without
+        # this a site's 429 was retried ~1s later even when it asked for longer.
+        raw = exc.headers.get("retry-after")
+        if raw:
+            try:
+                return max(0.0, float(raw))
+            except ValueError:
+                return None
         match = _RETRY_DELAY_RE.search(exc.body or "")
         if match:
             return float(match.group(1))
@@ -194,8 +207,10 @@ async def await_with_retry(
     """
     attempts = max(1, int(attempts))
     last: BaseException | None = None
+    used = 0
 
     for attempt in range(1, attempts + 1):
+        used = attempt
         try:
             return await factory()
         except Exception as exc:  # noqa: BLE001 - classified below
@@ -233,7 +248,9 @@ async def await_with_retry(
     # 4 attempts" for an invalid API key sends people looking at the network.
     if not is_retryable(last):
         raise ProviderError(f"{what} failed (not retryable): {last}") from last
-    raise ProviderError(f"{what} failed after {attempts} attempt(s): {last}") from last
+    # Report the number of attempts actually made: an early stop (server asked for
+    # a wait longer than our budget) is not "failed after N" where N never ran.
+    raise ProviderError(f"{what} failed after {used} attempt(s): {last}") from last
 
 
 def classify_provider_error(exc: Exception) -> dict[str, Any]:

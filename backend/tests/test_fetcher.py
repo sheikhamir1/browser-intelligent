@@ -13,7 +13,7 @@ import pytest
 
 from app.core.config import settings
 from app.core.exceptions import ValidationError
-from app.services.ingestion import fetcher
+from app.services.ingestion import fetcher, pipeline
 
 
 def test_looks_js_shell_detects_empty_app_bootstrap():
@@ -110,3 +110,28 @@ def test_ssrf_guard_allows_public_resolution(monkeypatch):
 def test_ssrf_guard_bypassed_when_private_urls_allowed(monkeypatch):
     monkeypatch.setattr(settings, "allow_private_urls", True)
     asyncio.run(fetcher._assert_public_target("http://127.0.0.1:8001/admin"))  # no raise
+
+
+def test_html_size_guard_measures_readable_text_not_markup(monkeypatch):
+    # A markup-heavy page whose readable text is tiny (the Wikipedia case) must
+    # pass even though its raw HTML exceeds MAX_HTML_CHARS.
+    monkeypatch.setattr(settings, "max_html_chars", 400)
+    filler = '<div class="layout-filler-with-a-long-class-name"></div>' * 40
+    markup = "<html><body><article>" + filler + "<p>Real article text.</p></article></body></html>"
+    assert len(markup) > settings.max_html_chars
+    pipeline._assert_html_within_limits(markup)  # no raise
+
+
+def test_html_size_guard_rejects_oversized_readable_text(monkeypatch):
+    monkeypatch.setattr(settings, "max_html_chars", 100)
+    long_text = "<html><body><p>" + ("word " * 100) + "</p></body></html>"
+    with pytest.raises(ValidationError, match="readable text"):
+        pipeline._assert_html_within_limits(long_text)
+
+
+def test_html_size_guard_rejects_absurd_markup(monkeypatch):
+    monkeypatch.setattr(settings, "max_html_chars", 10)
+    monkeypatch.setattr(settings, "url_fetch_max_bytes", 50)
+    markup = "<a></a>" * 40  # tag-only: ~0 readable text, but far past the hard cap
+    with pytest.raises(ValidationError, match="hard cap"):
+        pipeline._assert_html_within_limits(markup)

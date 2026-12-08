@@ -231,6 +231,12 @@ class TestRetryLogic:
         assert suggested_wait(Exception("something else")) is None
         assert isinstance(suggested_wait(RetryableHTTPStatus(429, '{"retryDelay":"3.5s"}')), float)
 
+    def test_suggested_wait_reads_retry_after_header(self) -> None:
+        # The standard HTTP header must win over a body-embedded delay, so a site's
+        # 429 is waited out as long as it actually asked.
+        exc = RetryableHTTPStatus(429, '{"retryDelay":"1s"}', {"Retry-After": "7"})
+        assert suggested_wait(exc) == 7.0
+
     def test_await_with_retry_succeeds_after_transient_failures(self) -> None:
         calls = {"n": 0}
 

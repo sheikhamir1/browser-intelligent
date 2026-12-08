@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import httpx
 
 from app.core.config import settings
-from app.core.exceptions import ValidationError
+from app.core.exceptions import ProviderError, ValidationError
 from app.core.logging import get_logger, log_data
 from app.core.retry import await_with_retry, raise_for_status
 from app.core.sanitize import sanitize_text
@@ -63,6 +63,11 @@ def _visible_text_estimate(page_html: str) -> int:
     without_code = _STYLE_RE.sub(" ", _SCRIPT_RE.sub(" ", page_html or ""))
     text = _html.unescape(_TAG_RE.sub(" ", without_code))
     return len(" ".join(text.split()))
+
+
+def visible_text_estimate(page_html: str) -> int:
+    """Public alias: the pipeline's size guard measures readable text, not markup."""
+    return _visible_text_estimate(page_html)
 
 
 def looks_js_shell(page_html: str) -> bool:
@@ -375,7 +380,28 @@ async def fetch_html(url: str) -> tuple[str, str | None]:
         raise FetchError(f"Too many redirects fetching {target}")
 
     try:
-        response = await await_with_retry(attempt, attempts=2, what=f"fetch {parsed.hostname}")
+        response = await await_with_retry(
+            attempt,
+            attempts=3,
+            what=f"fetch {parsed.hostname}",
+            # A site's own 429 is not the AI provider failing. If it asks us to wait
+            # longer than this, stop retrying and tell the user to wait/save via the
+            # extension instead of holding the request open.
+            max_suggested_wait_s=15.0,
+        )
+    except ProviderError as exc:
+        # The target site answered a transient status (usually 429) for every
+        # attempt. Re-raise as a *fetch* error (422) so the UI says "that site is
+        # rate-limiting the save" rather than mislabelling it as the AI provider.
+        cause = exc.__cause__
+        status_code = getattr(cause, "status_code", None) or getattr(cause, "code", None)
+        if status_code == 429:
+            raise FetchError(
+                f"{parsed.hostname} is refusing more requests right now (the site's own "
+                "HTTP 429 rate limit, not the AI provider). Wait a minute and try again, "
+                "or save the page with the browser extension."
+            ) from exc
+        raise FetchError(f"Could not fetch {target}: {exc}") from exc
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         raise FetchError(

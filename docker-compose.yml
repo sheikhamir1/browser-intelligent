@@ -70,6 +70,15 @@ services:
       ENVIRONMENT: production
       LOG_JSON: "true"
       ENABLE_API_DOCS: "${ENABLE_API_DOCS:-true}"
+      # env_file: .env is written for native runs (BACKEND_HOST=127.0.0.1).
+      # In the container that would bind loopback only, so nginx could not reach
+      # the API across the compose network. Force the container-facing bind.
+      BACKEND_HOST: 0.0.0.0
+      BACKEND_PORT: "8001"
+      # api binds 0.0.0.0 only so nginx reaches it over the compose network; no
+      # host port is published, so the app is still local-only. Without this the
+      # header would wrongly advertise "Network-exposed".
+      LOCAL_ONLY_OVERRIDE: "true"
     # No --reload and no volume mounts: the image is the artifact.
     expose:
       - "8001"
@@ -123,6 +132,7 @@ services:
       LOG_JSON: "false"
       BACKEND_HOST: 0.0.0.0
       BACKEND_PORT: "8001"
+      LOCAL_ONLY_OVERRIDE: "true"
     command: >-
       uvicorn app.main:app --host 0.0.0.0 --port 8001
       --reload --reload-dir app --proxy-headers

@@ -304,6 +304,12 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------- server ---
     backend_host: str = "127.0.0.1"
     backend_port: int = 8001
+    #: Explicit "local-only" posture for a deployment whose process binds a
+    #: non-loopback address *inside* a container while the host publishes only
+    #: loopback (the Docker stack: api binds 0.0.0.0, web is 127.0.0.1:3000).
+    #: ``None`` = infer from ``backend_host``; ``true`` silences the false
+    #: "network-exposed" warning/badge for such a stack.
+    local_only_override: bool | None = None
     cors_origins: str = "http://localhost:5173,http://localhost:4173,http://localhost:3000"
     #: Hosts the API will answer for (DNS-rebinding / Host-header guard for local-only use).
     #: Includes the Docker service name ``api`` so the Vite dev proxy (which rewrites
@@ -474,7 +480,15 @@ class Settings(BaseSettings):
 
     @property
     def local_only(self) -> bool:
-        """True when the API binds loopback only (F-SAFE-01 badge source)."""
+        """True when the app is reachable from this machine only (F-SAFE-01).
+
+        Honours an explicit ``LOCAL_ONLY_OVERRIDE`` first: a containerised API
+        must bind ``0.0.0.0`` so a sibling proxy can reach it, while the host
+        still publishes only loopback — inferring exposure from the bind address
+        alone would raise a false "network-exposed" warning there.
+        """
+        if self.local_only_override is not None:
+            return self.local_only_override
         return is_loopback_host(self.backend_host)
 
     def env_security_findings(self) -> list[dict[str, str]]:
@@ -489,11 +503,26 @@ class Settings(BaseSettings):
         def add(fid: str, severity: str, title: str, detail: str, fix: str) -> None:
             findings.append({"id": fid, "severity": severity, "title": title, "detail": detail, "fix": fix})
 
+        import os
+
         env_values = _parse_env_file(ENV_FILE)
+        # Docker injects the .env contents as environment variables (compose
+        # `env_file:`), so there is no .env *file* inside the image even though
+        # every setting is supplied. Only report "missing" when nothing
+        # configured the app at all; otherwise it is a misleading false positive.
+        env_supplied = any(
+            key in os.environ
+            for key in (
+                "POSTGRES_PASSWORD",
+                "POSTGRES_USER",
+                "LLM_PROVIDER",
+                "EMBEDDING_PROVIDER",
+                "GOOGLE_API_KEY",
+                "NVIDIA_API_KEY",
+            )
+        )
         if ENV_FILE.exists():
             # World/group-readable .env (POSIX only; Windows ACLs aren't mode bits).
-            import os
-
             if os.name == "posix":
                 mode = ENV_FILE.stat().st_mode
                 if mode & 0o044:  # group/other read
@@ -504,7 +533,7 @@ class Settings(BaseSettings):
                         f"{ENV_FILE} has group/world-readable permissions ({oct(mode & 0o777)}).",
                         "Run: chmod 600 .env",
                     )
-        else:
+        elif not env_supplied:
             add(
                 "env_missing",
                 "warn",
@@ -553,7 +582,7 @@ class Settings(BaseSettings):
                 "Replace those values in .env with your own secrets.",
             )
 
-        if not is_loopback_host(self.backend_host):
+        if not self.local_only:
             add(
                 "backend_host_exposed",
                 "error",
@@ -571,7 +600,7 @@ class Settings(BaseSettings):
                 "Restrict CORS_ORIGINS to your frontend origins, e.g. http://localhost:5173.",
             )
 
-        if self.environment == "production" and self.enable_api_docs:
+        if self.environment == "production" and self.enable_api_docs and not self.local_only:
             add(
                 "api_docs_in_production",
                 "warn",

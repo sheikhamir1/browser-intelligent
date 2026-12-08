@@ -60,6 +60,11 @@ describe("glossary terms (F-USR-03)", () => {
 describe("friendly errors (F-USR-07)", () => {
   it("adds a fix line for known actionable failures", () => {
     expect(friendlyFix("Failed to fetch")).toMatch(/backend is running/);
+    expect(
+      friendlyFix(
+        "en.wikipedia.org is refusing more requests right now (the site's own HTTP 429 rate limit, not the AI provider)",
+      ),
+    ).toMatch(/site you're saving/);
     expect(friendlyFix("Request failed with status 429")).toMatch(/rate-limiting/);
     expect(friendlyFix("503 UNAVAILABLE: model is experiencing high demand")).toMatch(/temporarily busy/);
     expect(friendlyFix("GOOGLE_API_KEY is not set")).toMatch(/\.env/);

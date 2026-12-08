@@ -24,6 +24,10 @@ const RULES = [
     fix: "The AI server is temporarily busy — wait a few seconds and try again.",
   },
   {
+    match: /refusing more requests|rate limit from the site|the site's own|ingest .*failed|could not ingest|blocking the fetch/i,
+    fix: "The site you're saving is refusing more requests right now (that site's own limit, not the AI). Wait a minute and retry, or save the page with the browser extension.",
+  },
+  {
     match: /429|rate.?limit|quota|resource.?exhausted/i,
     fix: "The AI provider is rate-limiting right now. Wait a minute and try again.",
   },

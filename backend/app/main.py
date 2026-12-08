@@ -82,8 +82,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
     setup_logging(settings.log_level, settings.log_json)
 
     # U-SEC-12: local-only expects loopback. If the operator widens BACKEND_HOST the
-    # corpus becomes reachable from the network, so say so loudly at startup.
-    if settings.backend_host not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+    # corpus becomes reachable from the network, so say so loudly at startup. A
+    # containerised API may bind 0.0.0.0 behind a loopback-published proxy; that
+    # stack sets LOCAL_ONLY_OVERRIDE=true and is not actually exposed.
+    if not settings.local_only:
         logger.warning(
             "BACKEND_HOST is not loopback - the API and your corpus are reachable from "
             "the network; the local-only design expects 127.0.0.1",

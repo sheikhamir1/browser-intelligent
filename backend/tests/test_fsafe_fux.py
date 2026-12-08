@@ -184,6 +184,52 @@ def test_env_findings_flag_defaults_and_exposure():
     assert not is_loopback_host("0.0.0.0")
 
 
+def test_local_only_override_silences_container_bind_false_positive():
+    # The Docker stack binds 0.0.0.0 *inside* the container but publishes only
+    # loopback on the host; LOCAL_ONLY_OVERRIDE=true must report local-only and
+    # drop the exposure finding (the "Network-exposed" badge false positive).
+    cfg = Settings(
+        postgres_password="a-long-random-secret-42",
+        backend_host="0.0.0.0",
+        local_only_override=True,
+    )
+    assert cfg.local_only is True
+    assert "backend_host_exposed" not in {f["id"] for f in cfg.env_security_findings()}
+
+
+def test_env_missing_not_reported_when_env_supplied(tmp_path, monkeypatch):
+    # Docker injects config as environment variables (compose env_file), so the
+    # image has no .env file yet is fully configured — "No .env file found" is a
+    # false positive there.
+    from app.core import config as config_mod
+
+    monkeypatch.setattr(config_mod, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(config_mod, "REPO_ROOT", tmp_path)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "a-long-random-secret-42")
+
+    ids = {f["id"] for f in Settings(postgres_password="a-long-random-secret-42").env_security_findings()}
+    assert "env_missing" not in ids
+
+
+def test_env_missing_reported_when_nothing_supplied(tmp_path, monkeypatch):
+    from app.core import config as config_mod
+
+    monkeypatch.setattr(config_mod, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(config_mod, "REPO_ROOT", tmp_path)
+    for key in (
+        "POSTGRES_PASSWORD",
+        "POSTGRES_USER",
+        "LLM_PROVIDER",
+        "EMBEDDING_PROVIDER",
+        "GOOGLE_API_KEY",
+        "NVIDIA_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    ids = {f["id"] for f in Settings(postgres_password="a-long-random-secret-42").env_security_findings()}
+    assert "env_missing" in ids
+
+
 def test_env_check_endpoint_shape(client, clean_tables):
     response = client.get("/api/security/env-check")
     assert response.status_code == 200, response.text
