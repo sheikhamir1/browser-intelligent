@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.deps import SessionDep
 from app.core.logging import get_logger, log_data
 from app.services import sample_data
+from app.services.ingestion import pipeline
 
 router = APIRouter(tags=["sample"])
 logger = get_logger(__name__)
@@ -46,7 +47,21 @@ async def load_sample() -> dict[str, Any]:
 
 
 @router.post("/sample/remove", summary="Remove every sample document")
-def remove_sample(session: SessionDep) -> dict[str, Any]:
-    removed = sample_data.remove_sample_docs(session)
+async def remove_sample(session: SessionDep) -> dict[str, Any]:
+    """
+    Remove the sample corpus, quiescing its embedding jobs first.
+
+    ``async`` for a reason: the await has to run ON the event loop the embedding
+    tasks are scheduled on, otherwise they could never make progress while we
+    waited. The DB work stays in the threadpool (``run_in_threadpool``) exactly
+    as the sync route did before.
+    """
+    document_ids = sample_data.sample_document_ids(session)
+    still_running = await pipeline.await_document_jobs(document_ids)
+    if still_running:
+        logger.info(
+            "sample removed while jobs were still finishing", extra=log_data(documents=len(still_running))
+        )
+    removed = await run_in_threadpool(sample_data.remove_sample_docs, session)
     logger.info("sample dataset removed", extra=log_data(documents=removed))
     return {"removed": removed}

@@ -1,9 +1,12 @@
 """
 Document management endpoints (``/api/documents``).
 
-All handlers are plain ``def`` (sync): they only touch the database, and FastAPI
-runs them on its threadpool, which keeps the event loop free for active SSE
-streams and background embedding jobs.
+Handlers are plain ``def`` (sync) unless they must wait on the event loop: the
+permanent-delete handlers are ``async def`` so they can quiesce the embedding
+job of the document being erased before the cascade runs (a job still writing
+``ingestion_jobs`` rows deadlocks against that cascade - see
+``pipeline.await_document_jobs``). FastAPI runs the sync ones on its threadpool,
+which keeps the event loop free for active SSE streams and background jobs.
 """
 
 from __future__ import annotations
@@ -418,16 +421,23 @@ def move_document_to_collection(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a document (soft by default; ?permanent=true erases it)",
 )
-def delete_document(
+async def delete_document(
     document_id: uuid.UUID,
     session: SessionDep,
     response: Response,
     permanent: bool = Query(False, description="Erase permanently instead of moving to Trash"),
 ) -> None:
+    from starlette.concurrency import run_in_threadpool
+
     if permanent:
-        deleted = document_repo.delete_document(session, document_id)
+        # Wait for THIS document's embedding job before erasing it: the delete
+        # cascades into ingestion_jobs, and a job still writing those rows is the
+        # other half of the deadlock. Soft-delete touches no job rows, so it
+        # needs no wait.
+        await pipeline.await_document_jobs([str(document_id)])
+        deleted = await run_in_threadpool(document_repo.delete_document, session, document_id)
     else:
-        deleted = document_repo.soft_delete_document(session, document_id)
+        deleted = await run_in_threadpool(document_repo.soft_delete_document, session, document_id)
     if not deleted:
         raise NotFoundError(f"Document {document_id} not found")
     document_repo.record_audit(
@@ -468,18 +478,23 @@ def _parse_id_list(payload: dict[str, Any]) -> tuple[list[uuid.UUID], list[dict[
 
 
 @router.post("/delete", response_model=DocumentDeleteResponse, summary="Delete many documents (soft by default)")
-def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteResponse:
+async def delete_many(payload: dict[str, Any], session: SessionDep) -> DocumentDeleteResponse:
     """
     Body: ``{"ids": [...], "permanent": false}``.
 
     Default is soft-delete (Trash, restorable — U-DATA-03); ``permanent: true``
     erases rows and chunks for good. ``deleted`` lists exactly the ids affected.
     """
+    from starlette.concurrency import run_in_threadpool
+
     ids, failed = _parse_id_list(payload)
     if payload.get("permanent") is True:
-        affected = document_repo.delete_many(session, ids)
+        # Same quiesce-then-erase rule as the single permanent delete: these ids'
+        # embedding jobs must finish before their cascade runs.
+        await pipeline.await_document_jobs([str(i) for i in ids])
+        affected = await run_in_threadpool(document_repo.delete_many, session, ids)
     else:
-        affected = document_repo.soft_delete_many(session, ids)
+        affected = await run_in_threadpool(document_repo.soft_delete_many, session, ids)
     for affected_id in affected:
         document_repo.record_audit(
             session,
@@ -574,7 +589,7 @@ async def _run_corpus_import(items: list[DocumentExportItem]) -> CorpusImportRes
 
 
 @router.post("/delete-all", response_model=DeleteAllResponse, summary="Delete every document (guarded; soft by default)")
-def delete_all(payload: DeleteAllRequest, session: SessionDep) -> DeleteAllResponse:
+async def delete_all(payload: DeleteAllRequest, session: SessionDep) -> DeleteAllResponse:
     """
     “Delete all my data” (U-DATA-07): requires ``{"confirm": true}``. Soft by
     default (everything lands in Trash, restorable); ``permanent: true`` erases
@@ -584,11 +599,16 @@ def delete_all(payload: DeleteAllRequest, session: SessionDep) -> DeleteAllRespo
     """
     if payload.confirm is not True:
         raise ValidationError('Pass {"confirm": true} to delete all documents')
+    from starlette.concurrency import run_in_threadpool
+
     conversations = 0
     messages = 0
     if payload.permanent:
         all_ids = list(session.scalars(select(Document.id)).all())
-        affected = document_repo.delete_many(session, all_ids)
+        # Erasing the whole corpus while a 600-page import is still embedding is
+        # exactly when the cascade/job deadlock bites, so quiesce first.
+        await pipeline.await_document_jobs([str(i) for i in all_ids])
+        affected = await run_in_threadpool(document_repo.delete_many, session, all_ids)
         # Messages disappear with their conversation (ON DELETE CASCADE).
         conversations = int(session.scalar(select(func.count(Conversation.id))) or 0)
         messages = int(session.scalar(select(func.count(Message.id))) or 0)

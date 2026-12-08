@@ -23,6 +23,7 @@ from typing import Any
 
 from sqlalchemy import Text, and_, case, cast, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
@@ -428,11 +429,85 @@ def record_audit(
     return event
 
 
+def _is_postgres_deadlock(exc: BaseException) -> bool:
+    """True when PostgreSQL reports a lock cycle (SQLSTATE 40P01)."""
+    original = getattr(exc, "orig", None)
+    return getattr(original, "pgcode", None) == "40P01" or getattr(original, "sqlstate", None) == "40P01"
+
+
+def _delete_rows_ordered(session: Session, model: Any, document_ids: Sequence[uuid.UUID], batch: int = 500) -> None:
+    """
+    Delete one table's rows for these documents in ascending primary-key batches.
+
+    The ON DELETE CASCADE would do it in one unordered statement. Ordering it
+    matters because an embedding job takes those same rows in its own order:
+    two unordered paths over the same rows are exactly the cycle PostgreSQL
+    reports as ``DeadlockDetected``. Batching keeps one statement from ballooning
+    on a corpus-wide erase.
+    """
+    row_ids = list(
+        session.scalars(select(model.id).where(model.document_id.in_(document_ids)).order_by(model.id)).all()
+    )
+    for start in range(0, len(row_ids), batch):
+        session.execute(delete(model).where(model.id.in_(row_ids[start : start + batch])))
+
+
+def _erase_children_first(session: Session, document_ids: Sequence[uuid.UUID]) -> None:
+    """
+    Erase a document's child rows before the parent row triggers any cascade.
+
+    ``ingestion_jobs`` is the contended table (an embedding job updates those
+    rows in batches), so it goes first; ``document_chunks`` follows for the same
+    deterministic-order reason. Everything else (collection memberships, audit
+    rows) is small, uncontended, and left to the FK cascade.
+    """
+    if not document_ids:
+        return
+    _delete_rows_ordered(session, IngestionJob, document_ids)
+    _delete_rows_ordered(session, DocumentChunk, document_ids)
+
+
+def cascade_safe_delete(session: Session, document_ids: Iterable[uuid.UUID | str]) -> None:
+    """
+    Erase documents without the documents -> ingestion_jobs deadlock.
+
+    The failure this fixes, verbatim from CI: ``psycopg.errors.DeadlockDetected
+    ... CONTEXT: while deleting tuple (0,192) in relation "ingestion_jobs"``. A
+    permanent delete cascades into the job rows at the same moment a background
+    embedding job is updating them; the two paths then each hold a row the other
+    wants and PostgreSQL aborts one.
+
+    Two independent defences, because either alone still leaves a window:
+    the caller's quiesce first (:func:`app.services.ingestion.pipeline.await_document_jobs`)
+    removes the writer in the common case; this function then deletes the child
+    rows in primary-key order (so any surviving writer meets a consistent order)
+    and retries the whole erase once on SQLSTATE 40P01.
+    """
+    ids = [_as_uuid(i) for i in document_ids]
+    if not ids:
+        return
+    for attempt in (1, 2):
+        try:
+            # SAVEPOINT per attempt: a failed statement must not poison the
+            # surrounding transaction, which may already hold the caller's work.
+            with session.begin_nested():
+                _erase_children_first(session, ids)
+                session.execute(delete(Document).where(Document.id.in_(ids)))
+            return
+        except OperationalError as exc:
+            if attempt == 2 or not _is_postgres_deadlock(exc):
+                raise
+
+
 def delete_document(session: Session, document_id: uuid.UUID | str) -> bool:
     """Permanent delete (trashed or live). Chunks/jobs disappear via CASCADE."""
     document = get(session, document_id, include_deleted=True)
     if document is None:
         return False
+    # Child rows first (ordered), then the ORM delete: the parent's cascade then
+    # has nothing left to lock, and the object still leaves the identity map the
+    # way callers expect.
+    _erase_children_first(session, [document.id])
     session.delete(document)
     session.flush()
     return True
@@ -447,7 +522,7 @@ def delete_many(session: Session, ids: Iterable[uuid.UUID | str]) -> list[uuid.U
         session.scalars(select(Document.id).where(Document.id.in_(targets))).all()
     )
     if existing:
-        session.execute(delete(Document).where(Document.id.in_(existing)))
+        cascade_safe_delete(session, existing)
     return existing
 
 

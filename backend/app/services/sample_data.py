@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.models import Document
 
@@ -197,10 +197,14 @@ def load_sample_docs() -> list[dict[str, Any]]:
 
 def remove_sample_docs(session: Any) -> int:
     """Permanently delete every sample document (chunks/jobs cascade)."""
+    from app.services.documents import cascade_safe_delete
+
     ids = list(session.scalars(select(Document.id).where(Document.source == SAMPLE_SOURCE)).all())
     if not ids:
         return 0
-    session.execute(delete(Document).where(Document.source == SAMPLE_SOURCE))
+    # Children ordered before the parent row: this is the exact statement that
+    # deadlocked against a finishing sample embedding job in CI.
+    cascade_safe_delete(session, ids)
     session.commit()
     return len(ids)
 
@@ -209,6 +213,19 @@ def sample_count(session: Any) -> int:
     from sqlalchemy import func
 
     return int(session.scalar(select(func.count(Document.id)).where(Document.source == SAMPLE_SOURCE)) or 0)
+
+
+def sample_document_ids(session: Any) -> list[uuid.UUID]:
+    """
+    Ids of every sample document - the set a removal must quiesce first.
+
+    Separate from :func:`remove_sample_docs` because the route needs the ids
+    *before* it deletes: it hands them to ``pipeline.await_document_jobs`` so no
+    embedding job is still writing ``ingestion_jobs`` rows when the cascade runs
+    (that race is the Postgres ``DeadlockDetected`` the sample load/remove test
+    used to hit).
+    """
+    return list(session.scalars(select(Document.id).where(Document.source == SAMPLE_SOURCE)).all())
 
 
 def schedule_sample_embeddings(loaded: list[dict[str, Any]]) -> list[uuid.UUID]:

@@ -584,6 +584,45 @@ def _finish(
 
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
+#: The same tasks, indexed by document id. Permanent deletes need this view: a
+#: delete cascades into ``ingestion_jobs`` (FK ON DELETE CASCADE), and a job that
+#: is still writing those rows makes the cascade and the writer lock the rows in
+#: opposite orders - PostgreSQL then aborts one with ``DeadlockDetected`` (that
+#: exact failure is why this index exists). ``await_document_jobs`` waits for
+#: just the documents being deleted, so an unrelated long import never blocks it.
+_DOCUMENT_TASKS: dict[str, set[asyncio.Task[Any]]] = {}
+
+
+def _register_document_task(document_id: str, task: asyncio.Task[Any]) -> None:
+    _DOCUMENT_TASKS.setdefault(str(document_id), set()).add(task)
+
+
+def _discard_document_task(document_id: str, task: asyncio.Task[Any]) -> None:
+    remaining = _DOCUMENT_TASKS.get(str(document_id))
+    if remaining is None:
+        return
+    remaining.discard(task)
+    if not remaining:
+        _DOCUMENT_TASKS.pop(str(document_id), None)
+
+
+def _prune_finished_document_tasks() -> None:
+    """
+    Drop every finished task from the index, whatever registered it.
+
+    :func:`schedule_embedding_job` attaches a done-callback, so in normal
+    operation the index is already clean; this makes the waiter self-healing too,
+    so a path that registers a task without the callback (or a callback lost to
+    a loop change) cannot leave a finished task making ``await_document_jobs``
+    report a document as still embedding.
+    """
+    for document_id, group in list(_DOCUMENT_TASKS.items()):
+        for task in list(group):
+            if task.done():
+                group.discard(task)
+        if not group:
+            _DOCUMENT_TASKS.pop(document_id, None)
+
 #: At most this many embedding jobs run at once. Ollama serializes inference
 #: anyway, so 300 simultaneous tasks only produced 300 "running at 0%"
 #: zombies and starved health probes; with a gate, waiting jobs honestly sit
@@ -638,7 +677,9 @@ def schedule_embedding_job(job_id: str, document_id: str) -> asyncio.Task[Any]:
 
     task = asyncio.get_running_loop().create_task(_guarded(), name=f"embed-{job_id[:8]}")
     _BACKGROUND_TASKS.add(task)
+    _register_document_task(document_id, task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
+    task.add_done_callback(lambda finished: _discard_document_task(document_id, finished))
     return task
 
 
@@ -647,6 +688,29 @@ async def await_pending_jobs(timeout: float = 30.0) -> None:
     if not _BACKGROUND_TASKS:
         return
     await asyncio.wait_for(asyncio.gather(*list(_BACKGROUND_TASKS), return_exceptions=True), timeout=timeout)
+
+
+async def await_document_jobs(document_ids: Sequence[str], timeout: float = 30.0) -> list[str]:
+    """
+    Wait for the embedding jobs of THESE documents, bounded by ``timeout``.
+
+    The delete paths call this before they cascade: a running job updates
+    ``ingestion_jobs`` rows in batches, and the delete's FK cascade wants those
+    same rows, which is precisely the cycle PostgreSQL reports as a deadlock.
+    Waiting for the writer (instead of racing it, and instead of cancelling a
+    job that is 90% done) makes the two paths serial rather than concurrent.
+
+    Returns the ids that are STILL running after the wait, so the caller can log
+    it; never raises, and never waits for another document's work.
+    """
+    wanted = {str(d) for d in document_ids}
+    if not wanted:
+        return []
+    tasks = [task for doc_id, group in _DOCUMENT_TASKS.items() if doc_id in wanted for task in group]
+    if tasks:
+        await asyncio.wait(tasks, timeout=timeout)
+    _prune_finished_document_tasks()
+    return [doc_id for doc_id, group in _DOCUMENT_TASKS.items() if doc_id in wanted and group]
 
 
 def schedule_reindex_corpus(document_ids: Sequence[str]) -> asyncio.Task:
