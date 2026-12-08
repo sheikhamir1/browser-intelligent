@@ -59,7 +59,11 @@ def test_sample_load_remove_reload_stays_consistent(client, clean_tables) -> Non
     """Back-to-back load/remove cycles must stay idempotent, never half-erased."""
     for _ in range(2):
         assert client.post("/api/sample/load").status_code == 200
+        assert client.get("/api/sample").json()["loaded"] == len(SAMPLE_DOCS)
         assert client.post("/api/sample/remove").json()["removed"] == len(SAMPLE_DOCS)
+        assert client.get("/api/sample").json()["loaded"] == 0
+    # ...and a final load restores the full set after the last erase.
+    assert client.post("/api/sample/load").status_code == 200
     assert client.get("/api/sample").json()["loaded"] == len(SAMPLE_DOCS)
 
 
