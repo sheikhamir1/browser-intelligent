@@ -26,6 +26,11 @@ vi.mock("@/lib/api.js", async () => {
 
 beforeEach(() => {
   useLibraryStore.setState({ collectionId: "c-alpha" });
+  // Mock call history survives across tests in this file (restoreMocks does
+  // not clear factory vi.fn() history), so each test must start clean for
+  // mock.calls[0] to be ITS call.
+  vi.mocked(api.ingestApi.url).mockClear();
+  vi.mocked(api.ingestApi.text).mockClear();
   vi.mocked(api.ingestApi.url).mockResolvedValue({
     job_id: "j1",
     document_id: "d1",

@@ -50,6 +50,10 @@ describe("useMoveDocuments", () => {
 
   it("invalidates the collection list it changed", async () => {
     const client = createTestQueryClient({ gcTime: 600_000 });
+    // The Library always has the collections query mounted; seed it so there
+    // is a cache entry for the invalidation to mark (invalidateQueries only
+    // touches queries that exist in the cache).
+    client.setQueryData(queryKeys.collections, { items: [] });
     const { result } = renderHook(() => useMoveDocuments(), { wrapper: wrapperFor(client) });
 
     await result.current.mutateAsync({ all: true, collection_id: "c-alpha" });

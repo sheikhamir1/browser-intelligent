@@ -647,7 +647,7 @@ export function LibraryPage() {
                         onClick={() => setConfirm({ ids: selected, kind: "reindex", titles: selectedTitles })}
                         title="Re-chunk and re-embed only the selected documents with the current model"
                       >
-                         Re-index selection{selected.length ? ` (${selected.length})` : ""}
+                         Re-index{selected.length ? ` (${selected.length})` : ""}
                       </Button>
                       <Button
                         size="sm"
