@@ -110,7 +110,7 @@ switch ($Mode) {
     'prod' {
         $composeArgs = @('-f', 'docker-compose.yml')
         $probes = @(
-            [pscustomobject]@{ Env = 'WEB_PORT'; Service = 'web'; ContainerPort = 3000; Base = 3000 }
+            [pscustomobject]@{ Env = 'WEB_PORT'; Service = 'web'; ContainerPort = 3002; Base = 3002 }
         )
         $primaryEnv = 'WEB_PORT'
         $primaryLabel = 'App'
@@ -119,8 +119,8 @@ switch ($Mode) {
     'dev' {
         $composeArgs = @('-f', 'docker-compose.yml', '--profile', 'dev')
         $probes = @(
-            [pscustomobject]@{ Env = 'BACKEND_PORT'; Service = 'api-dev'; ContainerPort = 8001; Base = 8001 },
-            [pscustomobject]@{ Env = 'FRONTEND_PORT'; Service = 'frontend'; ContainerPort = 5174; Base = 5174 }
+            [pscustomobject]@{ Env = 'BACKEND_PORT'; Service = 'api-dev'; ContainerPort = 8003; Base = 8003 },
+            [pscustomobject]@{ Env = 'FRONTEND_PORT'; Service = 'frontend'; ContainerPort = 5176; Base = 5176 }
         )
         $primaryEnv = 'FRONTEND_PORT'
         $primaryLabel = 'Frontend'
@@ -129,9 +129,9 @@ switch ($Mode) {
     'mock' {
         $composeArgs = @('-p', 'bi-mock', '-f', 'docker-compose.mock.yml')
         $probes = @(
-            [pscustomobject]@{ Env = 'MOCK_API_PORT'; Service = 'api'; ContainerPort = 8001; Base = 8002 },
-            [pscustomobject]@{ Env = 'MOCK_WEB_PORT'; Service = 'web'; ContainerPort = 3000; Base = 5175 },
-            [pscustomobject]@{ Env = 'MOCK_PG_PORT'; Service = 'postgres'; ContainerPort = 5432; Base = 15432 }
+            [pscustomobject]@{ Env = 'MOCK_API_PORT'; Service = 'api'; ContainerPort = 8003; Base = 8004 },
+            [pscustomobject]@{ Env = 'MOCK_WEB_PORT'; Service = 'web'; ContainerPort = 3002; Base = 3004 },
+            [pscustomobject]@{ Env = 'MOCK_PG_PORT'; Service = 'postgres'; ContainerPort = 5432; Base = 15434 }
         )
         $primaryEnv = 'MOCK_WEB_PORT'
         $primaryLabel = 'App'
@@ -165,7 +165,7 @@ foreach ($probe in $probes) {
 $primaryPort = $resolved[$primaryEnv]
 $primaryUrl = "http://localhost:$primaryPort"
 
-$upArgs = @('compose') + $composeArgs + @('up', '-d')
+$upArgs = @('compose') + $composeArgs + @('up', '-d', '--force-recreate')
 if (-not $NoBuild) { $upArgs += '--build' }
 if ($extraServices.Count -gt 0) { $upArgs += $extraServices }
 
@@ -180,6 +180,11 @@ if ($DryRun) {
 
 Write-Host ""
 Write-Host "Running: docker $($upArgs -join ' ')" -ForegroundColor Cyan
+
+# Remove any stale containers from previous manual runs so compose can recreate them.
+foreach ($stale in @('bi-postgres', 'bi-api', 'bi-web')) {
+    $null = & docker rm -f $stale 2>$null
+}
 
 & docker @upArgs
 if ($LASTEXITCODE -ne 0) {
