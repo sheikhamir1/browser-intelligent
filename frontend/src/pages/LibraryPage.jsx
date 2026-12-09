@@ -647,7 +647,7 @@ export function LibraryPage() {
                         onClick={() => setConfirm({ ids: selected, kind: "reindex", titles: selectedTitles })}
                         title="Re-chunk and re-embed only the selected documents with the current model"
                       >
-                        Re-index{selected.length ? ` (${selected.length})` : ""}
+                         Re-index selection{selected.length ? ` (${selected.length})` : ""}
                       </Button>
                       <Button
                         size="sm"
@@ -677,7 +677,7 @@ export function LibraryPage() {
                             : `Move EVERY document into one collection (${fmtNumber(summary.data?.documents ?? 0)} live)`
                         }
                       >
-                         Move to collection{selected.length ? ` (${selected.length})` : "…"}
+                         {selected.length ? `Move selected (${selected.length})` : "Move all…"}
                        </Button>
                        <Button
                          size="sm"

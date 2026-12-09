@@ -15,7 +15,7 @@
  * not know, so a backend that grows a new event never breaks an old client.
  */
 
-import { API_BASE, apiUrl } from "@/lib/api.js";
+import { API_BASE, apiUrl, appLockToken } from "@/lib/api.js";
 
 /**
  * Incremental SSE parser. Feed it decoded chunks; it calls `onEvent` once per
@@ -85,7 +85,11 @@ export function createSseParser(onEvent) {
 export async function streamChat(payload, { onEvent, signal } = {}) {
   const response = await fetch(apiUrl("/api/chat/stream"), {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "text/event-stream" },
+    headers: {
+      "content-type": "application/json",
+      accept: "text/event-stream",
+      ...(appLockToken() ? { "x-app-lock": appLockToken() } : {}),
+    },
     body: JSON.stringify(payload),
     signal,
     // "same-origin" is the default; explicit for clarity because API_BASE may be

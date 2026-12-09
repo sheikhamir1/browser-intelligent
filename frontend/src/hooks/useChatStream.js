@@ -133,6 +133,7 @@ export function useChatStream({
       // very key (queryKeys.messages) and the refetch would overwrite the rows
       // we just wrote, so the transcript would visibly reset mid-answer.
       client.invalidateQueries({ queryKey: queryKeys.conversations() });
+      client.invalidateQueries({ queryKey: queryKeys.conversation(threadId) });
       return true;
     },
     [client],

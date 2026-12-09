@@ -108,7 +108,7 @@ function ConversationRow({ conversation, active, onOpen, onRename, onPin, onRege
               label={`Actions for ${conversation.title || "conversation"}`}
               size="icon-sm"
               variant="ghost"
-              className="opacity-0 transition-opacity group-hover/item:opacity-100 focus-visible:opacity-100"
+              className="opacity-60 transition-opacity group-hover/item:opacity-100 focus-visible:opacity-100"
             >
               <MoreHorizontal className="size-3.5" />
             </IconButton>

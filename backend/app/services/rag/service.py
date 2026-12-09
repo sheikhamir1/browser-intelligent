@@ -291,7 +291,7 @@ async def stream_query(
     # persisted (it rides the `done` frame), so this is deliberately unconditional.
     yield {
         "type": "meta",
-        "conversation_id": str(ctx.conversation.id) if ctx.conversation else None,
+            "conversation_id": str(ctx.conversation.id) if ctx.conversation else None,
         "user_message_id": ctx.user_message_id,
         "assistant_message_id": ctx.assistant_message_id,
         "model": ctx.chosen_model_name(),

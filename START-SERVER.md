@@ -11,14 +11,14 @@ If not created: `docker compose up -d postgres`
 cd backend
 .\.venv312\Scripts\Activate.ps1
 $env:POSTGRES_PORT="5434"
-python -m uvicorn app.main:app --port 8002 --reload
+python -m uvicorn app.main:app --port 8001 --reload
 ```
 
 ## Frontend (local)
 ```powershell
 cd frontend
-$env:VITE_PROXY_TARGET="http://127.0.0.1:8002"
-$env:VITE_PORT="5176"
+$env:VITE_PROXY_TARGET="http://127.0.0.1:8001"
+$env:VITE_PORT="5173"
 npm run dev
 ```
 

@@ -27,7 +27,7 @@ export function errorMessage(error, fallback = "Something went wrong") {
 }
 
 /** True while a job still has work to do (used to decide "keep polling"). */
-export const ACTIVE_JOB_STATUSES = new Set(["queued", "pending", "running", "cleaning", "chunking", "embedding"]);
+export const ACTIVE_JOB_STATUSES = new Set(["queued", "pending", "running", "embedding"]);
 export const isJobActive = (status) => ACTIVE_JOB_STATUSES.has(String(status ?? "").toLowerCase());
 
 // --------------------------------------------------------------------------- //
@@ -412,7 +412,7 @@ export function useJobWatcher(jobs = {}) {
     refetchInterval: (state) =>
       streamLive
         ? false
-        : ids.some((id) => isJobActive(state.state.data?.[id]?.status))
+        : ids.some((id) => isJobActive(state.data?.[id]?.status))
           ? Math.max(1000, useSettings.getState().jobPollMs || 2500)
           : false,
   });

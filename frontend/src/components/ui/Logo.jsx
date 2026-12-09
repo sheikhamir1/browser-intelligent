@@ -26,12 +26,12 @@ export function Logo({ className, size = 36, title = "Browser Intelligence" }) {
       <title>{title}</title>
       <defs>
         <linearGradient id={badgeId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#111c31" />
-          <stop offset="1" stopColor="#020617" />
+          <stop offset="0" stopColor="var(--surface-2)" />
+          <stop offset="1" stopColor="var(--canvas)" />
         </linearGradient>
         <radialGradient id={lightId} cx="0.26" cy="0.16" r="0.9">
-          <stop offset="0" stopColor="#7dd3fc" stopOpacity="0.16" />
-          <stop offset="1" stopColor="#7dd3fc" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--brand)" stopOpacity="0.16" />
+          <stop offset="1" stopColor="var(--brand)" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={markId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" style={{ stopColor: "var(--brand)" }} />
@@ -66,7 +66,7 @@ export function Logo({ className, size = 36, title = "Browser Intelligence" }) {
       <circle cx="24" cy="29" r="4.9" fill={`url(#${markId})`} />
       <path
         d="M24 26.3 24.81 28.19 26.7 29 24.81 29.81 24 31.7 23.19 29.81 21.3 29 23.19 28.19 Z"
-        fill="#072a2e"
+        fill="var(--surface-2)"
         strokeLinejoin="round"
       />
     </svg>

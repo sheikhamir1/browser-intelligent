@@ -37,7 +37,7 @@ export const buttonStyles = cva(
         md: "h-9.5 px-3.5 text-sm",
         lg: "h-11 px-5 text-[15px]",
         icon: "h-9 w-9 p-0",
-        "icon-sm": "h-7.5 w-7.5 p-0",
+        "icon-sm": "h-10 w-10 p-0",
       },
       /** `block` is used by the mobile dialog footers. */
       block: { true: "w-full", false: "" },

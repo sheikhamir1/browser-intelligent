@@ -767,7 +767,7 @@ def schedule_reindex_corpus(document_ids: Sequence[str]) -> asyncio.Task:
                     )
                     job = document_repo.create_job(session, doc, total_chunks=int(total))
                     job_id = str(job.id)
-                await run_embedding_job(job_id, doc_id)
+                await schedule_embedding_job(job_id, doc_id)
             except Exception:  # noqa: BLE001 - one bad document must not stop the rest
                 logger.exception("reindex failed for document", extra=log_data(document_id=str(doc_id)))
 

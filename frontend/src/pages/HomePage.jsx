@@ -240,7 +240,7 @@ export function HomePage() {
         {/* Glows are driven by the theme's own --glow-* tokens, so Neon reads
             violet/cyan and Ember reads orange without a single conditional. */}
         <div
-          className="pointer-events-none absolute -top-40 -left-40 size-[38rem] rounded-full blur-[120px] motion-safe:animate-[blob_22s_ease-in-out_infinite]"
+          className="pointer-events-none absolute -top-40 -left-40 size-[38rem] rounded-full blur-[120px] motion-safe:animate-[var(--animate-blob)]"
           style={{ background: "var(--glow-1)" }}
           aria-hidden
         />

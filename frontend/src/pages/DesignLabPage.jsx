@@ -80,7 +80,7 @@ function DirectionLinear() {
       <div className="grid grid-cols-4 gap-2">
         {STATS.map((stat) => (
           <div key={stat.label} className="rounded-lg border p-2.5" style={{ borderColor: "var(--d-line)", background: "var(--d-surface)" }}>
-            <p className="text-[9.5px] font-semibold tracking-[0.08em] uppercase" style={{ color: "var(--d-muted)" }}>
+            <p className="text-[10px] font-semibold tracking-[0.08em] uppercase" style={{ color: "var(--d-muted)" }}>
               {stat.label}
             </p>
             <p className="mt-1 text-[17px] font-semibold tabular-nums tracking-[-0.02em]" style={{ color: "var(--d-ink)" }}>
@@ -226,7 +226,7 @@ function DirectionEditorial() {
         <div className="pointer-events-none absolute inset-0" style={{ background: "var(--d-mesh)" }} aria-hidden />
         <div className="relative">
           <span
-            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold tracking-[0.12em] uppercase backdrop-blur"
+            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-[0.12em] uppercase backdrop-blur"
             style={{ borderColor: "var(--d-line)", background: "var(--d-chip)", color: "var(--d-ink-soft)" }}
           >
             <Sparkles className="size-2.5" /> Local RAG
@@ -260,7 +260,7 @@ function DirectionEditorial() {
             style={{ borderColor: "var(--d-line)", background: "var(--d-surface)" }}
           >
             <div className="absolute inset-x-0 top-0 h-px" style={{ background: "var(--d-grad)" }} aria-hidden />
-            <span className="font-mono text-[9.5px]" style={{ color: "var(--d-muted)" }}>
+            <span className="font-mono text-[10px]" style={{ color: "var(--d-muted)" }}>
               {step.n}
             </span>
             <p className="mt-1 text-[12.5px] font-semibold" style={{ color: "var(--d-ink)" }}>

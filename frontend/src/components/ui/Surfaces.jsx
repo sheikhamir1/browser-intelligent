@@ -18,7 +18,7 @@ export function CardHeader({ title, subtitle, actions, icon, className, dense = 
   return (
     <div
       className={cn(
-        "flex items-start justify-between gap-3 border-b border-line bg-surface-2/60",
+        "flex flex-col gap-3 border-b border-line bg-surface-2/60 sm:flex-row sm:items-start sm:justify-between",
         dense ? "px-3 py-2" : "px-4 py-3",
         className,
       )}
@@ -30,7 +30,7 @@ export function CardHeader({ title, subtitle, actions, icon, className, dense = 
           {subtitle ? <p className="mt-1 text-[11.5px] leading-relaxed text-muted">{subtitle}</p> : null}
         </div>
       </div>
-      {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
+      {actions ? <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">{actions}</div> : null}
     </div>
   );
 }

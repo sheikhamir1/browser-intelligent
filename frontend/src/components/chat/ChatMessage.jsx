@@ -79,7 +79,7 @@ function ActionButton({ icon: Icon, label, onClick, active }) {
         aria-label={label}
         onClick={onClick}
         className={cn(
-          "inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] transition-colors",
+          "inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]",
           active ? "bg-[color:var(--accent-soft)] text-ink" : "text-muted hover:bg-surface-2 hover:text-ink",
         )}
       >

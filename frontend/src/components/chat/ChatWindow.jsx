@@ -172,7 +172,7 @@ export function ChatWindow({
             />
           ))}
 
-          {isBusy && lastAssistantIndex === -1 ? (
+          {lastAssistantIndex === -1 && (isBusy || phase === "preparing" || phase === "searching") ? (
             <li>
               <LoadingIndicator phase={phase} stageMessage={stageMessage} />
             </li>

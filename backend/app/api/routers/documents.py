@@ -437,6 +437,7 @@ def move_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDe
     collection = _get_collection_or_404(session, payload.collection_id)
     if payload.all:
         targets = list(session.scalars(select(Document.id).where(Document.deleted_at.is_(None))).all())
+        skipped = []
     else:
         wanted: list[uuid.UUID] = []
         for value in payload.ids or []:
@@ -446,7 +447,9 @@ def move_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDe
                 raise ValidationError(f"ids must be UUIDs (got {value!r})") from None
         if not wanted:
             raise ValidationError("send ids (a selection) or all=true (the whole corpus)")
-        targets = list(session.scalars(select(Document.id).where(Document.id.in_(wanted))).all())
+        found = set(session.scalars(select(Document.id).where(Document.id.in_(wanted))).all())
+        skipped = [str(uid) for uid in wanted if uid not in found]
+        targets = list(found)
 
     moved = 0
     for document_id in targets:
@@ -467,7 +470,7 @@ def move_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDe
     logger.info(
         "bulk collection move", extra=log_data(collection=collection.name, moved=moved, all=payload.all)
     )
-    return DocumentBulkMoveResponse(moved=moved, collection_id=collection.id, name=collection.name)
+    return DocumentBulkMoveResponse(moved=moved, collection_id=collection.id, name=collection.name, skipped=skipped)
 
 
 @router.post(
@@ -484,6 +487,7 @@ def copy_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDe
     collection = _get_collection_or_404(session, payload.collection_id)
     if payload.all:
         targets = list(session.scalars(select(Document.id).where(Document.deleted_at.is_(None))).all())
+        skipped = []
     else:
         wanted: list[uuid.UUID] = []
         for value in payload.ids or []:
@@ -493,7 +497,9 @@ def copy_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDe
                 raise ValidationError(f"ids must be UUIDs (got {value!r})") from None
         if not wanted:
             raise ValidationError("send ids (a selection) or all=true (the whole corpus)")
-        targets = list(session.scalars(select(Document.id).where(Document.id.in_(wanted))).all())
+        found = set(session.scalars(select(Document.id).where(Document.id.in_(wanted))).all())
+        skipped = [str(uid) for uid in wanted if uid not in found]
+        targets = list(found)
 
     copied = 0
     for document_id in targets:
@@ -514,7 +520,7 @@ def copy_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDe
     logger.info(
         "bulk collection copy", extra=log_data(collection=collection.name, copied=copied, all=payload.all)
     )
-    return DocumentBulkMoveResponse(moved=copied, collection_id=collection.id, name=collection.name)
+    return DocumentBulkMoveResponse(moved=copied, collection_id=collection.id, name=collection.name, skipped=skipped)
 
 
 @router.delete(

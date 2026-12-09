@@ -91,8 +91,8 @@ async def chat_stream(payload: ChatRequest, request: Request) -> StreamingRespon
     return StreamingResponse(
         sse_stream_events(
             request,
-rag_service.stream_query(
-            payload.message,
+            rag_service.stream_query(
+                payload.message,
             conversation_id=str(payload.conversation_id) if payload.conversation_id else None,
             model=payload.model,
             provider=payload.provider,
@@ -116,7 +116,9 @@ async def chat_stream_get(
 ) -> StreamingResponse:
     """
     GET variant so a plain ``EventSource`` can consume it (used by the docs page
-    and by quick ``curl`` checks). Same event contract as the POST form.
+    and by quick ``curl`` checks). Accepts only ``message`` and ``conversation_id``;
+    advanced options (document/chunk scope, model, provider, retrieval overrides)
+    require the POST form.
     """
     return StreamingResponse(
         sse_stream_events(request, rag_service.stream_query(message, conversation_id=conversation_id)),

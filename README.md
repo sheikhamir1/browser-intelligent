@@ -157,7 +157,7 @@ Pick **one**:
 <summary><b>Option 1 — just the database in Docker (recommended everywhere, incl. Windows)</b></summary>
 
 ```bash
-docker run -d --name bi-postgres -p 5432:5432 \
+docker run -d --name bi-postgres -p 5434:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=browser_intelligence \
   -v bi-pgdata:/var/lib/postgresql/data \
   --health-cmd "pg_isready -U postgres" --health-interval 5s \
@@ -342,9 +342,9 @@ What that starts:
 
 | Service | Image / build | Host port | Notes |
 | --- | --- | --- | --- |
-| `postgres` | `pgvector/pgvector:pg17` | `5432` (`POSTGRES_PORT`) | volume `browser-intelligence-pgdata`; `docker/init/01-pgvector.sql` enables the extension on first create |
+| `postgres` | `pgvector/pgvector:pg17` | (not published) | volume `browser-intelligence-pgdata`; `docker/init/01-pgvector.sql` enables the extension on first create |
 | `api` | `backend/Dockerfile` | `8001` (`BACKEND_PORT`) | `--reload`, `./backend/app` mounted, schema auto-init on boot |
-| `frontend` | `frontend/Dockerfile` | `5173` (`FRONTEND_PORT`) | `npm run dev --host`, `./frontend/src` mounted, `/api` proxied to `http://api:8001` |
+| `frontend` | `frontend/Dockerfile` | `5174` (`FRONTEND_PORT`) | `npm run dev --host`, `./frontend/src` mounted, `/api` proxied to `http://api:8001` |
 
 Day-to-day:
 
@@ -536,7 +536,7 @@ curl -Ns localhost:8001/api/chat/stream -H 'content-type: application/json' \
 open http://localhost:5173      # compose dev; prod build: http://localhost:3000
 ```
 
-Expected: `"status":"ok"` with `checks.database.ok=true` and an embedding dimension of `768`;
+Expected: `"status":"ok"` with `checks.database.ok=true` and an embedding dimension of `1024`;
 `hybrid 3 [...]`; SSE frames named `status`, `sources`, `meta`, `token`, `done`; a chat answer whose
 `[1]` markers open the source chunk in the drawer.
 
@@ -986,7 +986,7 @@ the partial answer with `status="error"`; the frontend keeps the partial text an
 
 **Storage** (`backend/app/models/`): `documents` (unique `normalized_url`, title, site, author,
 language, source, `ingestion_status`, word/char/chunk counts, `reading_minutes`, JSONB `metadata` with
-`tags`, extraction stats), `document_chunks` (`vector(768)` embedding, `heading_path`, `block_type`,
+`tags`, extraction stats), `document_chunks` (`vector(1024)` embedding, `heading_path`, `block_type`,
 token/char counts, and a **`GENERATED ALWAYS AS ... STORED` tsvector** over
 `heading_path || content`), `ingestion_jobs` (progress, error details, the `options` snapshot that lets
 a reindex reproduce the original chunking), `conversations` (title, status/archived,

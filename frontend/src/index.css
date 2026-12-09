@@ -274,6 +274,13 @@
      Ratios ~1.2 at the top, ~1.12 in the dense range, so chrome stays compact
      while headings get real separation. */
   --text-micro: 0.6875rem;   /* 11px  labels, uppercase eyebrows */
+  /* Intermediate sizes used by dense chrome (added to keep the scale honest). */
+  --text-10: 0.625rem;       /* 10px */
+  --text-10_5: 0.65625rem;   /* 10.5px */
+  --text-11_5: 0.71875rem;   /* 11.5px */
+  --text-12_5: 0.78125rem;   /* 12.5px */
+  --text-13_5: 0.84375rem;   /* 13.5px */
+  --text-15: 0.9375rem;      /* 15px */
   --text-caption: 0.75rem;   /* 12px  meta, hints */
   --text-body: 0.8125rem;    /* 13px  dense UI body */
   --text-body-lg: 0.875rem;  /* 14px  reading body */
@@ -301,6 +308,7 @@
   --animate-glow: glow 3.2s ease-in-out infinite;
   --animate-sheen: sheen 2.6s ease-in-out infinite;
   --animate-underline: underline-grow 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-blob: blob 22s ease-in-out infinite;
 }
 
 /* Dark-scheme optical correction: light-on-dark text appears heavier, so drop
