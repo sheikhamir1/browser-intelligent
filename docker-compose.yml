@@ -65,6 +65,7 @@ services:
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
       DATABASE_URL: ""
       AUTO_INIT_SCHEMA: "true"
       ENVIRONMENT: production
@@ -126,6 +127,7 @@ services:
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
       DATABASE_URL: ""
       AUTO_INIT_SCHEMA: "true"
       ENVIRONMENT: development

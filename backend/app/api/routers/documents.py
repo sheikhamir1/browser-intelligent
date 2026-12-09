@@ -470,6 +470,53 @@ def move_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDe
     return DocumentBulkMoveResponse(moved=moved, collection_id=collection.id, name=collection.name)
 
 
+@router.post(
+    "/copy-collection",
+    response_model=DocumentBulkMoveResponse,
+    summary="Copy a selection (or the whole corpus) into one collection (keeps other memberships)",
+)
+def copy_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDep) -> DocumentBulkMoveResponse:
+    """
+    Bulk copy: each document GAINS the destination collection without leaving
+    the ones it already belongs to. ``ids`` covers a checkbox selection;
+    ``all=true`` covers the whole corpus.
+    """
+    collection = _get_collection_or_404(session, payload.collection_id)
+    if payload.all:
+        targets = list(session.scalars(select(Document.id).where(Document.deleted_at.is_(None))).all())
+    else:
+        wanted: list[uuid.UUID] = []
+        for value in payload.ids or []:
+            try:
+                wanted.append(uuid.UUID(str(value)))
+            except (ValueError, TypeError):
+                raise ValidationError(f"ids must be UUIDs (got {value!r})") from None
+        if not wanted:
+            raise ValidationError("send ids (a selection) or all=true (the whole corpus)")
+        targets = list(session.scalars(select(Document.id).where(Document.id.in_(wanted))).all())
+
+    copied = 0
+    for document_id in targets:
+        document = session.get(Document, document_id)
+        if document is None:
+            continue
+        document_repo.add_document_collection(session, document, collection.id)
+        copied += 1
+    session.commit()
+    document_repo.record_audit(
+        session,
+        "documents.copy_many_collection",
+        "collection",
+        str(collection.id),
+        {"copied": copied, "requested": len(payload.ids or []) or "all", "name": collection.name},
+    )
+    session.commit()
+    logger.info(
+        "bulk collection copy", extra=log_data(collection=collection.name, copied=copied, all=payload.all)
+    )
+    return DocumentBulkMoveResponse(moved=copied, collection_id=collection.id, name=collection.name)
+
+
 @router.delete(
     "/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,

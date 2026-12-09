@@ -52,7 +52,7 @@ import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
-import { errorMessage, useCollectionNames, useCollections, useConfig, useCreateCollection, useCreateSavedView, useDeleteCollection, useDeleteDocuments, useDeleteSavedView, useDocumentList, useDocumentSummary, useJobWatcher, useLoadSample, useMoveDocuments, useOrganizeDocument, useReindexDocument, useReindexMany, useRestoreDocuments, useSavedViews, useUploadFiles } from "@/hooks/queries.js";
+import { errorMessage, useCollectionNames, useCollections, useConfig, useCreateCollection, useCreateSavedView, useDeleteCollection, useDeleteDocuments, useDeleteSavedView, useDocumentList, useDocumentSummary, useJobWatcher, useLoadSample, useMoveDocuments, useCopyDocuments, useOrganizeDocument, useReindexDocument, useReindexMany, useRestoreDocuments, useSavedViews, useUploadFiles } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
 
 const PAGE_SIZES = [15, 25, 50, 100];
@@ -131,7 +131,9 @@ export function LibraryPage() {
   const organizeDocument = useOrganizeDocument();
   const uploadFiles = useUploadFiles();
   const moveDocuments = useMoveDocuments();
+  const copyDocuments = useCopyDocuments();
   const [moveOpen, setMoveOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
   const [savingView, setSavingView] = useState(false);
   const [viewName, setViewName] = useState("");
@@ -675,8 +677,22 @@ export function LibraryPage() {
                             : `Move EVERY document into one collection (${fmtNumber(summary.data?.documents ?? 0)} live)`
                         }
                       >
-                        Move to collection{selected.length ? ` (${selected.length})` : "…"}
-                      </Button>
+                         Move to collection{selected.length ? ` (${selected.length})` : "…"}
+                       </Button>
+                       <Button
+                         size="sm"
+                         variant="secondary"
+                         icon={<FolderPlus className="size-3.5" />}
+                         disabled={!collections.length || !selected.length}
+                         onClick={() => setCopyOpen(true)}
+                         title={
+                           selected.length
+                             ? `Copy the ${selected.length} selected document(s) into one collection (keeps their current collections)`
+                             : "Select documents first to copy them into a collection"
+                         }
+                       >
+                         Copy to collection{selected.length ? ` (${selected.length})` : ""}
+                       </Button>
                       <Button
                         size="sm"
                         variant="secondary"
@@ -1246,6 +1262,49 @@ export function LibraryPage() {
             <li className="px-2.5 py-3 text-[12.5px] text-muted">
               No collections yet - create one in the Collections panel first.
             </li>
+          )}
+        </ul>
+      </Modal>
+
+      <Modal
+        open={copyOpen}
+        onOpenChange={setCopyOpen}
+        title="Copy to collection"
+        description="Each selected document gains the destination collection; its existing collections are kept."
+        size="sm"
+        footer={
+          <>
+            <span className="me-auto text-[11.5px] text-muted">
+              {selected.length ? `${selected.length} selected` : "Select documents first"}
+            </span>
+            <Button variant="ghost" onClick={() => setCopyOpen(false)} disabled={copyDocuments.isPending}>
+              Cancel
+            </Button>
+          </>
+        }
+      >
+        <ul className="space-y-1.5">
+          {collections.map((collection) => (
+            <li key={collection.id}>
+              <button
+                type="button"
+                disabled={copyDocuments.isPending || !selected.length}
+                onClick={() => {
+                  copyDocuments.mutate(
+                    { ids: selected, collection_id: collection.id },
+                    { onSuccess: () => { setCopyOpen(false); useLibraryStore.setState({ selected: [] }); } },
+                  );
+                }}
+                className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-left text-[13px] transition-colors hover:border-line-strong"
+              >
+                <Folder className="size-3.5 shrink-0 text-muted" aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+                <span className="shrink-0 text-[11.5px] text-muted">{fmtNumber(collection.document_count ?? 0)} doc(s)</span>
+              </button>
+            </li>
+          ))}
+          {collections.length ? null : (
+            <li className="px-2.5 py-3 text-[12.5px] text-muted">No collections yet - create one in the Collections panel first.</li>
           )}
         </ul>
       </Modal>

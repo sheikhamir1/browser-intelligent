@@ -592,6 +592,22 @@ export function useMoveDocuments() {
   });
 }
 
+/** Bulk copy into one collection (keeps other memberships). */
+export function useCopyDocuments() {
+  const invalidate = useCorpusInvalidator();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => documentsApi.copyMany(payload),
+    onSuccess: (data, payload) => {
+      invalidate();
+      client.invalidateQueries({ queryKey: queryKeys.collections });
+      const scope = payload?.all ? "every document" : `${payload?.ids?.length ?? 0} document(s)`;
+      toastSuccess(`Copied ${scope} into ${data?.name || "the collection"}`);
+    },
+    onError: (error) => toastError(`Could not copy the documents: ${errorMessage(error)}`),
+  });
+}
+
 // --------------------------------------------------------------------------- //
 // activity timeline (F-UX-15), do-not-save list (F-SAFE-02), env check (F-SAFE-05)
 // --------------------------------------------------------------------------- //

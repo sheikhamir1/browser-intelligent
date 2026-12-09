@@ -353,6 +353,7 @@ export const documentsApi = {
    * the only one it belongs to afterwards.
    */
   moveMany: (payload) => apiFetch("/api/documents/move-collection", { method: "POST", body: payload }),
+  copyMany: (payload) => apiFetch("/api/documents/copy-collection", { method: "POST", body: payload }),
   restoreMany: (ids) => apiFetch("/api/documents/restore", { method: "POST", body: { ids } }),
   reindex: (id) => apiFetch(`/api/documents/${id}/reindex`, { method: "POST", timeout: 0 }),
   /** Bulk re-index: explicit ids (selection) or no ids = whole corpus (re-embed). */

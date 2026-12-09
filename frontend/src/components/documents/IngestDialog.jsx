@@ -49,6 +49,16 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
   const [targetCollectionId, setTargetCollectionId] = useState(
     () => useLibraryStore.getState().collectionId || "",
   );
+
+  // Keep the selected collection selectable even before the collections query
+  // resolves (or if it is missing from the list): otherwise a controlled
+  // <select> with a value that has no matching <option> reports "" and the
+  // filing target is lost. Synthesise a placeholder option for it.
+  const collectionOptions = collections.some((collection) => collection.id === targetCollectionId)
+    ? collections
+    : targetCollectionId
+      ? [...collections, { id: targetCollectionId, name: "Selected collection" }]
+      : collections;
   const [mode, setMode] = useState("url");
   const [url, setUrl] = useState(seed.url ?? "");
   const [html, setHtml] = useState(seed.html ?? "");
@@ -101,11 +111,12 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
     try {
       let response;
       if (mode === "url") {
-        response = await ingestApi.url({
+        const payload = {
           url: url.trim(),
           tags: parsedTags.length ? parsedTags : undefined,
           ...(targetCollectionId ? { collection_id: targetCollectionId } : {}),
-        });
+        };
+        response = await ingestApi.url(payload);
       } else if (mode === "html") {
         response = await ingestApi.page({
           url: looksLikeUrl(url) ? url.trim() : `manual://pasted/${new Date().toISOString().slice(0, 16)}`,
@@ -386,7 +397,7 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
                   className="h-9 w-full appearance-none rounded-lg border border-line bg-surface-2 pr-2.5 pl-8 text-sm text-ink outline-none transition-colors hover:border-line-strong focus:border-accent"
                 >
                   <option value="">All documents (no collection)</option>
-                  {collections.map((collection) => (
+                  {collectionOptions.map((collection) => (
                     <option key={collection.id} value={collection.id}>
                       {collection.name}
                       {collection.document_count ? ` (${collection.document_count})` : ""}
