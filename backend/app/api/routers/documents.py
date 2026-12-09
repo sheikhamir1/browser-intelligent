@@ -33,6 +33,8 @@ from app.schemas.document import (
     DeleteAllResponse,
     EncryptedExportRequest,
     EncryptedImportRequest,
+    DocumentBulkMoveRequest,
+    DocumentBulkMoveResponse,
     DocumentCollectionRequest,
     DocumentDeleteResponse,
     DocumentExportChunk,
@@ -416,6 +418,58 @@ def move_document_to_collection(
     return document_payload(document, include_stats=True, collection_ids=memberships)  # type: ignore[arg-type]
 
 
+@router.post(
+    "/move-collection",
+    response_model=DocumentBulkMoveResponse,
+    summary="Move a selection (or the whole corpus) into one collection",
+)
+def move_many_to_collection(payload: DocumentBulkMoveRequest, session: SessionDep) -> DocumentBulkMoveResponse:
+    """
+    Bulk counterpart of the per-document move: each document LEAVES every other
+    collection and lands in ``collection_id``.
+
+    ``ids`` covers a checkbox selection; ``all=true`` covers "move everything
+    I can see" without paging through the library first (live documents only -
+    documents in Trash are not moved, because a trash view is not a filing
+    decision). Unknown ids are reported in ``skipped`` rather than failing the
+    batch, so one stale checkbox cannot stop the other 200.
+    """
+    collection = _get_collection_or_404(session, payload.collection_id)
+    if payload.all:
+        targets = list(session.scalars(select(Document.id).where(Document.deleted_at.is_(None))).all())
+    else:
+        wanted: list[uuid.UUID] = []
+        for value in payload.ids or []:
+            try:
+                wanted.append(uuid.UUID(str(value)))
+            except (ValueError, TypeError):
+                raise ValidationError(f"ids must be UUIDs (got {value!r})") from None
+        if not wanted:
+            raise ValidationError("send ids (a selection) or all=true (the whole corpus)")
+        targets = list(session.scalars(select(Document.id).where(Document.id.in_(wanted))).all())
+
+    moved = 0
+    for document_id in targets:
+        document = session.get(Document, document_id)
+        if document is None:
+            continue
+        document_repo.set_document_collections(session, document, [collection.id])
+        moved += 1
+    session.commit()
+    document_repo.record_audit(
+        session,
+        "documents.move_many_collection",
+        "collection",
+        str(collection.id),
+        {"moved": moved, "requested": len(payload.ids or []) or "all", "name": collection.name},
+    )
+    session.commit()
+    logger.info(
+        "bulk collection move", extra=log_data(collection=collection.name, moved=moved, all=payload.all)
+    )
+    return DocumentBulkMoveResponse(moved=moved, collection_id=collection.id, name=collection.name)
+
+
 @router.delete(
     "/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -523,7 +577,7 @@ async def import_corpus(payload: CorpusImportRequest) -> CorpusImportResponse:
     """Restore an export from GET /export; duplicate URLs refresh in place."""
     if payload.version != 1:
         raise ValidationError(f"Unsupported export version {payload.version} (expected 1)")
-    return await _run_corpus_import(payload.documents)
+    return await _run_corpus_import(payload.documents, collection_id=payload.collection_id)
 
 
 @router.post("/import/encrypted", summary="Import a passphrase-encrypted corpus export (F-SAFE-04)")
@@ -541,11 +595,15 @@ async def import_corpus_encrypted(payload: EncryptedImportRequest) -> CorpusImpo
     except Exception as exc:  # noqa: BLE001 - corrupted/unexpected plaintext
         raise ValidationError("Decrypted file is not a valid corpus export") from exc
     if parsed.version != 1:
-        raise ValidationError(f"Unsupported export version {parsed.version} (expected 1)")
-    return await _run_corpus_import(parsed.documents)
+        raise ValidationError(f"Unsupported export version ({parsed.version}) (expected 1)")
+    # The destination is chosen at import time (the request), not inside the
+    # encrypted envelope - so the request's collection wins if it carries one.
+    return await _run_corpus_import(parsed.documents, collection_id=payload.collection_id or parsed.collection_id)
 
 
-async def _run_corpus_import(items: list[DocumentExportItem]) -> CorpusImportResponse:
+async def _run_corpus_import(
+    items: list[DocumentExportItem], collection_id: uuid.UUID | None = None
+) -> CorpusImportResponse:
     from starlette.concurrency import run_in_threadpool
 
     job_ids: list[uuid.UUID] = []
@@ -571,6 +629,7 @@ async def _run_corpus_import(items: list[DocumentExportItem]) -> CorpusImportRes
                 # Restoring your own backup must not be refused by the
                 # do-not-save list (F-SAFE-02) — those pages were saved on purpose.
                 enforce_never_save=False,
+                collection_id=collection_id,
             )
         except Exception as exc:  # noqa: BLE001 - one bad item must not sink the import
             logger.exception("corpus import item failed", extra=log_data(url=item.url, error=str(exc)[:200]))

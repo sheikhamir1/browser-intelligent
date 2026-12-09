@@ -543,11 +543,14 @@ export function useOrganizeDocument() {
 export function useUploadFiles() {
   const invalidate = useCorpusInvalidator();
   return useMutation({
-    mutationFn: ({ files, tags } = {}) => {
+    mutationFn: ({ files, tags, collectionId } = {}) => {
       ensureNotifyPermission();
       const form = new FormData();
       for (const file of files ?? []) form.append("files", file);
       if (tags) form.append("tags", Array.isArray(tags) ? tags.join(",") : String(tags));
+      // The Library's selected collection travels with the drop, so files land
+      // filed instead of in "All documents".
+      if (collectionId) form.append("collection_id", collectionId);
       return ingestApi.files(form);
     },
     onSuccess: (result) => {
@@ -565,6 +568,27 @@ export function useUploadFiles() {
       else if (rejected) toastError(`Nothing was added: ${result.rejected[0]?.error ?? "all files were rejected"}`);
     },
     onError: (error) => toastError(`Upload failed: ${errorMessage(error)}`),
+  });
+}
+
+/**
+ * Bulk move into one collection: `{ ids }` for the current selection, or
+ * `{ all: true }` for the whole corpus (the Library's "move everything I can
+ * see" without paging first). Both invalidate the corpus and the collection
+ * memberships, so the panel counts and the rows' badges update together.
+ */
+export function useMoveDocuments() {
+  const invalidate = useCorpusInvalidator();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => documentsApi.moveMany(payload),
+    onSuccess: (data, payload) => {
+      invalidate();
+      client.invalidateQueries({ queryKey: queryKeys.collections });
+      const scope = payload?.all ? "every document" : `${payload?.ids?.length ?? 0} document(s)`;
+      toastSuccess(`Moved ${scope} into ${data?.name || "the collection"}`);
+    },
+    onError: (error) => toastError(`Could not move the documents: ${errorMessage(error)}`),
   });
 }
 

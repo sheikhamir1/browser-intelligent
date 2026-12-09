@@ -25,6 +25,10 @@ class IngestRequest(ApiModel):
     text: str | None = Field(default=None, description="Fallback: already-extracted visible text")
     source: Literal["extension", "manual", "upload", "url_fetch"] = "extension"
     tags: list[str] | None = Field(default=None, max_length=12)
+    collection_id: uuid.UUID | None = Field(
+        default=None,
+        description="File this document into this collection (the Library's selected collection)",
+    )
     metadata: dict[str, Any] | None = Field(
         default=None, description="Free-form extras (selection, tab index, ...)"
     )
@@ -47,6 +51,9 @@ class IngestUrlRequest(ApiModel):
     url: str = Field(min_length=8, max_length=4096, description="http(s) URL to fetch and index")
     tags: list[str] | None = Field(default=None, max_length=12)
     title: str | None = Field(default=None, max_length=1024)
+    collection_id: uuid.UUID | None = Field(
+        default=None, description="File this document into this collection (the Library's selected collection)"
+    )
 
     @field_validator("url")
     @classmethod
@@ -69,6 +76,9 @@ class IngestTextRequest(ApiModel):
     title: str | None = Field(default=None, max_length=1024)
     url: str | None = Field(default=None, max_length=4096, description="Optional source link")
     tags: list[str] | None = Field(default=None, max_length=12)
+    collection_id: uuid.UUID | None = Field(
+        default=None, description="File this note into this collection (the Library's selected collection)"
+    )
 
     @field_validator("tags")
     @classmethod
@@ -136,6 +146,9 @@ class BulkIngestRequest(ApiModel):
 
     items: list[BulkIngestItem] = Field(min_length=1, max_length=50)
     fetch: bool = Field(default=False, description="Fetch each URL server-side instead of using inline HTML")
+    collection_id: uuid.UUID | None = Field(
+        default=None, description="File every accepted item into this collection"
+    )
 
 
 class BulkIngestResponse(ResponseModel):

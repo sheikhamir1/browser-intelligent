@@ -15,14 +15,15 @@
  * pretending to be done.
  */
 import { useRef, useState } from "react";
-import { ClipboardPaste, FileUp, Loader2, Zap } from "lucide-react";
+import { ClipboardPaste, FileUp, Folder, Loader2, Zap } from "lucide-react";
 import { toast } from "sonner";
 
 import { ingestApi } from "@/lib/api.js";
-import { errorMessage, useConfig } from "@/hooks/queries.js";
+import { errorMessage, useCollections, useConfig } from "@/hooks/queries.js";
 import { Badge, Button } from "@/components/ui/Button.jsx";
 import { Field, Input, Segmented, Textarea } from "@/components/ui/Forms.jsx";
 import { Modal } from "@/components/ui/Overlays.jsx";
+import { useLibraryStore } from "@/store/uiStore.js";
 
 const MAX_TAGS = 12;
 
@@ -41,6 +42,13 @@ function looksLikeUrl(value) {
 
 export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
   const config = useConfig().data;
+  const collections = useCollections().data?.items ?? [];
+  // The Library's selected collection is the filing target: whatever is added
+  // while a collection is selected lands in it, and the dialog says so instead
+  // of silently filing under "All documents".
+  const [targetCollectionId, setTargetCollectionId] = useState(
+    () => useLibraryStore.getState().collectionId || "",
+  );
   const [mode, setMode] = useState("url");
   const [url, setUrl] = useState(seed.url ?? "");
   const [html, setHtml] = useState(seed.html ?? "");
@@ -63,6 +71,9 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
       setResult(null);
       setFieldErrors({});
       setBusy(false);
+      // Re-read the Library selection on the next open: the user may have
+      // picked a different collection in the meantime.
+      setTargetCollectionId(useLibraryStore.getState().collectionId || "");
     }, 150);
   };
 
@@ -90,7 +101,11 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
     try {
       let response;
       if (mode === "url") {
-        response = await ingestApi.url({ url: url.trim(), tags: parsedTags.length ? parsedTags : undefined });
+        response = await ingestApi.url({
+          url: url.trim(),
+          tags: parsedTags.length ? parsedTags : undefined,
+          ...(targetCollectionId ? { collection_id: targetCollectionId } : {}),
+        });
       } else if (mode === "html") {
         response = await ingestApi.page({
           url: looksLikeUrl(url) ? url.trim() : `manual://pasted/${new Date().toISOString().slice(0, 16)}`,
@@ -98,6 +113,7 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
           title: title.trim() || null,
           source: "manual",
           tags: parsedTags.length ? parsedTags : undefined,
+          ...(targetCollectionId ? { collection_id: targetCollectionId } : {}),
         });
       } else if (mode === "text") {
         response = await ingestApi.text({
@@ -105,11 +121,13 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
           title: title.trim() || null,
           url: looksLikeUrl(url) ? url.trim() : null,
           tags: parsedTags.length ? parsedTags : undefined,
+          ...(targetCollectionId ? { collection_id: targetCollectionId } : {}),
         });
       } else if (mode === "files") {
         const form = new FormData();
         for (const file of dropFiles) form.append("files", file);
         if (parsedTags.length) form.append("tags", parsedTags.join(","));
+        if (targetCollectionId) form.append("collection_id", targetCollectionId);
         response = await ingestApi.files(form);
       } else {
         const items = bulk
@@ -117,7 +135,11 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
           .map((line) => line.trim())
           .filter(Boolean)
           .map((line) => ({ url: line, ...(parsedTags.length ? { tags: parsedTags } : {}) }));
-        response = await ingestApi.bulk({ items, fetch: true });
+        response = await ingestApi.bulk({
+          items,
+          fetch: true,
+          ...(targetCollectionId ? { collection_id: targetCollectionId } : {}),
+        });
       }
 
       setResult(response);
@@ -341,6 +363,37 @@ export function IngestDialog({ open, onOpenChange, seed = {}, onQueued }) {
 
             <Field label="Tags" htmlFor="ingest-tags" hint="Comma separated, lower-cased, at most 12. Used by the library filter." error={fieldErrors.tags}>
               <Input id="ingest-tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="research, ml, reading-list" />
+            </Field>
+
+            {/* Where this lands. Pre-filled from the Library's selected
+                collection so adding while a collection is selected files it
+                there; "All documents" is the explicit, visible opt-out. */}
+            <Field
+              label="Collection"
+              htmlFor="ingest-collection"
+              hint={
+                targetCollectionId
+                  ? "This will be filed in the selected collection."
+                  : "This will be filed under All documents - pick a collection to file it."
+              }
+            >
+              <div className="relative">
+                <Folder className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
+                <select
+                  id="ingest-collection"
+                  value={targetCollectionId}
+                  onChange={(event) => setTargetCollectionId(event.target.value)}
+                  className="h-9 w-full appearance-none rounded-lg border border-line bg-surface-2 pr-2.5 pl-8 text-sm text-ink outline-none transition-colors hover:border-line-strong focus:border-accent"
+                >
+                  <option value="">All documents (no collection)</option>
+                  {collections.map((collection) => (
+                    <option key={collection.id} value={collection.id}>
+                      {collection.name}
+                      {collection.document_count ? ` (${collection.document_count})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </Field>
 
             {fieldErrors.form ? (

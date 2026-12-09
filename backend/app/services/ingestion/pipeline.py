@@ -44,7 +44,7 @@ from app.core.exceptions import NotFoundError, ValidationError
 from app.core.logging import get_logger, log_data
 from app.core.sanitize import sanitize_text
 from app.db.database import db_call, session_scope
-from app.models import Document, DocumentChunk, IngestionJob, IngestionStatus, JobStatus
+from app.models import Collection, Document, DocumentChunk, IngestionJob, IngestionStatus, JobStatus
 from app.services import documents as document_repo
 from app.services.chunking.splitter import BlockChunker
 from app.services.cleaning.html_cleaner import HTMLCleaner
@@ -147,6 +147,7 @@ def prepare_document(
     tags: Sequence[str] | None = None,
     metadata: dict[str, Any] | None = None,
     enforce_never_save: bool = True,
+    collection_id: str | uuid.UUID | None = None,
 ) -> PreparedDocument:
     """
     Clean, extract, chunk and persist a document (embeddings still pending).
@@ -154,6 +155,12 @@ def prepare_document(
     Provide either ``html`` (a page) or ``text`` (a note/markdown paste).
     ``enforce_never_save=False`` is for corpus import/restore, which must be
     able to bring back pages the user saved before adding them to the list.
+
+    ``collection_id`` files the document into that collection in the SAME
+    transaction as the document itself - a drag-drop, a save, an import or a
+    bookmark batch all land in the collection the user had selected, never
+    unfiled. It also refreshes the membership of a re-saved duplicate, so the
+    rule holds on the second save too.
     """
     if not (html or text):
         raise ValidationError("Either html_content or text is required")
@@ -197,6 +204,18 @@ def prepare_document(
             "JavaScript-rendered or login-only: scroll to the bottom, wait for it to "
             "finish loading, then save again - or paste the text directly."
         )
+
+    # Resolve the target collection before any expensive work: a typo or a
+    # deleted collection must fail here, not after the chunking is done.
+    target_collection_id: uuid.UUID | None = None
+    if collection_id is not None:
+        try:
+            target_collection_id = uuid.UUID(str(collection_id))
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ValidationError(f"collection_id must be a UUID (got {collection_id!r})") from exc
+        with session_scope() as session:
+            if session.get(Collection, target_collection_id) is None:
+                raise ValidationError(f"Collection {target_collection_id} not found")
 
     chunks = chunker.chunk_blocks(blocks, document_title=derived_title, document_url=url)
     if not chunks:
@@ -263,6 +282,10 @@ def prepare_document(
         # Honest at-rest state until a worker picks the job up: queued (the
         # worker gate flips job+document to running/processing when it starts).
         document_repo.set_status(session, document.id, IngestionStatus.QUEUED.value)
+        # Same transaction, so the document is never visible unfiled: whatever
+        # the user added while a collection was selected lands in it.
+        if target_collection_id is not None:
+            document_repo.add_document_collection(session, document, target_collection_id)
     logger.info(
         "document prepared",
         extra=log_data(
@@ -754,7 +777,9 @@ def schedule_reindex_corpus(document_ids: Sequence[str]) -> asyncio.Task:
     return task
 
 
-async def ingest_url(url: str, *, tags: Sequence[str] | None = None) -> PreparedDocument:
+async def ingest_url(
+    url: str, *, tags: Sequence[str] | None = None, collection_id: str | uuid.UUID | None = None
+) -> PreparedDocument:
     """Server-side fetch + prepare (``POST /api/ingest/url``)."""
     # Refuse before fetching: a blocked host should cost no network trip and
     # must fail with the never-save reason, not a DNS/fetch error.
@@ -762,7 +787,9 @@ async def ingest_url(url: str, *, tags: Sequence[str] | None = None) -> Prepared
     if reason:
         raise ValidationError(reason)
     html, fetched_title = await fetcher.fetch_html(url)
-    prepared = prepare_document(url=url, title=fetched_title, html=html, source="url_fetch", tags=tags)
+    prepared = prepare_document(
+        url=url, title=fetched_title, html=html, source="url_fetch", tags=tags, collection_id=collection_id
+    )
     if prepared.job_id:
         schedule_embedding_job(prepared.job_id, prepared.document_id)
     return prepared

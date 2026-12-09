@@ -98,6 +98,7 @@ async def ingest_page(payload: IngestRequest) -> IngestResponse:
             source=payload.source,
             tags=payload.tags,
             metadata=payload.metadata,
+            collection_id=payload.collection_id,
         )
     except ValidationError:
         raise
@@ -145,7 +146,7 @@ async def ingest_url(payload: IngestUrlRequest) -> IngestResponse:
         raise ValidationError(f"url does not look like a web address: {payload.url!r}")
 
     try:
-        prepared = await pipeline.ingest_url(payload.url, tags=payload.tags)
+        prepared = await pipeline.ingest_url(payload.url, tags=payload.tags, collection_id=payload.collection_id)
     except ValidationError:
         raise
     except Exception as exc:
@@ -175,6 +176,7 @@ async def ingest_text(payload: IngestTextRequest) -> IngestResponse:
         text=payload.text,
         source="manual",
         tags=payload.tags,
+        collection_id=payload.collection_id,
     )
     if prepared.job_id:
         pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
@@ -248,6 +250,7 @@ def decode_upload(filename: str, data: bytes) -> tuple[str, str]:
 async def ingest_files(
     files: list[UploadFile] = File(...),
     tags: str | None = Form(default=None, description="Comma-separated tags applied to every file"),
+    collection_id: str | None = Form(default=None, description="File every accepted file into this collection"),
 ) -> dict[str, Any]:
     """Each file is ingested independently; failures land in ``rejected`` (F-UX-05)."""
     parsed_tags = [t.strip().lower() for t in (tags or "").split(",") if t.strip()][:12] or None
@@ -275,6 +278,7 @@ async def ingest_files(
                 text=text if kind == "text" else None,
                 source="upload",
                 tags=parsed_tags,
+                collection_id=collection_id,
             )
             if prepared.job_id:
                 pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
@@ -303,7 +307,7 @@ async def ingest_bulk(payload: BulkIngestRequest) -> dict[str, Any]:
         url = (data.get("url") or "").strip()
         try:
             if payload.fetch:
-                prepared = await pipeline.ingest_url(url, tags=data.get("tags"))
+                prepared = await pipeline.ingest_url(url, tags=data.get("tags"), collection_id=payload.collection_id)
             else:
                 # Inline HTML (or visible text) scraped from the tab by the extension.
                 html = data.get("html_content")
@@ -318,6 +322,7 @@ async def ingest_bulk(payload: BulkIngestRequest) -> dict[str, Any]:
                     text=text,
                     source="extension",
                     tags=data.get("tags"),
+                    collection_id=payload.collection_id,
                 )
                 if prepared.job_id:
                     pipeline.schedule_embedding_job(prepared.job_id, prepared.document_id)
@@ -342,7 +347,10 @@ async def ingest_bulk(payload: BulkIngestRequest) -> dict[str, Any]:
     status_code=status.HTTP_202_ACCEPTED,
     summary="Import a browser bookmark export (.html) — folders become tags (F-USR-05)",
 )
-async def ingest_bookmarks(file: UploadFile = File(...)) -> dict[str, Any]:
+async def ingest_bookmarks(
+    file: UploadFile = File(...),
+    collection_id: str | None = Form(default=None, description="File every imported bookmark into this collection"),
+) -> dict[str, Any]:
     """
     Parse a Netscape bookmark export and save every unique page in the
     background (bounded concurrency), so a 500-bookmark file answers at once.
@@ -376,7 +384,7 @@ async def ingest_bookmarks(file: UploadFile = File(...)) -> dict[str, Any]:
     async def save_one(entry: dict[str, Any]) -> None:
         async with semaphore:
             try:
-                await pipeline.ingest_url(entry["url"], tags=entry["tags"] or None)
+                await pipeline.ingest_url(entry["url"], tags=entry["tags"] or None, collection_id=collection_id)
             except Exception as exc:  # noqa: BLE001 - one dead link must not kill the batch
                 logger.warning(
                     "bookmark import failed for one URL",

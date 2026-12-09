@@ -347,6 +347,12 @@ export const documentsApi = {
     apiFetch(`/api/documents/${id}`, { method: "DELETE", params: permanent ? { permanent: true } : undefined }),
   removeMany: (ids, permanent = false) =>
     apiFetch("/api/documents/delete", { method: "POST", body: permanent ? { ids, permanent: true } : { ids } }),
+  /**
+   * Bulk "move into a collection": a selection (`ids`) or the whole corpus
+   * (`all`). Each document leaves every other collection, so the destination is
+   * the only one it belongs to afterwards.
+   */
+  moveMany: (payload) => apiFetch("/api/documents/move-collection", { method: "POST", body: payload }),
   restoreMany: (ids) => apiFetch("/api/documents/restore", { method: "POST", body: { ids } }),
   reindex: (id) => apiFetch(`/api/documents/${id}/reindex`, { method: "POST", timeout: 0 }),
   /** Bulk re-index: explicit ids (selection) or no ids = whole corpus (re-embed). */

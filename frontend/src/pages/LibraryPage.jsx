@@ -20,6 +20,7 @@ import {
   Download,
   FileUp,
   Folder,
+  FolderInput,
   FolderPlus,
   Layers,
   Lock,
@@ -51,7 +52,7 @@ import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
 import { DocumentTable } from "@/components/documents/DocumentTable.jsx";
 import { useDebounced } from "@/hooks/useDebounced.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
-import { errorMessage, useCollectionNames, useCollections, useConfig, useCreateCollection, useCreateSavedView, useDeleteCollection, useDeleteDocuments, useDeleteSavedView, useDocumentList, useDocumentSummary, useJobWatcher, useLoadSample, useOrganizeDocument, useReindexDocument, useReindexMany, useRestoreDocuments, useSavedViews, useUploadFiles } from "@/hooks/queries.js";
+import { errorMessage, useCollectionNames, useCollections, useConfig, useCreateCollection, useCreateSavedView, useDeleteCollection, useDeleteDocuments, useDeleteSavedView, useDocumentList, useDocumentSummary, useJobWatcher, useLoadSample, useMoveDocuments, useOrganizeDocument, useReindexDocument, useReindexMany, useRestoreDocuments, useSavedViews, useUploadFiles } from "@/hooks/queries.js";
 import { useDrawerStore, useIngestStore, useLibraryStore, useScopeStore } from "@/store/uiStore.js";
 
 const PAGE_SIZES = [15, 25, 50, 100];
@@ -129,6 +130,8 @@ export function LibraryPage() {
   const deleteSavedView = useDeleteSavedView();
   const organizeDocument = useOrganizeDocument();
   const uploadFiles = useUploadFiles();
+  const moveDocuments = useMoveDocuments();
+  const [moveOpen, setMoveOpen] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
   const [savingView, setSavingView] = useState(false);
   const [viewName, setViewName] = useState("");
@@ -137,7 +140,9 @@ export function LibraryPage() {
 
   const onDropFiles = (fileList) => {
     const files = Array.from(fileList ?? []);
-    if (files.length) uploadFiles.mutate({ files });
+    // The selected collection travels with the drop (F-COLL-01): dragging while
+    // a collection is selected files the files there, never unfiled.
+    if (files.length) uploadFiles.mutate({ files, collectionId: store.collectionId || undefined });
   };
   // Window-level dropzone (F-UX-05): listening on `window` instead of the
   // page root means the overlay appears wherever over the window the drag
@@ -229,7 +234,12 @@ export function LibraryPage() {
         setEncryptedImportPass("");
         return;
       }
-      const result = await documentsApi.importCorpus(payload);
+      const result = await documentsApi.importCorpus({
+        ...payload,
+        // Same rule as the dropzone: a restored corpus lands in the selected
+        // collection rather than unfiled.
+        ...(store.collectionId ? { collection_id: store.collectionId } : {}),
+      });
       notifyImportFinished(result.imported ?? 0);
       toastSuccess(`Importing ${result.imported} document${result.imported === 1 ? "" : "s"}`);
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
@@ -276,6 +286,7 @@ export function LibraryPage() {
       const result = await documentsApi.importCorpusEncrypted({
         passphrase: encryptedImportPass,
         envelope: encryptedImport,
+        ...(store.collectionId ? { collection_id: store.collectionId } : {}),
       });
       notifyImportFinished(result.imported ?? 0);
       toastSuccess(`Importing ${result.imported} document${result.imported === 1 ? "" : "s"}`);
@@ -300,6 +311,8 @@ export function LibraryPage() {
     try {
       const form = new FormData();
       form.append("file", file);
+      // Same rule as the dropzone: bookmarks land in the selected collection.
+      if (store.collectionId) form.append("collection_id", store.collectionId);
       const result = await ingestApi.bookmarks(form);
       notifyFinished(
         "Bookmarks importing",
@@ -644,6 +657,25 @@ export function LibraryPage() {
                         title="Re-embed every document in the corpus, whatever is selected"
                       >
                         Re-index all
+                      </Button>
+                      {/* Bulk move (F-COLL-01) lives in the ALWAYS-visible row,
+                          not the selection-only one: moving EVERYTHING must not
+                          require ticking rows first. With a selection the same
+                          button moves just that selection - the dialog names
+                          which scope it is about to apply before you confirm. */}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<FolderInput className="size-3.5" />}
+                        disabled={!collections.length}
+                        onClick={() => setMoveOpen(true)}
+                        title={
+                          selected.length
+                            ? `Move the ${selected.length} selected document(s) into one collection`
+                            : `Move EVERY document into one collection (${fmtNumber(summary.data?.documents ?? 0)} live)`
+                        }
+                      >
+                        Move to collection{selected.length ? ` (${selected.length})` : "…"}
                       </Button>
                       <Button
                         size="sm"
@@ -1159,6 +1191,63 @@ export function LibraryPage() {
             />
           </Field>
         </form>
+      </Modal>
+
+      {/* Bulk "move into a collection" (F-COLL-01): the two scopes the row
+          menu's single-document move cannot express. */}
+      <Modal
+        open={moveOpen}
+        onOpenChange={setMoveOpen}
+        title="Move to collection"
+        description="Each document leaves every other collection, so the destination is the only one it belongs to afterwards."
+        size="sm"
+        footer={
+          <>
+            <span className="me-auto text-[11.5px] text-muted">
+              {selected.length
+                ? `${selected.length} selected`
+                : `Nothing ticked - this would move all ${fmtNumber(summary.data?.documents ?? 0)} live document(s)`}
+            </span>
+            <Button variant="ghost" onClick={() => setMoveOpen(false)} disabled={moveDocuments.isPending}>
+              Cancel
+            </Button>
+          </>
+        }
+      >
+        <ul className="space-y-1.5">
+          {collections.map((collection) => {
+            const isCurrent = store.collectionId === collection.id;
+            return (
+              <li key={collection.id}>
+                <button
+                  type="button"
+                  disabled={moveDocuments.isPending}
+                  onClick={() => {
+                    moveDocuments.mutate(
+                      selected.length ? { ids: selected, collection_id: collection.id } : { all: true, collection_id: collection.id },
+                      { onSuccess: () => { setMoveOpen(false); useLibraryStore.setState({ selected: [] }); } },
+                    );
+                  }}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[13px] transition-colors",
+                    isCurrent ? "border-accent bg-accent-soft" : "border-line bg-surface-2 hover:border-line-strong",
+                  )}
+                >
+                  <Folder className="size-3.5 shrink-0 text-muted" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+                  <span className="shrink-0 text-[11.5px] text-muted">
+                    {fmtNumber(collection.document_count ?? 0)} doc(s)
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {collections.length ? null : (
+            <li className="px-2.5 py-3 text-[12.5px] text-muted">
+              No collections yet - create one in the Collections panel first.
+            </li>
+          )}
+        </ul>
       </Modal>
 
       <ConfirmDialog

@@ -67,3 +67,8 @@ logs/
 .vite/
 # Local pg_dump output
 backups/
+
+# Local-only planning doc: the post-publication improvement checklist. It names
+# work that is deliberately NOT shipped and decisions still being made, so it must
+# never reach GitHub - the public repo holds only the product.
+GITHUB-FUTURE.md

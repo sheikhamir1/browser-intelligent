@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import ApiModel, ResponseModel, clean_tags
 
@@ -119,10 +119,41 @@ class DocumentCollectionRequest(ApiModel):
     collection_id: uuid.UUID
 
 
+class DocumentBulkMoveRequest(ApiModel):
+    """
+    Body for the bulk move (a selection, or the whole corpus).
+
+    ``ids`` and ``all`` are mutually exclusive in practice: one names the
+    selection, the other every live document. At least one is required, and
+    ``collection_id`` is always the destination.
+    """
+
+    ids: list[uuid.UUID] | None = Field(default=None, max_length=5000, description="Documents to move")
+    all: bool = Field(default=False, description="Move every live document (ignores ids when true)")
+    collection_id: uuid.UUID
+
+    @model_validator(mode="after")
+    def _require_target(self) -> DocumentBulkMoveRequest:
+        if self.all:
+            return self
+        if not self.ids:
+            raise ValueError("send ids (a selection) or all=true (the whole corpus)")
+        return self
+
+
 class DocumentDeleteResponse(ResponseModel):
     deleted: list[uuid.UUID] = Field(default_factory=list)
     count: int = 0
     failed: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DocumentBulkMoveResponse(ResponseModel):
+    """Result of moving a selection (or everything) into one collection."""
+
+    moved: int = 0
+    collection_id: uuid.UUID
+    name: str = ""
+    skipped: list[str] = Field(default_factory=list)
 
 
 class DocumentRestoreResponse(ResponseModel):
@@ -173,6 +204,9 @@ class CorpusImportRequest(ApiModel):
 
     version: int = 1
     documents: list[DocumentExportItem] = Field(default_factory=list, max_length=5000)
+    collection_id: uuid.UUID | None = Field(
+        default=None, description="File every imported document into this collection"
+    )
 
 
 class CorpusImportResponse(ResponseModel):
@@ -192,6 +226,9 @@ class EncryptedImportRequest(ApiModel):
 
     passphrase: str = Field(min_length=1, max_length=256)
     envelope: dict[str, Any]
+    collection_id: uuid.UUID | None = Field(
+        default=None, description="File every imported document into this collection"
+    )
 
 
 class DeleteAllRequest(ApiModel):
