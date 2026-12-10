@@ -35,7 +35,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 
@@ -46,11 +46,13 @@ from app.core.sanitize import sanitize_text
 from app.db.database import db_call, session_scope
 from app.models import Collection, Document, DocumentChunk, IngestionJob, IngestionStatus, JobStatus
 from app.services import documents as document_repo
-from app.services.chunking.splitter import BlockChunker
 from app.services.cleaning.html_cleaner import HTMLCleaner
 from app.services.cleaning.text_extractor import TextExtractor
 from app.services.embedding.service import active_vector_space, get_embedding_provider
 from app.services.ingestion import fetcher
+
+if TYPE_CHECKING:  # annotation-only; the runtime import is deferred to _components()
+    from app.services.chunking.splitter import BlockChunker
 
 logger = get_logger(__name__)
 
@@ -66,9 +68,20 @@ def _components() -> tuple[HTMLCleaner, TextExtractor, BlockChunker]:
     Built into locals and published only after *all three* succeed, so a bad
     configuration (e.g. a chunker that raises at construction) can never leave a
     half-populated cache where later calls receive ``None`` components.
+
+    The chunker import is deliberately *inside* this function. `BlockChunker`
+    subclasses ``langchain_text_splitters.TextSplitter``, and importing that
+    package eagerly pulls in sentence-transformers -> torch + transformers +
+    scikit-learn (~7.5 s of imports) even though only the pure-Python splitter
+    part is used. Deferring it keeps that cost out of the app's import path, so
+    booting the API is fast; the first ingestion in a fresh process pays it once,
+    inside a worker thread, and every later save is unaffected. Nothing else in
+    the boot path needs the splitter - only chunking does.
     """
     global _cleaner, _extractor, _chunker
     if _cleaner is None or _extractor is None or _chunker is None:
+        from app.services.chunking.splitter import BlockChunker
+
         cleaner, extractor, chunker = HTMLCleaner(), TextExtractor(), BlockChunker()
         _cleaner, _extractor, _chunker = cleaner, extractor, chunker
     return _cleaner, _extractor, _chunker
