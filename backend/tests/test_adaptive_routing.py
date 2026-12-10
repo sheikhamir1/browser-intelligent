@@ -80,6 +80,57 @@ async def test_greeting_is_answered_directly_without_retrieval(patched):
     assert patched["route"] == []  # the greeting fast-path skips the router call too
 
 
+# --------------------------------------------------------------------------- #
+# Greeting-led small talk (the "hey there hwo are you ?" regression)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "hey there",
+        "hey there how are you ?",
+        "hey there hwo are you ?",  # typo'd "who"/"how" - still an intent, not a query
+        "hi there, what's up?",
+        "hello there",
+        "hi there friend, how's it going?",
+        "good morning all",
+        "heyy there how are u",
+        "ok cool nice",
+        "hi, how are you doing?",
+    ],
+)
+def test_greeting_led_smalltalk_is_direct(message):
+    """Greeting-led small talk must hit the deterministic fast-path (no LLM router)."""
+    assert service._is_direct(message) is True
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "hey, what did I save about docker?",
+        "hello there, what does my README say about X?",
+        "hi, summarise my saved pages on rate limits",
+        "hey, find my notes about indexes",
+        "hello, according to my documents what is HNSW",
+        "good morning, what documents do I have from URLs?",
+    ],
+)
+def test_greeting_with_content_intent_is_not_direct(message):
+    """A greeting that opens a real knowledge question must still reach the router."""
+    assert service._is_direct(message) is False
+
+
+async def test_colloquial_greeting_skips_the_router(patched):
+    # Would retrieve+route if the fast-path missed the phrasing.
+    patched["route_mode"] = "retrieve"
+    answer = await _ask("hey there hwo are you ?")
+    assert answer.retrieval["mode"] == "direct"
+    assert answer.answer == "DIRECT ANSWER"
+    assert patched["retrieve"] == 0
+    assert patched["route"] == []
+
+
 async def test_router_direct_skips_retrieval(patched):
     patched["route_mode"] = "direct"
     answer = await _ask("what is the capital of France?")

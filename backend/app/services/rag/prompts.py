@@ -86,7 +86,7 @@ Decide how to handle the user's latest message and reply with exactly ONE word:
 - retrieve  -> the answer needs facts, quotes or details from the user's SAVED PAGES / notes / documents (e.g. "what did I save about X", "according to my notes...", "summarise my saved pages on Y", "what does the article say about Z").
 - direct    -> general chat, greetings, questions about YOU the assistant (who are you, what can you do, what is in your memory / your knowledge / the database), opinions, coding help, or anything answerable WITHOUT the saved pages.
 - clarify   -> too vague to answer safely (e.g. "status?", "fix it", "tell me about it").
-Rules: one word only, lowercase, no punctuation. Prefer 'direct' for greetings, chit-chat, and any question about the assistant, its memory or its capabilities. Prefer 'retrieve' ONLY when the user clearly wants content from their saved pages."""
+Rules: one word only, lowercase, no punctuation. Prefer 'direct' for greetings, chit-chat, and any question about the assistant, its memory or its capabilities. Prefer 'retrieve' ONLY when the user clearly wants content from their saved pages. A short greeting or small-talk message is 'direct' EVEN IF it has typos (e.g. "hey there hwo are you ?") or mild slang - classify it by intent, never by spelling."""
 
 ROUTER_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -98,9 +98,12 @@ ROUTER_PROMPT = ChatPromptTemplate.from_messages(
 
 #: A normal, non-grounded assistant prompt for "direct" mode: the model answers
 #: from its own knowledge and the conversation, with no saved-page context.
-DIRECT_SYSTEM_PROMPT = """You are a helpful, concise assistant. Answer the user directly and naturally.
+DIRECT_SYSTEM_PROMPT = """You are Browser Intelligence: the user's local-first personal research assistant ("second brain") for their saved pages, and a general chat assistant alongside that.
+Answer directly and naturally, in this voice:
+- If the user greets you or asks who/what you are, reply as Browser Intelligence - a local-first RAG assistant that indexes the pages, notes and files they save so they can ask questions about them, and that also answers general questions. Keep it to 1-2 friendly sentences, then invite the next question.
+- For real general questions (opinions, explanations, coding, writing help), lead with the answer and add detail only if useful.
 Use the conversation history for context. Do not invent citations or claim to have read the user's saved pages.
-Lead with the answer in 1-2 sentences, then add detail only if useful. Markdown is fine. Answer in the same language as the question."""
+Markdown is fine. Answer in the same language as the question."""
 
 DIRECT_TEMPLATE = """{question}"""
 

@@ -419,10 +419,76 @@ _DIRECT_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: Words that can OPEN a purely conversational message ("hey there how are you").
+#: The anchored regex above only tolerates punctuation after the greeting word,
+#: which misses every normal multi-word greeting - so greeting-OPENED messages
+#: are matched structurally (see :func:`_is_greeting_smalltalk`) instead.
+_GREETING_WORDS = frozenset(
+    {"hi", "hii", "hiii", "hey", "heyy", "heyyy", "hello", "helloo", "hiya", "howdy", "greetings", "yo",
+     "sup", "thanks", "thank", "thx", "ty", "ok", "okay", "cool", "nice", "great", "awesome", "bye",
+     "goodbye", "see", "ya", "help", "good"}
+)
+
+#: Tokens that can follow a greeting in pure small talk. Anything outside this
+#: lexeme (or an anagram/fat-finger of one) makes the router decide instead.
+_SMALLTALK_WORDS = frozenset(
+    {"there", "friend", "buddy", "pal", "guys", "all", "everyone", "folks", "again", "how", "hows", "who",
+     "are", "you", "u", "doing", "what", "whats", "up", "going", "hope", "youre", "well", "to", "meet",
+     "see", "team", "it", "is", "its", "do", "nice", "hi", "hello", "hey", "yo", "morning", "afternoon",
+     "evening", "day", "life", "everything", "cool", "great", "thanks", "thank", "so", "much", "very",
+     "good", "sup"}
+)
+
+#: Words that mean the user wants their SAVED PAGES. One of these vetoes the
+#: greeting fast-path outright, so "hey, what did I save about docker?" is still
+#: routed (and retrieved) no matter how the message opens.
+_CONTENT_WORDS = frozenset(
+    {"save", "saved", "saving", "document", "documents", "doc", "docs", "note", "notes", "page", "pages",
+     "file", "files", "library", "knowledge", "base", "summarise", "summarize", "summary", "search",
+     "find", "according", "quote", "cite", "citation", "citations", "article", "articles", "repo",
+     "repository", "readme", "source", "sources", "collection", "collections", "ingest", "ingesting",
+     "processing", "reindex", "embed", "embedded", "chunk", "chunks"}
+)
+
+#: A greeting-led message longer than this is probably a real question that
+#: happens to start politely; hand those to the router (which still classifies).
+_SMALLTALK_MAX_WORDS = 8
+
+
+def _is_greeting_smalltalk(question: str) -> bool:
+    """
+    True for greeting-OPENED small talk: "hey there", "hey there how are you ?",
+    "hi there, what's up?", "good morning all" - including common typos.
+
+    Structure, not vibes: the first word must be a greeting, the message must be
+    short, every later word must be small talk, and no word may ask about the
+    saved pages. That keeps "hey, what did I save about docker?" out (it has
+    content words) and "hey, what does my notes say about indexes?" out (too
+    long / content words), while "hey there hwo are you ?" (an anagram typo of
+    "how/who") still lands on the free, no-retrieval path.
+    """
+    # Apostrophes are removed before tokenising so "what's up" reads as
+    # "whats up" ("what", "s" would poison every contraction tail).
+    words = re.sub(r"[^a-z0-9\s]", " ", (question or "").lower().replace("'", "")).split()
+    if not words or len(words) > _SMALLTALK_MAX_WORDS:
+        return False
+    if words[0] not in _GREETING_WORDS:
+        return False
+    if any(word in _CONTENT_WORDS for word in words):
+        return False
+    return all(word in _SMALLTALK_WORDS or _is_fat_fingered(word) for word in words[1:])
+
+
+def _is_fat_fingered(word: str) -> bool:
+    """An anagram of a small-talk word ("hwo" for "who"/"how", "teh" for "the")."""
+    return any(sorted(word) == sorted(known) for known in _SMALLTALK_WORDS)
+
 
 def _is_direct(question: str) -> bool:
     """True for a greeting / chit-chat / about-the-assistant message (no RAG)."""
-    return bool(_DIRECT_RE.match((question or "").strip()))
+    if _DIRECT_RE.match((question or "").strip()):
+        return True
+    return _is_greeting_smalltalk(question)
 
 
 async def _prepare(
