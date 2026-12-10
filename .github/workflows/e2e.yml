@@ -1,0 +1,65 @@
+name: E2E
+
+# The project's own 13-step E2E runner (scripts/e2e.py, F-DEV-08): an isolated
+# `bi-e2e` compose stack (its own Postgres volume + database, its own Ollama for
+# embeddings), seeded sample corpus, then headless-Chromium flows (library,
+# collection, document drawer, grounded chat answer, Settings cards) and a
+# teardown that always destroys the E2E volumes.
+#
+# Deliberately manual: it builds images, pulls an embedding model and burns LLM
+# tokens, so it must be one click away but never on every push. Trigger it from
+# the Actions tab -> "E2E" -> "Run workflow" (optionally --headed to watch the
+# browser, or extra args such as "--seed 10").
+
+on:
+  workflow_dispatch:
+    inputs:
+      args:
+        description: "Extra arguments passed to scripts/e2e.py (e.g. --headed, --seed 10, --keep-alive)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install E2E tooling (Playwright only)
+        run: pip install -r backend/requirements-e2e.txt
+
+      - name: Install Chromium for Playwright
+        run: python -m playwright install --with-deps chromium
+
+      - name: Verify Docker
+        run: docker version
+
+      - name: Write .env for the E2E stack from repo secrets
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            echo "::error::Missing repository secret GEMINI_API_KEY (Settings -> Secrets and variables -> Actions)."
+            echo "The E2E chat flow answers through the real LLM, so it needs one key."
+            exit 1
+          fi
+          printf 'GEMINI_API_KEY=%s\n' "${GEMINI_API_KEY}" > .env
+          echo "Wrote .env with the key from secrets (file itself is never committed)."
+
+      - name: Run the E2E suite
+        run: python scripts/e2e.py ${{ github.event.inputs.args }}
+
+      - name: Upload the E2E report (screenshots + transcript summary)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: e2e-report/
+          retention-days: 14
+          if-no-files-found: warn

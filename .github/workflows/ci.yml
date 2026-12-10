@@ -68,6 +68,58 @@ jobs:
       - name: Extension checks
         run: node scripts/check_extension.mjs
 
+  env-template-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install PyYAML
+        run: pip install pyyaml
+      - name: Env template checks
+        run: python scripts/check_env_template.py
+
+  ruff:
+    runs-on: ubuntu-latest
+    # Bar: NEW findings only (files changed since the previous push). The repo
+    # still carries ~49 pre-existing findings (unused imports/noqa directives/
+    # trailing newlines) that a full sweep will address; failing every push on
+    # the historical backlog would make this job useless noise.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install ruff
+        run: pip install ruff
+      - name: Ruff on changed Python files
+        run: |
+          base="${{ github.event.before }}"
+          # New branch / force push / first push -> before is empty or all-zeroes.
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+             || ! git rev-parse -q --verify "$base^{commit}" >/dev/null; then
+            base="HEAD^"
+          fi
+          files=$(git diff --name-only "$base" HEAD -- 'backend/**/*.py' 'scripts/**/*.py' | sort -u)
+          if [ -z "$files" ]; then echo "No changed Python files - nothing to lint."; exit 0; fi
+          echo "Changed Python files:"; echo "$files"
+          echo "$files" | xargs ruff check --config backend/pyproject.toml
+
+  docker-build:
+    runs-on: ubuntu-latest
+    # Cold-builds both production images so a Dockerfile regression or a pinned
+    # image drift fails CI instead of the user's next `docker-up.ps1`.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build api image
+        run: docker build -f backend/Dockerfile -t browser-intelligence-api:1.0.0 .
+      - name: Build web image
+        run: docker build -f frontend/Dockerfile.prod -t browser-intelligence-web:1.0.0 .
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

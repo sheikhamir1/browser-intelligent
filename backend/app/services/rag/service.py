@@ -548,7 +548,7 @@ async def _prepare(
             ctx.mode = "meta"
             ctx.outcome = None
             return ctx
-        except Exception:  # noqa: BLE001 - metadata is best-effort, never fatal
+        except Exception:  # metadata is best-effort, never fatal
             logger.exception("corpus-metadata answer failed; falling back to retrieval")
 
     # A whole-corpus overview is still a retrieve job, but it needs breadth and a
