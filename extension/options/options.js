@@ -76,7 +76,7 @@ document.getElementById("test").addEventListener("click", async () => {
     // `base` comes from the *form*, so an unsaved URL can still be tested.
     const result = await chrome.runtime.sendMessage({ type: "TEST_CONNECTION", base: read().apiBase });
     if (!result?.ok) throw new Error(result?.error ?? "The background worker did not answer.");
-    const { health, limits, embeddings, target } = result.result;
+    const { health, limits, embeddings, target, locked } = result.result;
 
     const checks = Object.entries(health.checks ?? {})
       .map(([name, value]) => {
@@ -85,7 +85,11 @@ document.getElementById("test").addEventListener("click", async () => {
       })
       .join("\n");
 
-    report(resultNode, `Reachable at ${target} - ${health.status ?? "unknown"} (v${health.version ?? "?"})`, health.status === "ok" ? "ok" : "error");
+    if (locked) {
+      report(resultNode, `Reachable at ${target}, but the backend is locked - enter the passphrase in App lock below and click Unlock.`, "error");
+    } else {
+      report(resultNode, `Reachable at ${target} - ${health.status ?? "unknown"} (v${health.version ?? "?"})`, health.status === "ok" ? "ok" : "error");
+    }
     detailNode.hidden = false;
     detailNode.textContent = [
       `GET ${target}/api/health`,
@@ -103,15 +107,75 @@ document.getElementById("test").addEventListener("click", async () => {
   }
 });
 
+/**
+ * Populate the default-collection picker from the backend. On any failure
+ * (locked, unreachable) keep only the unfiled option plus - crucially - the
+ * currently saved choice, so saving the form can never silently wipe it.
+ */
+async function loadCollections(settings) {
+  const select = document.querySelector('select[name="defaultCollectionId"]');
+  if (!select) return;
+  const current = settings.defaultCollectionId || "";
+  const unfiledOption = () => {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "No collection (saves stay unfiled)";
+    return opt;
+  };
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "GET_COLLECTIONS" });
+    if (!result?.ok) throw new Error(result?.error ?? "no response");
+    const items = result.result?.collections ?? [];
+    select.replaceChildren(unfiledOption());
+    for (const collection of items) {
+      const opt = document.createElement("option");
+      opt.value = collection.id;
+      opt.textContent = collection.name;
+      select.append(opt);
+    }
+    if (current && !items.some((c) => c.id === current)) {
+      const stale = document.createElement("option");
+      stale.value = current;
+      stale.textContent = "Saved collection (not found - pick another)";
+      select.append(stale);
+    }
+  } catch {
+    select.replaceChildren(unfiledOption());
+    if (current) {
+      const saved = document.createElement("option");
+      saved.value = current;
+      saved.textContent = "Saved collection";
+      select.append(saved);
+    }
+  }
+  select.value = current;
+}
+
+document.getElementById("unlock").addEventListener("click", async () => {
+  const resultNode = document.getElementById("unlock-result");
+  const input = document.getElementById("passphrase");
+  report(resultNode, "Unlocking...", "idle");
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "UNLOCK", passphrase: input.value });
+    if (!result?.ok) throw new Error(result?.error ?? "The background worker did not answer.");
+    input.value = "";
+    report(resultNode, result.result?.hasToken ? "Unlocked - saves will carry the token." : "No app lock on this backend (nothing to unlock).", "ok");
+    await loadCollections(await getSettings());
+  } catch (error) {
+    report(resultNode, error.message, "error");
+  }
+});
+
 document.getElementById("clear-history").addEventListener("click", async () => {
   await clearHistory();
   const remaining = await getHistory();
   report(document.getElementById("history-result"), `Cleared (now ${remaining.length} entries).`, "ok");
 });
 
-getSettings().then((settings) => {
+getSettings().then(async (settings) => {
   fill(settings);
   applyTheme(settings.theme);
+  await loadCollections(settings);
   // Tell the user immediately if the saved base URL is dead, because every other
   // failure mode of this extension looks like a bug in the extension.
   chrome.runtime
@@ -119,7 +183,8 @@ getSettings().then((settings) => {
     .then((result) => {
       if (!result?.ok) return;
       const dot = document.getElementById("test-result");
-      if (result.result.health?.status !== "ok") report(dot, "The saved API URL is not answering. Test it above.", "error");
+      if (result.result.locked) report(dot, "The saved backend is locked - enter the passphrase in App lock above and click Unlock.", "error");
+      else if (result.result.health?.status !== "ok") report(dot, "The saved API URL is not answering. Test it above.", "error");
     })
-    .catch(() => {});
+    .catch(() => report(document.getElementById("test-result"), "The saved API URL is not answering. Test it above.", "error"));
 });

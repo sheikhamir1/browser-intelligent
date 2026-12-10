@@ -4,14 +4,18 @@
  * Importable ES module used by the service worker, the popup and the options page.
  * Two storages on purpose:
  *   - `sync`  : settings, because they should follow the user between machines.
- *   - `local` : the recent-save log, because it can grow and is machine-specific.
+ *   - `local` : the recent-save log and the app-lock token (a secret must never
+ *               sync to the cloud), because they are machine-specific.
  */
 
 export const DEFAULT_SETTINGS = {
-  /** Where the API lives. Change this if the backend runs elsewhere (Docker, LAN). */
-  apiBase: "http://127.0.0.1:8001",
-  /** Frontend origin, so "Open dashboard" works in dev (5173) and in Docker (3000). */
-  dashboardUrl: "http://127.0.0.1:5173",
+  /** Where the API lives. Default is the Docker-published web origin, whose nginx
+   *  proxies /api to the backend - so a stock Docker install works out of the box.
+   *  Native runs: http://localhost:8003 (backend) - see options help text. */
+  apiBase: "http://localhost:3002",
+  /** Frontend origin for "Open dashboard": same Docker web origin by default;
+   *  native Vite dev is http://localhost:5175. */
+  dashboardUrl: "http://localhost:3002",
   /** "html" sends the scraped DOM (best structure, larger payload); "text" sends visible text only. */
   capture: "html",
   /** Client-side cap so a giant SPA never 422s on the server's own limit. */
@@ -28,6 +32,9 @@ export const DEFAULT_SETTINGS = {
   theme: "light",
   /** Hosts that must never be saved (U-EXT-03): comma/newline list, supports *.example.com. */
   neverSaveHosts: "",
+  /** Collection every save is filed into ("" = unfiled). The extension cannot see
+   *  the Library's currently-selected collection, so this is the explicit choice. */
+  defaultCollectionId: "",
 };
 
 const HISTORY_LIMIT = 30;
@@ -41,6 +48,29 @@ export async function getSettings() {
 export async function saveSettings(patch) {
   await chrome.storage.sync.set(patch);
   return getSettings();
+}
+
+/* ------------------------------------------------------------------ app lock */
+
+/** Storage key for the stateless X-App-Lock token (local only - never synced). */
+const TOKEN_KEY = "appLockToken";
+
+/**
+ * The stored app-lock token, or "" when unlocked/not needed. Never throws:
+ * a storage hiccup must not break every API call (the request then simply
+ * goes out without the header, exactly like an unconfigured lock).
+ */
+export async function getAppLockToken() {
+  try {
+    const stored = await chrome.storage.local.get({ [TOKEN_KEY]: "" });
+    return String(stored[TOKEN_KEY] ?? "");
+  } catch {
+    return "";
+  }
+}
+
+export async function setAppLockToken(token) {
+  await chrome.storage.local.set({ [TOKEN_KEY]: token || "" });
 }
 
 /** Recent saves, newest first. Each entry: {jobId, documentId, url, title, status, percent, error, at, kind}. */

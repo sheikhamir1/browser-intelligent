@@ -58,8 +58,7 @@ function setBusy(busy, label = "Working...") {
 }
 
 function renderHeader() {
-  const base = state.settings?.apiBase ?? "";
-  $("open-dashboard").href = state.settings?.dashboardUrl || base.replace(/:\d+$/, ":5173");
+  $("open-dashboard").href = state.settings?.dashboardUrl || "#";
   $("open-options").href = chrome.runtime.getURL("options/options.html");
 }
 
@@ -156,12 +155,12 @@ async function loadActiveTab() {
   state.tab = tab ? { id: tab.id, url: tab.url, title: tab.title } : null;
 
   const all = await chrome.tabs.query({ currentWindow: true });
-  state.saveableTabs = all.filter((candidate) => candidate.id !== tab?.id && /^https?:\/\/|^file:\/\//.test(candidate.url ?? ""));
+  state.saveableTabs = all.filter((candidate) => candidate.id !== tab?.id && /^https?:\/\//.test(candidate.url ?? ""));
 
   // A read-only scrape, so the popup can promise "this is what will be saved".
   // It runs here (not in the worker) because it touches the page, not the API.
   state.preview = null;
-  if (state.tab?.id && /^https?:\/\/|^file:\/\//.test(state.tab.url ?? "")) {
+  if (state.tab?.id && /^https?:\/\//.test(state.tab.url ?? "")) {
     try {
       const injection = await chrome.scripting.executeScript({
         target: { tabId: state.tab.id },
@@ -313,7 +312,9 @@ chrome.runtime.onMessage.addListener((message) => {
         renderHistory();
         if (!state.pending.length && !state.busy) status("All queued saves finished.", "ok");
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!state.busy) status("Could not refresh save status.", "error");
+      });
   }
 });
 

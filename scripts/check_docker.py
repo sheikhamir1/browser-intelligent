@@ -132,7 +132,7 @@ def check_nginx(path: Path, findings: Findings) -> None:
     code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
 
     findings.need(code.count("{") == code.count("}"), "docker/nginx.conf: unbalanced braces")
-    findings.need("listen 3000;" in code, "docker/nginx.conf: expected `listen 3000;` to match the compose port mapping")
+    findings.need("listen 3002;" in code, "docker/nginx.conf: expected `listen 3002;` to match the compose port mapping")
 
     # Variables used in proxy_pass must be set, or nginx fails at request time.
     used = set(re.findall(r"proxy_pass\s+\$([A-Za-z_][\w]*)", code))
@@ -226,8 +226,11 @@ def check_compose(path: Path, findings: Findings) -> None:
                     findings.need(target in known, f"{name}: {service} depends_on unknown service {target}")
 
         # Any URL pointing at another service must name a real service.
+        # Capture the FULL hostname (dots included) so dotted externals such as
+        # host.docker.internal are recognised as external and skipped below,
+        # while bare service names (api, postgres, ...) are validated.
         blob = yaml.safe_dump(spec)
-        for host in set(re.findall(r"https?://([a-z][a-z0-9-]*)(?::\d+)?", blob)):
+        for host in set(re.findall(r"https?://([A-Za-z0-9][A-Za-z0-9.-]*)(?::\d+)?", blob)):
             if host in {"localhost", "127", "0", "example", "www"} or "." in host:
                 continue
             findings.need(host in known, f"{name}: {service} references http://{host} but no such service exists")

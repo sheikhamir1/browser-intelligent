@@ -13,7 +13,7 @@
  *      a save never gets stuck at "queued" because the worker blinked.
  */
 import { api } from "../shared/api.js";
-import { buildTags, getHistory, getSettings, hostOf, isNeverSaveHost, saveSettings, truncate, upsertHistory } from "../shared/defaults.js";
+import { buildTags, getHistory, getSettings, hostOf, isNeverSaveHost, saveSettings, setAppLockToken, truncate, upsertHistory } from "../shared/defaults.js";
 import { extractPage } from "../shared/extract.js";
 
 const POLL_MS = 1_200;
@@ -181,6 +181,9 @@ function toIngestPayload(scraped, { tags, settings, extraMetadata = {} }) {
   };
   if (settings.capture === "text") payload.text = scraped.text;
   else payload.html_content = scraped.html || scraped.text;
+  // The extension cannot see the Library's selected collection, so the user's
+  // explicit default (options) is the filing target; unset means unfiled.
+  if (settings.defaultCollectionId) payload.collection_id = settings.defaultCollectionId;
   return payload;
 }
 
@@ -242,6 +245,7 @@ async function saveNote({ text, title, url, tags = [] }) {
     url: url && /^https?:\/\//.test(url) ? url : undefined,
     tags: buildTags({ manual: tags, defaults: settings.defaultTags, auto: settings.autoTags ? ["selection", hostOf(url || "")] : [] }),
   };
+  if (settings.defaultCollectionId) payload.collection_id = settings.defaultCollectionId;
   const response = await api.saveText(settings.apiBase, payload);
   await trackJob(response.job_id, { url: payload.url, title: payload.title, kind: "note" });
   await upsertHistory({
@@ -273,7 +277,7 @@ async function saveTabs({ tabIds, tags = [] }) {
       continue;
     }
     if (!scrapeFirst) {
-      items.push({ url: tab.url, title: truncate(tab.title, 1000) || undefined, tags: buildTags({ manual: tags, defaults: settings.defaultTags, auto: settings.autoTags ? [hostOf(tab.url), "bulk"] : [] }) });
+      items.push({ url: tab.url, title: truncate(tab.title, 1000) || undefined, tags: buildTags({ manual: tags, defaults: settings.defaultTags, auto: settings.autoTags ? [hostOf(tab.url), "bulk"] : [] }), ...(settings.defaultCollectionId ? { collection_id: settings.defaultCollectionId } : {}) });
       continue;
     }
     try {
@@ -283,7 +287,7 @@ async function saveTabs({ tabIds, tags = [] }) {
         continue;
       }
       const payload = toIngestPayload(scraped, { tags, settings, extraMetadata: { bulk: true } });
-      items.push({ url: payload.url, title: payload.title, html_content: payload.html_content, text: payload.text, tags: payload.tags });
+      items.push({ url: payload.url, title: payload.title, html_content: payload.html_content, text: payload.text, tags: payload.tags, collection_id: payload.collection_id });
     } catch (error) {
       skipped.push({ title: tab.title, reason: String(error?.message ?? error).slice(0, 160) });
     }
@@ -308,7 +312,7 @@ async function saveTabs({ tabIds, tags = [] }) {
 async function saveUrl({ url, tags = [] }) {
   const settings = await getSettings();
   assertSaveable(url, settings);
-  const response = await api.saveUrl(settings.apiBase, { url, tags: buildTags({ manual: tags, defaults: settings.defaultTags, auto: settings.autoTags ? [hostOf(url)] : [] }) });
+  const response = await api.saveUrl(settings.apiBase, { url, tags: buildTags({ manual: tags, defaults: settings.defaultTags, auto: settings.autoTags ? [hostOf(url)] : [] }), ...(settings.defaultCollectionId ? { collection_id: settings.defaultCollectionId } : {}) });
   await trackJob(response.job_id, { url, title: response.title ?? url, kind: "url" });
   await upsertHistory({ jobId: response.job_id, documentId: response.document_id, url, title: response.title ?? url, kind: "url", status: response.status });
   return { documentId: response.document_id, jobId: response.job_id, status: response.status, chunks: response.chunk_count, duplicate: Boolean(response.duplicate_of) };
@@ -318,14 +322,40 @@ async function testConnection({ base }) {
   const settings = await getSettings();
   const target = base || settings.apiBase;
   const health = await api.health(target);
-  const config = await api.config(target).catch(() => null);
+  // /api/health is exempt from the app lock, so surface the lock separately:
+  // config is not exempt, and a 401 app_locked there means "reachable but
+  // locked" - the options page turns that into an unlock prompt.
+  let config = null;
+  let locked = false;
+  try {
+    config = await api.config(target);
+  } catch (error) {
+    locked = error?.code === "app_locked";
+    if (!locked) throw error;
+  }
   return {
     ok: health?.status === "ok",
+    locked,
     target,
     health,
     limits: config?.limits ?? null,
     embeddings: config?.embeddings ?? null,
   };
+}
+
+/** Exchange a passphrase for a token and store it locally (never synced). */
+async function unlock({ passphrase }) {
+  const settings = await getSettings();
+  const result = await api.unlock(settings.apiBase, String(passphrase ?? ""));
+  await setAppLockToken(result?.token || "");
+  return { unlocked: true, hasToken: Boolean(result?.token) };
+}
+
+/** Collection list for the options-page default-collection picker. */
+async function listCollections() {
+  const settings = await getSettings();
+  const data = await api.collections(settings.apiBase);
+  return { collections: Array.isArray(data?.items) ? data.items : [] };
 }
 
 /* ------------------------------------------------------------------ lifecycle */
@@ -341,20 +371,28 @@ function createMenus() {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  createMenus();
-  // Only seed defaults on install; an upgrade must not reset user settings.
-  const existing = await chrome.storage.sync.get(null);
-  if (!existing?.apiBase) await saveSettings({});
-  await loadPending();
-  if (pending.size) startPolling();
-  await updateBadge();
+  try {
+    createMenus();
+    // Only seed defaults on install; an upgrade must not reset user settings.
+    const existing = await chrome.storage.sync.get(null);
+    if (!existing?.apiBase) await saveSettings({});
+    await loadPending();
+    if (pending.size) startPolling();
+    await updateBadge();
+  } catch {
+    // Menus/badge are best-effort at install; never surface as a broken install.
+  }
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  createMenus();
-  await loadPending();
-  if (pending.size) startPolling();
-  await updateBadge();
+  try {
+    createMenus();
+    await loadPending();
+    if (pending.size) startPolling();
+    await updateBadge();
+  } catch {
+    // Same best-effort contract as onInstalled.
+  }
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -401,6 +439,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return await saveTabs(message);
       case "TEST_CONNECTION":
         return await testConnection(message);
+      case "UNLOCK":
+        return await unlock(message);
+      case "GET_COLLECTIONS":
+        return await listCollections();
       case "REFRESH_HISTORY":
         await pollOnce();
         return { history: await getHistory() };
@@ -421,9 +463,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 /** The worker may already be running when the popup opens - adopt any orphan jobs. */
-loadPending().then(() => {
-  if (pending.size) {
-    startPolling();
-    updateBadge();
-  }
-});
+loadPending()
+  .then(() => {
+    if (pending.size) {
+      startPolling();
+      updateBadge();
+    }
+  })
+  .catch(() => {});

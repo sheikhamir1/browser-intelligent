@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Save to Knowledge Base",
   "version": "1.0.0",
-  "minimum_chrome_version": "114",
+  "minimum_chrome_version": "116",
   "description": "Save the current page, a selection, or every readable tab into your local RAG knowledge base, then ask questions with citations.",
   "action": {
     "default_title": "Save to Knowledge Base",

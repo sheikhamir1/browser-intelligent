@@ -22,18 +22,41 @@
           <label class="field">
             <span class="label">API base URL</span>
             <input name="apiBase" type="text" spellcheck="false" required />
-            <span class="help">Must include the port. The backend itself is <em>not</em> proxied, so <code>http://127.0.0.1:8001</code> for a native run and <code>http://localhost:8000</code> when the API is published by docker compose.</span>
+            <span class="help">Must include the port. The default <code>http://localhost:3002</code> is the Docker-published web origin (its nginx proxies <code>/api</code> to the backend), so a stock Docker install works as-is. For a native local run use <code>http://localhost:8003</code>.</span>
           </label>
           <label class="field">
             <span class="label">Dashboard URL</span>
             <input name="dashboardUrl" type="text" spellcheck="false" />
-            <span class="help">Where the popup's "open dashboard" arrow goes (<code>http://127.0.0.1:5173</code> in dev, <code>http://localhost:3000</code> in Docker).</span>
+            <span class="help">Where the popup's "open dashboard" arrow goes: <code>http://localhost:3002</code> in Docker (the default), <code>http://localhost:5175</code> for the native Vite dev server.</span>
+          </label>
+          <label class="field">
+            <span class="label">Default collection for new saves</span>
+            <select name="defaultCollectionId">
+              <option value="">No collection (saves stay unfiled)</option>
+            </select>
+            <span class="help">Every page, note and bulk save is filed into this collection. The extension cannot see which collection is selected in the Library, so this is your explicit choice. You can move documents between collections later in the Library.</span>
           </label>
           <div class="row">
             <button id="test" class="secondary" type="button">Test connection</button>
             <span id="test-result" class="result" role="status" aria-live="polite"></span>
           </div>
           <pre id="test-detail" class="detail" hidden></pre>
+        </fieldset>
+
+        <fieldset>
+          <legend>App lock</legend>
+          <!-- No `name` on the passphrase input: the settings form only persists
+               named fields, so the passphrase itself is never written to
+               (synced) storage. Only the resulting token is kept, locally. -->
+          <label class="field">
+            <span class="label">Passphrase (only if your backend has an app lock)</span>
+            <input id="passphrase" type="password" autocomplete="current-password" />
+            <span class="help">If you set <code>APP_LOCK_PASSPHRASE</code> on the backend, enter it here and click Unlock. The token is stored only on this machine (<code>chrome.storage.local</code>), never synced. Leave this alone if your backend has no lock.</span>
+          </label>
+          <div class="row">
+            <button id="unlock" class="secondary" type="button">Unlock</button>
+            <span id="unlock-result" class="result" role="status" aria-live="polite"></span>
+          </div>
         </fieldset>
 
         <fieldset>

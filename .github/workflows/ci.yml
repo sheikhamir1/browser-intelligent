@@ -46,6 +46,28 @@ jobs:
         working-directory: backend
         run: python -m pytest -q
 
+  docker-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install PyYAML
+        run: pip install pyyaml
+      - name: Docker setup checks
+        run: python scripts/check_docker.py
+
+  extension-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Extension checks
+        run: node scripts/check_extension.mjs
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

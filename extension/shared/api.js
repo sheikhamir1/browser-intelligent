@@ -14,6 +14,8 @@
 
 /** @typedef {{url:string, title?:string, html?:string, text?:string, tags?:string[], metadata?:object}} SavePayload */
 
+import { getAppLockToken } from "./defaults.js";
+
 /** Errors carry a human-readable message plus an optional code the UI can branch on. */
 export class ExtensionApiError extends Error {
   constructor(message, { code = "request_failed", status = 0, detail = null } = {}) {
@@ -27,6 +29,15 @@ export class ExtensionApiError extends Error {
 
 /** Normalise whatever the server sent into a message we can show in a bubble. */
 function describeError(response, body) {
+  // The backend's standard error envelope: {"error": {"code", "message", ...}}.
+  // This is how the app lock (401 app_locked) and other handled errors arrive.
+  const envelope = body?.error;
+  if (envelope && typeof envelope === "object") {
+    return {
+      message: envelope.message || `Request failed with HTTP ${response.status}`,
+      code: envelope.code || (response.status === 401 ? "app_locked" : "api"),
+    };
+  }
   const detail = body?.detail;
   if (Array.isArray(detail)) {
     // FastAPI 422s are a list of {loc, msg}; the field is the useful part.
@@ -40,21 +51,36 @@ function describeError(response, body) {
 }
 
 /**
- * @param {string} base  e.g. "http://127.0.0.1:8001" (no trailing slash)
+ * @param {string} base  e.g. "http://localhost:3002" (no trailing slash)
  * @param {string} path
  * @param {{method?: string, body?: object, timeout?: number}} [options]
  */
 export async function request(base, path, { method = "GET", body, timeout = 30_000 } = {}) {
-  const url = `${String(base || "").replace(/\/+$/, "")}${path}`;
+  const cleanBase = String(base || "").replace(/\/+$/, "");
+  // An empty/invalid base would otherwise resolve *relative* to the extension
+  // origin and fail with a baffling network error. Fail fast and clearly.
+  if (!/^https?:\/\/[^/]+/.test(cleanBase)) {
+    throw new ExtensionApiError("API base URL is not set. Set it in this extension's options (e.g. http://localhost:3002).", {
+      code: "bad_base",
+    });
+  }
+  const url = `${cleanBase}${path}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
+
+  const headers = {};
+  if (body) headers["content-type"] = "application/json";
+  // App lock: stored locally, attached to every call when present. Harmless on
+  // the exempt routes (/api/health, /api/auth/unlock) and required everywhere else.
+  const lockToken = await getAppLockToken();
+  if (lockToken) headers["x-app-lock"] = lockToken;
 
   let response;
   try {
     response = await fetch(url, {
       method,
       signal: controller.signal,
-      headers: body ? { "content-type": "application/json" } : undefined,
+      headers,
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (error) {
@@ -63,7 +89,7 @@ export async function request(base, path, { method = "GET", body, timeout = 30_0
     throw new ExtensionApiError(
       aborted
         ? `The API did not answer within ${Math.round(timeout / 1000)}s. Is the backend still running?`
-        : `Cannot reach ${url}. Start the backend (uvicorn on :8001) or change the API URL in this extension's options.`,
+        : `Cannot reach ${url}. Is the backend running? Check the API base URL in this extension's options.`,
       { code: aborted ? "timeout" : "network" },
     );
   }
@@ -83,7 +109,7 @@ function safeJson(text) {
     return JSON.parse(text);
   } catch {
     // A proxy or login page answering with HTML is a very common local setup bug.
-    throw new ExtensionApiError("The API replied with a non-JSON body. Is the URL pointing at the backend (port 8001) and not the frontend?", {
+    throw new ExtensionApiError("The API replied with a non-JSON body. Is the API base URL pointing at the backend (not the frontend dev server)?", {
       code: "not_json",
     });
   }
@@ -95,6 +121,12 @@ export const api = {
 
   /** Limits we must respect client-side (max_html_chars) plus feature flags. */
   config: (base) => request(base, "/api/config", { timeout: 6_000 }),
+
+  /** Exchange the app-lock passphrase for a token (empty token = no lock set). */
+  unlock: (base, passphrase) => request(base, "/api/auth/unlock", { method: "POST", body: { passphrase }, timeout: 10_000 }),
+
+  /** Collections for the options-page default-collection picker. */
+  collections: (base) => request(base, "/api/collections", { timeout: 10_000 }),
 
   /**
    * Save one page. The backend cleans the HTML, chunks and embeds it, and returns
