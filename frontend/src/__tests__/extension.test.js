@@ -184,8 +184,23 @@ describe("extension helpers", () => {
     // A setting added to the form but not to DEFAULT_SETTINGS reads back as
     // undefined on a fresh install, which is a class of bug worth a cheap test.
     expect(Object.keys(DEFAULT_SETTINGS).sort()).toEqual(
-      ["apiBase", "autoTags", "bulkMode", "capture", "confirmBulk", "dashboardUrl", "defaultTags", "maxHtmlChars", "neverSaveHosts", "theme"].sort(),
+      [
+        "apiBase",
+        "autoTags",
+        "bulkMode",
+        "capture",
+        "confirmBulk",
+        "dashboardUrl",
+        "defaultCollectionId",
+        "defaultTags",
+        "maxHtmlChars",
+        "neverSaveHosts",
+        "theme",
+      ].sort(),
     );
-    expect(DEFAULT_SETTINGS.apiBase).toMatch(/^https?:\/\/127\.0\.0\.1:8001$/);
+    // The shipped default is the Docker-published web origin (its nginx proxies
+    // /api), so a stock Docker install works without touching Options; a native
+    // backend points at :8003 instead (documented in use-extension.md).
+    expect(DEFAULT_SETTINGS.apiBase).toBe("http://localhost:3002");
   });
 });

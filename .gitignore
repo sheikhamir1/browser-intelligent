@@ -61,8 +61,12 @@ check.md
 # Download it From Hugging Face and Put It into Root With this same folder name "reranker_models/" 
 # ms-marco-MiniLM-L12-v2, git clone https://huggingface.co/cross-encoder/ms-marco-MiniLM-L12-v2
 reranker_models/
+# The rotating app.log audit trail (root, tracked empty via .gitkeep)
+/logs/*
+!/logs/.gitkeep
+# Native runs write logs under backend/ as well - ignore those too
+backend/logs/
 # The rotating app.log audit trail
-logs/
 # Vite dep cache when it lands outside frontend/
 .vite/
 # Local pg_dump output
