@@ -9,15 +9,46 @@ Everything runs on your machine. The only network calls are (a) the pages you ch
 (b) an external LLM/embedding API — and both of those are optional. The default local mode runs
 **fully offline on Ollama** (see [Running with no API keys](#running-with-no-api-keys)).
 
-```
-Chrome extension ──POST /api/ingest──▶ FastAPI ──▶ clean (readability+bs4) ──▶ chunk (LangChain splitters)
-         │                                   │                                        │
-         │                                   ▼                                        ▼
-         └── progress polling ◀──── jobs table ◀────────────────────────── embed (Gemini / Ollama bge-m3)
-                                          │                                                                    ▼
-React app ──SSE /api/chat/stream──▶ RAG service: rewrite → hybrid retrieve (vector + tsvector, RRF)
-        ▲                                        → optional cross-encoder rerank → token-budget packing → answer
-        └──────────── [1]-style citations, sources with headings, timings ─────────────────────────────────────┘
+```mermaid
+flowchart LR
+    subgraph clients["Your browser"]
+        EXT["Chrome extension<br/>save page · selection · tabs · URL"]
+        APP["React app<br/>grounded chat · library · source rail"]
+    end
+
+    subgraph server["FastAPI backend"]
+        INGEST["Ingestion pipeline<br/>readability clean → LangChain chunk"]
+        JOBS[("Job queue<br/>live progress + badge")]
+        ROUTER{"Adaptive router<br/>retrieve / direct / clarify"}
+        RETRIEVE["Hybrid retrieval<br/>vector (HNSW) + tsvector, RRF"]
+        RERANK["Cross-encoder rerank<br/>(optional)"]
+    end
+
+    subgraph models["Model providers"]
+        EMB["Embeddings<br/>Gemini · Ollama bge-m3"]
+        LLM["Chat model<br/>Gemini · Ollama · NVIDIA"]
+    end
+
+    DB[("PostgreSQL 17 + pgvector<br/>chunks · HNSW · tsvector GIN")]
+
+    EXT -- "POST /api/ingest" --> INGEST
+    INGEST -- "chunks" --> EMB
+    INGEST -- "vectors + text" --> DB
+    INGEST -- "job id" --> JOBS
+    JOBS -. "progress polling" .-> EXT
+
+    APP -- "POST /api/chat/stream" --> ROUTER
+    ROUTER -- "retrieve" --> RETRIEVE
+    RETRIEVE -- "vector + keyword" --> DB
+    RETRIEVE -- "top-k passages" --> RERANK
+    RERANK -- "numbered context" --> LLM
+    ROUTER -. "direct / clarify" .-> LLM
+    LLM -- "answer + [1] citations + timings" --> APP
+
+    classDef store fill:#f1f5f9,stroke:#475569,stroke-width:1px,color:#0f172a
+    classDef model fill:#f0fdf4,stroke:#15803d,stroke-width:1px,color:#052e16
+    class DB store
+    class EMB,LLM,RERANK model
 ```
 
 | Piece | Stack |
@@ -36,17 +67,18 @@ React app ──SSE /api/chat/stream──▶ RAG service: rewrite → hybrid re
 2. [Run it locally (no Docker)](#run-it-locally-no-docker)
 3. [Run it with Docker Compose](#run-it-with-docker-compose)
 4. [Install the Chrome extension](#install-the-chrome-extension)
-5. [Verify the install in 60 seconds](#verify-the-install-in-60-seconds)
-6. [Running with no API keys](#running-with-no-api-keys)
-7. [Providers: Gemini and local, chosen independently](#providers-gemini-and-local-chosen-independently)
-8. [Tests and quality gates](#tests-and-quality-gates)
-9. [Configuration reference](#configuration-reference)
-10. [HTTP API](#http-api)
-11. [How it works](#how-it-works)
-12. [Backups](#backups)
-13. [Troubleshooting](#troubleshooting)
-14. [Project layout](#project-layout)
-15. [Deviations from the original spec](#deviations-from-the-original-spec)
+5. [Install it as an app (PWA)](#install-it-as-an-app-pwa)
+6. [Verify the install in 60 seconds](#verify-the-install-in-60-seconds)
+7. [Running with no API keys](#running-with-no-api-keys)
+8. [Providers: Gemini and local, chosen independently](#providers-gemini-and-local-chosen-independently)
+9. [Tests and quality gates](#tests-and-quality-gates)
+10. [Configuration reference](#configuration-reference)
+11. [HTTP API](#http-api)
+12. [How it works](#how-it-works)
+13. [Backups](#backups)
+14. [Troubleshooting](#troubleshooting)
+15. [Project layout](#project-layout)
+16. [Deviations from the original spec](#deviations-from-the-original-spec)
 
 ---
 
@@ -54,8 +86,8 @@ React app ──SSE /api/chat/stream──▶ RAG service: rewrite → hybrid re
 
 What this copy actually runs today (verified end-to-end in the browser):
 
-**Runtime.** Postgres in Docker (`bi-postgres`, host port `5434`), the FastAPI backend native on
-`:8001`, Vite dev on `:5173`. Ollama native on `:11434` serves chat (`llama3.2:1b`) and embeddings
+**Runtime.** Postgres in Docker (`bi-postgres`, host port `5436`), the FastAPI backend native on
+`:8003`, Vite dev on `:5175`. Ollama native on `:11434` serves chat (`llama3.2:1b`) and embeddings
 (`bge-m3`, 1024-d); a local cross-encoder (`reranker_models/ms-marco-MiniLM-L12-v2`, weights
 git-ignored — download or convert them yourself) reranks the hybrid shortlist. No external API key
 is configured — nothing leaves the machine.
@@ -157,7 +189,7 @@ Pick **one**:
 <summary><b>Option 1 — just the database in Docker (recommended everywhere, incl. Windows)</b></summary>
 
 ```bash
-docker run -d --name bi-postgres -p 5434:5432 \
+docker run -d --name bi-postgres -p 5436:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=browser_intelligence \
   -v bi-pgdata:/var/lib/postgresql/data \
   --health-cmd "pg_isready -U postgres" --health-interval 5s \
@@ -248,7 +280,7 @@ when Postgres or a key is unavailable.
 
 ```bash
 cd backend && source .venv/bin/activate
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir app
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8003 --reload --reload-dir app
 ```
 
 > **Single worker only (U-ARCH-01).** Run exactly one uvicorn worker (the
@@ -260,8 +292,8 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir 
 > re-queued and resumed on the next start instead of being lost.
 
 ```bash
-curl -s localhost:8001/api/health | python3 -m json.tool   # "status": "ok"
-open http://localhost:8001/docs                             # Swagger UI
+curl -s localhost:8003/api/health | python3 -m json.tool   # "status": "ok"
+open http://localhost:8003/docs                             # Swagger UI
 ```
 
 If that `curl` prints `Expecting value: line 1 column 1`, the API is **not** running (or an `.env`
@@ -282,13 +314,13 @@ Windows PowerShell equivalent (no bash needed):
 
 ```powershell
 $body = @{ url = "https://en.wikipedia.org/wiki/Retrieval-augmented_generation"; tags = @("research") } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/ingest/url -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Post -Uri http://localhost:8003/api/ingest/url -ContentType "application/json" -Body $body
 ```
 
 Check it landed:
 
 ```bash
-curl -s "localhost:8001/api/documents?limit=5" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['total'], [i['title'][:40] for i in d['items']])"
+curl -s "localhost:8003/api/documents?limit=5" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['total'], [i['title'][:40] for i in d['items']])"
 ```
 
 ### 6. Start the frontend
@@ -299,13 +331,13 @@ npm install
 npm run dev
 ```
 
-Open **<http://localhost:5173>**. Ask: *"What chunk overlap does the corpus describe?"* — you should
+Open **<http://localhost:5175>**. Ask: *"What chunk overlap does the corpus describe?"* — you should
 see streamed tokens, a source rail, and `[1]`-style markers that open the exact chunk in a drawer.
 
-No extra configuration is needed: the dev server proxies `/api` → `http://127.0.0.1:8001`
+No extra configuration is needed: the dev server proxies `/api` → `http://127.0.0.1:8003`
 (`VITE_PROXY_TARGET` in `frontend/vite.config.js`). That is why the browser bundle contains no
 backend origin and CORS never comes up in local runs. If you prefer the frontend to call the API
-directly (e.g. from another machine), set `VITE_API_URL=http://<host>:8001` in `frontend/.env` **and**
+directly (e.g. from another machine), set `VITE_API_URL=http://<host>:8003` in `frontend/.env` **and**
 add your origin to `CORS_ORIGINS` in the root `.env`, then restart both servers.
 
 ### 7. One-command version
@@ -326,7 +358,7 @@ Two files, same `.env`, same Postgres volume:
 
 | File | What you get | URL |
 | --- | --- | --- |
-| `docker-compose.yml` | **production (default):** real build, `vite build` output served by nginx which also proxies `/api`; add `--profile dev` for the hot-reload dev services (`api-dev` + Vite `frontend`) on the same database | `http://localhost:3000` (dev profile: `:5174` + API `:8001`) |
+| `docker-compose.yml` | **production (default):** real build, `vite build` output served by nginx which also proxies `/api`; add `--profile dev` for the hot-reload dev services (`api-dev` + Vite `frontend`) on the same database | `http://localhost:3002` (dev profile: `:5176` + API `:8003`) |
 | `docker-compose.e2e.yml` | ephemeral testing stack (F-DEV-08): isolated project/volume/database with a real in-compose Ollama; destroyed with `down -v` | `http://localhost:15174` (API `:18001`) |
 
 ### Development stack
@@ -335,7 +367,7 @@ Two files, same `.env`, same Postgres volume:
 cp .env.example .env            # compose fails with a clear message without it
 docker compose --profile dev up -d --build
 docker compose ps               # wait for api-dev/frontend  ->  healthy
-open http://localhost:5174
+open http://localhost:5176
 ```
 
 What that starts:
@@ -343,8 +375,8 @@ What that starts:
 | Service | Image / build | Host port | Notes |
 | --- | --- | --- | --- |
 | `postgres` | `pgvector/pgvector:pg17` | (not published) | volume `browser-intelligence-pgdata`; `docker/init/01-pgvector.sql` enables the extension on first create |
-| `api` | `backend/Dockerfile` | `8001` (`BACKEND_PORT`) | `--reload`, `./backend/app` mounted, schema auto-init on boot |
-| `frontend` | `frontend/Dockerfile` | `5174` (`FRONTEND_PORT`) | `npm run dev --host`, `./frontend/src` mounted, `/api` proxied to `http://api:8001` |
+| `api` | `backend/Dockerfile` | `8003` (`BACKEND_PORT`) | `--reload`, `./backend/app` mounted, schema auto-init on boot |
+| `frontend` | `frontend/Dockerfile` | `5176` (`FRONTEND_PORT`) | `npm run dev --host`, `./frontend/src` mounted, `/api` proxied to `http://api:8003` |
 
 Day-to-day:
 
@@ -352,7 +384,7 @@ Day-to-day:
 docker compose --profile dev logs -f api-dev frontend       # streaming logs
 docker compose --profile dev exec api-dev python -m pytest -q
 docker compose --profile dev exec api-dev python -m app.db.init_db     # only after model changes
-bash scripts/seed_samples.sh                          # host curl -> published :8001
+bash scripts/seed_samples.sh                          # host curl -> published :8003
 docker compose --profile dev restart api-dev          # nudge (rarely needed: --reload is on)
 docker compose --profile dev down                     # stops dev profile; data survives
 docker compose --profile dev down -v                  # DELETES the indexed documents
@@ -366,19 +398,19 @@ macOS/Windows, `VITE_USE_POLLING=true` is already set in the image — `docker c
 
 ```bash
 docker compose up -d --build
-open http://localhost:3000
-curl -s localhost:3000/api/health | python3 -m json.tool   # same origin, proxied
+open http://localhost:3002
+curl -s localhost:3002/api/health | python3 -m json.tool   # same origin, proxied
 docker compose logs -f web api
 docker compose down
 ```
 
 This is the closest thing to "deployed": `vite build` output in `/usr/share/nginx/html`, no dev
 servers, `LOG_JSON=true`, `ENVIRONMENT=production`, and the API is *not* published — only nginx
-reaches it (`expose: 8001`), so `/api/...` on port 3000 is the single entry point. Point the
-extension's API base at `http://localhost:3000` and it works too, because nginx proxies `/api`
+reaches it (`expose: 8003`), so `/api/...` on port 3002 is the single entry point. Point the
+extension's API base at `http://localhost:3002` and it works too, because nginx proxies `/api`
 with SSE-safe settings (`proxy_buffering off`, 1h read timeout).
 
-To use the API port directly while testing (e.g. the extension against `:8001`), either temporarily
+To use the API port directly while testing (e.g. the extension against `:8003`), either temporarily
 add a `ports:` entry to the `api` service or use the dev file.
 
 ### Local stack with native Ollama (GPU on Windows)
@@ -400,9 +432,9 @@ What it starts:
 
 | Service | Where | URL |
 | --- | --- | --- |
-| `postgres` | Docker | `localhost:5434` (mapped from the container's 5432; never 0.0.0.0) |
-| `api` | Docker | `localhost:8001` |
-| `frontend` | Docker | `localhost:5174` (the native dev server uses 5173) |
+| `postgres` | Docker | `localhost:5436` (mapped from the container's 5432; never 0.0.0.0) |
+| `api` | Docker | `localhost:8003` |
+| `frontend` | Docker | `localhost:5176` (the native dev server uses 5175) |
 | `ollama` | **Native Windows** | `localhost:11434` (full GPU access) |
 
 The API container reaches Ollama via `host.docker.internal:11434` — no port publishing needed.
@@ -478,9 +510,11 @@ No build step, no dependencies — it is loaded straight from disk.
 2. Toggle **Developer mode** (top right).
 3. **Load unpacked** → select the **`extension/`** folder (the one containing `manifest.json`).
 4. Pin the "Save to Knowledge Base" icon (puzzle piece → pin).
-5. Open the popup → the dot next to the title should go **green**: it is hitting
-   `GET /api/health` on `http://127.0.0.1:8001`. If it is red, click the gear icon and use
-   **Test connection**; the exact failure (unreachable / not JSON / timeout) is printed there.
+5. Open the popup → the dot next to the title should go **green**. The factory default
+   points at the Docker web origin `http://localhost:3002` (its nginx proxies `/api` to the
+   backend), and a native backend is `http://localhost:8003` — set either in the gear →
+   Options. If the dot is red, use **Test connection** there; the exact failure
+   (unreachable / not JSON / timeout / **app locked**) is printed.
 6. On any article page: click the popup → **Save this page**. The toolbar badge shows the number of
    jobs still indexing and turns green when the queue drains.
 
@@ -503,8 +537,11 @@ Behaviour worth knowing:
   "Clear save log" in options deletes that log only — never your documents.
 - **Restricted pages** (browser internals, Web Store) cannot be injected into; the popup says so
   instead of failing silently, and "Save by URL" is the way around it.
-- **Settings** (gear icon): API base URL, dashboard URL, capture mode, char cap, default tags,
-  auto-tagging, bulk mode. Stored in `chrome.storage.sync`, so they follow your Chrome profile.
+- **Settings** (gear icon): API base URL, dashboard URL, a **default collection** every save is
+  filed into ("" = unfiled), an **App lock** unlock (passphrase -> a token kept only on this
+  machine, used when the backend runs with `APP_LOCK_PASSPHRASE`), capture mode, char cap, default
+  tags, auto-tagging, bulk mode. Settings live in `chrome.storage.sync`, so they follow your Chrome
+  profile; the full walkthrough (including troubleshooting) is `use-extension.md`.
 - The extension sends *only* URL, title, page text/HTML, byline, site name, language and your tags.
   No cookies, no form contents, and `scripts/check_extension.mjs` keeps the manifest's permissions
   honest (a declared-but-unused permission fails the check).
@@ -517,23 +554,68 @@ node scripts/check_extension.mjs
 
 ---
 
+## Install it as an app (PWA)
+
+The frontend is a proper installable PWA (feature F-UX-16): a web app manifest
+(`public/manifest.webmanifest`, standalone window, 192/512/maskable icons) and a service worker
+(`public/sw.js`) that precaches the app shell. There is no build plugin — both files are plain and
+hand-written.
+
+### Installing
+
+1. Serve a **production build** (the service worker is only registered in production builds; the dev
+   server deliberately never registers it, so hot reload can't fight it):
+   - Docker: `docker compose up -d --build` (or `scripts/docker-up.ps1`) → `http://localhost:3002`
+   - Native: `cd frontend && npm run build && npm run preview` → the printed URL
+2. In Chrome/Edge/Brave, open that URL and click the **install** icon in the address bar
+   (or ⋮ → *Cast, save and share* → *Install page as app* / *Install Browser Intelligence*).
+3. It opens in its own window like a desktop app; the OS can pin it, index it in search, etc.
+
+`http://localhost` is a secure context for every browser, so no HTTPS is needed.
+
+### What works while installed
+
+| Behaviour | Detail |
+|---|---|
+| App shell offline | Opening the installed app with no network shows the cached shell (last version you opened) |
+| Live data | `GET /api/**` calls are **never intercepted** — the Library, retrieval and chat always hit the backend |
+| Streaming | SSE (`/api/chat/stream`) is never intercepted or buffered, so tokens still stream token-by-token |
+| Static assets | Hash-named bundles (`/assets/index-<hash>.js`) are cache-first — a new hash is just a cache miss |
+| Navigations | Network-first with the cached shell as the offline fallback, so new code is picked up on the next open |
+
+### Updating the installed app
+
+1. Re-deploy a new production build (Docker: `docker compose up -d --build`; native:
+   `npm run build && npm run preview`).
+2. **Open the installed PWA.** Navigations are network-first, so the new `index.html` points at the
+   new hashed assets and the next open runs the new code. **No reinstall is needed.**
+3. Reinstall only when the manifest itself changes (name, `start_url`, scope, icons). The worker
+   file is only re-checked on navigation and its contents change only when `CACHE_VERSION` in
+   `public/sw.js` is bumped — do that to force a takeover (it calls `skipWaiting()` +
+   `clients.claim()`, so an already-open window switches without waiting for a reload).
+
+If a PWA ever looks stale: DevTools → **Application** → **Service Workers** → *Update*, then reload
+(or uninstall + reinstall as the last resort).
+
+---
+
 ## Verify the install in 60 seconds
 
 ```bash
 # 1. liveness + what the DB and providers think they are (add /api/providers for the
 #    full provider matrix: reachability, installed Ollama models, re-index state)
-curl -s localhost:8001/api/health | python3 -m json.tool
+curl -s localhost:8003/api/health | python3 -m json.tool
 
 # 2. one round trip: search (no LLM tokens spent)
-curl -s localhost:8001/api/search -H 'content-type: application/json' \
+curl -s localhost:8003/api/search -H 'content-type: application/json' \
   -d '{"query":"chunk overlap","top_k":3,"hybrid":true}' | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['strategy'],d['count'],[h['title'][:34] for h in d['hits']])"
 
 # 3. grounded answer, streamed (Ctrl-C to stop)
-curl -Ns localhost:8001/api/chat/stream -H 'content-type: application/json' \
+curl -Ns localhost:8003/api/chat/stream -H 'content-type: application/json' \
   -d '{"message":"What overlap size does the corpus recommend?","include_sources":true}'
 
 # 4. the dashboard
-open http://localhost:5173      # compose dev; prod build: http://localhost:3000
+open http://localhost:5175      # compose dev; prod build: http://localhost:3002
 ```
 
 Expected: `"status":"ok"` with `checks.database.ok=true` and an embedding dimension of `1024`;
@@ -555,7 +637,7 @@ LLM_PROVIDER=offline           # extractive answers assembled from retrieved chu
 
 ```bash
 cd backend && source .venv/bin/activate
-python -m app.db.init_db && python -m uvicorn app.main:app --port 8001
+python -m app.db.init_db && python -m uvicorn app.main:app --port 8003
 ```
 
 Everything works — ingestion, chunking, hybrid search, citations, streaming, conversations, the
@@ -563,9 +645,9 @@ dashboard, the extension — but "search" is a hashed bag-of-features and answer
 than synthesis. When you later add a real key, **re-index** so the vectors match the new provider:
 
 ```bash
-curl -s localhost:8001/api/documents -G --data-urlencode "limit=200" |
+curl -s localhost:8003/api/documents -G --data-urlencode "limit=200" |
   python3 -c "import json,sys;[print(i['id']) for i in json.load(sys.stdin)['items']]" |
-  xargs -I{} curl -s -X POST localhost:8001/api/documents/{}/reindex
+  xargs -I{} curl -s -X POST localhost:8003/api/documents/{}/reindex
 ```
 
 (In the UI it is **Library → header checkbox to select all → Re-index**; the table selects one page at a
@@ -687,9 +769,9 @@ INI
 # 3. restart the API (Ctrl-C the uvicorn process), then confirm both arms
 #    `make api` does the restart; `make check VENV=...` re-runs every gate
 cd backend && source .venv/bin/activate
-python -m uvicorn app.main:app --port 8001 --reload &
-curl -s localhost:8001/api/providers | python3 -m json.tool
-curl -s localhost:8001/api/health | python3 -c "import json,sys; print(json.load(sys.stdin)['checks'])"
+python -m uvicorn app.main:app --port 8003 --reload &
+curl -s localhost:8003/api/providers | python3 -m json.tool
+curl -s localhost:8003/api/health | python3 -c "import json,sys; print(json.load(sys.stdin)['checks'])"
 ```
 
 `/api/providers` answers with `reachable`, the daemon version, the installed model list
@@ -699,10 +781,10 @@ one command instead of inferred from bad answers.
 Already have an index built with Gemini or `local` vectors? Re-embed it once:
 
 ```bash
-curl -s "localhost:8001/api/documents?limit=200" |
+curl -s "localhost:8003/api/documents?limit=200" |
   python3 -c "import json,sys;[print(i['id']) for i in json.load(sys.stdin)['items']]" |
-  xargs -I{} curl -s -X POST localhost:8001/api/documents/{}/reindex
-curl -s localhost:8001/api/providers | python3 -c "import json,sys; print(json.load(sys.stdin)['corpus'])"  # stale: 0
+  xargs -I{} curl -s -X POST localhost:8003/api/documents/{}/reindex
+curl -s localhost:8003/api/providers | python3 -c "import json,sys; print(json.load(sys.stdin)['corpus'])"  # stale: 0
 ```
 
 ### Run it fully local (Docker)
@@ -736,12 +818,12 @@ models as one-click chips, and the re-index banner).
 
 ```bash
 # Switch only generation to local, keep hosted vectors (rejected if Ollama is down):
-curl -s -X POST "localhost:8001/api/providers?require_ready=true" \
+curl -s -X POST "localhost:8003/api/providers?require_ready=true" \
   -H 'content-type: application/json' \
   -d '{"llm_provider":"ollama","ollama":{"llm_model":"llama3.1:8b"}}' | python3 -m json.tool
 
 # Back to the keyless pair:
-curl -s -X POST localhost:8001/api/providers -H 'content-type: application/json' \
+curl -s -X POST localhost:8003/api/providers -H 'content-type: application/json' \
   -d '{"llm_provider":"offline","embedding_provider":"local"}'
 ```
 
@@ -883,15 +965,15 @@ MAX_HTML_CHARS=2000000  URL_FETCH_TIMEOUT_SECONDS=25  URL_FETCH_MAX_BYTES=800000
 ALLOW_PRIVATE_URLS=false        # true => /api/ingest/url may fetch localhost (SSRF guard off)
 
 # Server
-BACKEND_HOST=0.0.0.0  BACKEND_PORT=8001  FRONTEND_PORT=5173
+BACKEND_HOST=0.0.0.0  BACKEND_PORT=8003  FRONTEND_PORT=5175
 ENVIRONMENT=development  LOG_LEVEL=INFO  LOG_JSON=false  ENABLE_API_DOCS=true
-CORS_ORIGINS=http://localhost:5173,http://localhost:4173,http://localhost:3000
+CORS_ORIGINS=http://localhost:5175,http://localhost:4173,http://localhost:3002
 CORS_ALLOW_CHROME_EXTENSIONS=true    # allows chrome-extension:// origins (the extension itself needs none)
 SSE_HEARTBEAT_SECONDS=15              # keep-alive comments so proxies do not cut idle streams
 
 # Frontend (read by Vite from frontend/.env; empty = same-origin + dev proxy)
 VITE_API_URL=
-VITE_PROXY_TARGET=http://127.0.0.1:8001
+VITE_PROXY_TARGET=http://127.0.0.1:8003
 ```
 
 `GET /api/config` returns the live values (secrets masked) under `llm`, `embeddings`, `chunking`,
@@ -902,7 +984,7 @@ sliders in the UI are bounded by what your server actually allows instead of har
 
 ## HTTP API
 
-OpenAPI: <http://localhost:8001/openapi.json> · Swagger: </docs> (only when `ENABLE_API_DOCS=true`).
+OpenAPI: <http://localhost:8003/openapi.json> · Swagger: </docs> (only when `ENABLE_API_DOCS=true`).
 `npm run check:api` diffs every path the frontend calls against these routes, so the table below
 cannot rot quietly.
 
@@ -1035,7 +1117,7 @@ RESTORE=yes ./scripts/restore.sh <dump>         # non-interactive
 Notes that matter when you actually need it:
 
 - Both scripts run `pg_dump` / `pg_restore` **inside the container**, so the tool versions always
-  match the server and no credentials live in a script. A native `pg_dump -p 5434 -Fc ...` from the
+  match the server and no credentials live in a script. A native `pg_dump -p 5436 -Fc ...` from the
   host works too if you have the client tools installed.
 - A restore verifies itself by counting rows afterwards and prints the rollback command if the
   database does not read back cleanly. `pg_restore` exiting non-zero with a healthy count means only
@@ -1051,9 +1133,9 @@ Notes that matter when you actually need it:
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Popup/Settings show **"Cannot reach the API on this origin"** or a 502 with *"Dev proxy cannot reach the backend"* | backend not running, or `VITE_PROXY_TARGET` pointing at a dead port | `curl -s localhost:8001/api/health/live`; start `make api` / `docker compose up -d api` |
-| `curl: ... Expecting value: line 1 column 1` | you hit the *frontend* port (it returns HTML) or the server is down | use `:8001` for the API; in the prod stack use `:3000/api/...` |
-| Browser console: **CORS** error | `VITE_API_URL` is set to an absolute origin not listed in `CORS_ORIGINS` | leave `VITE_API_URL` empty (proxy mode), or add `http://localhost:5173` to `CORS_ORIGINS` and restart uvicorn |
+| Popup/Settings show **"Cannot reach the API on this origin"** or a 502 with *"Dev proxy cannot reach the backend"* | backend not running, or `VITE_PROXY_TARGET` pointing at a dead port | `curl -s localhost:8003/api/health/live`; start `make api` / `docker compose up -d api` |
+| `curl: ... Expecting value: line 1 column 1` | you hit the *frontend* port (it returns HTML) or the server is down | use `:8003` for the API; in the prod stack use `:3002/api/...` |
+| Browser console: **CORS** error | `VITE_API_URL` is set to an absolute origin not listed in `CORS_ORIGINS` | leave `VITE_API_URL` empty (proxy mode), or add `http://localhost:5175` to `CORS_ORIGINS` and restart uvicorn |
 | `type "vector" does not exist` | pgvector missing from that database | `CREATE EXTENSION vector` (or `python -m app.db.init_db`); confirm you are not pointed at a plain `postgres:17` image |
 | `could not connect to server ... localhost:5432` while inside a container | `localhost` inside a container is the container | use `POSTGRES_HOST=postgres` (the compose files already override this for you) |
 | Health says `checks.embeddings.ok=false: 429` | Gemini free-tier rate limit during a big ingest | raise `EMBEDDING_MIN_DELAY_SECONDS`, lower `EMBEDDING_BATCH_SIZE`/`EMBEDDING_MAX_CONCURRENCY`; the re-embed job is retry-safe (already-embedded chunks are skipped) |
@@ -1069,7 +1151,7 @@ Notes that matter when you actually need it:
 | "This page cannot be read by an extension" | browser/store pages, PDFs | use the popup's **Save by URL** field (server-side fetch), or set `ALLOW_PRIVATE_URLS=true` for internal tools |
 | A save sits at *queued* | job never got picked up (worker restart, or DB `lock_timeout`) | badge/`docker compose logs api`; `GET /api/ingest/status/{job_id}` shows `error_message`; the popup's Refresh re-adopts it |
 | HMR does nothing in Docker on macOS/Windows | inotify events lost across the virtiofs mount | already handled by `VITE_USE_POLLING=true`; if you removed it, `docker compose restart frontend` |
-| `port is already allocated` / `Address already in use` | something else on 8001/5173/5432 | `BACKEND_PORT=8010 docker compose up`, or `lsof -nPaiTCP:8001 \| head` (Windows: `netstat -ano \| findstr :8001`) |
+| `port is already allocated` / `Address already in use` | something else on 8003/5175/5432 | `BACKEND_PORT=8010 docker compose up`, or `lsof -nPaiTCP:8003 \| head` (Windows: `netstat -ano \| findstr :8003`) |
 | `docker compose up` says `no such file or directory: .env` | you skipped the copy | `cp .env.example .env` |
 | Empty dashboard after `down -v` | that flag deletes the volume — the data is gone, by design | re-run `bash scripts/seed_samples.sh`; use plain `down` to keep data |
 | Frontend build too large / slow first load | dev-only tooling got built in | `npm run build` output is chunked (`react`, `ui`, `markdown`, app) — check `npm run build` output; `sourcemap:true` is intentional |
@@ -1150,7 +1232,7 @@ that caused it.
 ├── docker/
 │   ├── nginx.conf                   SPA fallback + SSE-safe /api proxy (resolver + 1h timeouts)
 │   └── init/01-pgvector.sql         CREATE EXTENSION on first volume creation
-├── docker-compose.yml               production: postgres + api + web(nginx :3000, single origin); --profile dev adds api-dev + frontend(vite :5174)
+├── docker-compose.yml               production: postgres + api + web(nginx :3002, single origin); --profile dev adds api-dev + frontend(vite :5176)
 ├── docker-compose.e2e.yml           ephemeral testing: isolated project/volume/db + in-compose Ollama (real inference, mock data only)
 ├── scripts/
 │   ├── seed_samples.sh              real pages through the full pipeline
