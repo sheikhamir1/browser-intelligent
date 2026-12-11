@@ -452,7 +452,7 @@ class TestChunkScope:
         monkeypatch.setattr(rag_service.chains, "route_query", fail_route)
         monkeypatch.setattr(rag_service, "retrieve", fake_retrieve)
 
-        ctx = await rag_service._prepare("hello", None, None, ["c33"], None, True)
+        ctx = await rag_service._prepare("hello", None, None, ["c33"], None, None, True)
 
         assert captured["chunk_ids"] == ["c33"]
         assert captured["document_ids"] is None

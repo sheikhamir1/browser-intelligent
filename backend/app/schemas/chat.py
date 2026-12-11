@@ -55,6 +55,13 @@ class ChatRequest(ApiModel):
     document_ids: list[uuid.UUID] | None = Field(
         default=None, max_length=200, description="Restrict retrieval to these documents"
     )
+    #: Collection scope: restrict retrieval to the documents filed into these
+    #: collections (the Library's filing target, one level above documents).
+    #: Intersected with ``document_ids`` when both are sent; ``chunk_ids`` still
+    #: wins over both, because picking exact passages is the most specific scope.
+    collection_ids: list[uuid.UUID] | None = Field(
+        default=None, max_length=200, description="Restrict retrieval to these collections"
+    )
     #: Exact passages the user picked in the retrieval lab. When present these are
     #: the *whole* context: ranking, the similarity floor and reranking are skipped,
     #: so the model sees only what was selected (and in that order). More specific

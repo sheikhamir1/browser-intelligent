@@ -57,6 +57,7 @@ async def chat(payload: ChatRequest) -> ChatResponse:
         payload.message,
         conversation_id=str(payload.conversation_id) if payload.conversation_id else None,
         document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
+        collection_ids=[str(c) for c in payload.collection_ids] if payload.collection_ids else None,
         chunk_ids=[str(c) for c in payload.chunk_ids] if payload.chunk_ids else None,
         retrieval_overrides=payload.retrieval.model_dump(exclude_none=True) if payload.retrieval else None,
         model=payload.model,
@@ -97,6 +98,7 @@ async def chat_stream(payload: ChatRequest, request: Request) -> StreamingRespon
             model=payload.model,
             provider=payload.provider,
             document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
+        collection_ids=[str(c) for c in payload.collection_ids] if payload.collection_ids else None,
             chunk_ids=[str(c) for c in payload.chunk_ids] if payload.chunk_ids else None,
             retrieval_overrides=payload.retrieval.model_dump(exclude_none=True)
             if payload.retrieval
@@ -236,6 +238,7 @@ async def chat_preview(payload: ChatRequest, session: SessionDep) -> JSONRespons
         if payload.retrieval and payload.retrieval.rerank is not None
         else None,
         document_ids=[str(d) for d in payload.document_ids] if payload.document_ids else None,
+        collection_ids=[str(c) for c in payload.collection_ids] if payload.collection_ids else None,
         chunk_ids=[str(c) for c in payload.chunk_ids] if payload.chunk_ids else None,
     )
     return JSONResponse(

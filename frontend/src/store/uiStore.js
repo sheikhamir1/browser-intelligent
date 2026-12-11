@@ -134,11 +134,20 @@ export const useDrawerStore = create((set) => ({
  * Chat (where it is consumed). Kept out of the URL because a 40-document scope
  * makes an unreadable link, and out of the settings store because it is not a
  * preference - it is the state of a question in progress.
+ *
+ * Collection scope is the same idea one level up: instead of naming documents,
+ * name the collections they are filed into ("ask only my RAG-notes"). It is
+ * independent of the document scope (the backend intersects the two), and chunk
+ * scope still outranks both, because picking exact passages is the most
+ * specific thing a user can do.
  */
 export const useScopeStore = create((set, get) => ({
   /** Document-level scope: the Library's "Ask these documents". */
   ids: [],
   titles: {},
+  /** Collection-level scope: collection_ids sent to retrieval. */
+  collectionIds: [],
+  collectionNames: {}, // collection_id -> name (for the chips/summary)
   /**
    * Chunk-level scope: passages picked in the retrieval lab. When non-empty this
    * is the *whole* context handed to the model (the backend fetches exactly these
@@ -163,11 +172,33 @@ export const useScopeStore = create((set, get) => ({
       chunkLabels: {},
     });
   },
+  /** Toggle one collection in/out of the retrieval scope. */
+  toggleCollection: (id, name) => {
+    const has = get().collectionIds.includes(id);
+    set({
+      collectionIds: has
+        ? get().collectionIds.filter((value) => value !== id)
+        : [...get().collectionIds, id],
+      collectionNames: { ...get().collectionNames, [id]: name ?? id },
+      chunkIds: [],
+      chunkLabels: {},
+    });
+  },
+  /** Replace the whole collection scope (select all / clear all). */
+  setCollectionScope: (ids, names = {}) =>
+    set({
+      collectionIds: Array.from(new Set(ids)),
+      collectionNames: { ...get().collectionNames, ...names },
+      chunkIds: [],
+      chunkLabels: {},
+    }),
   /** Replace the chunk scope; `chunks` is `[{ id, title, chunkIndex }]`. */
   setChunkScope: (chunks) =>
     set({
       ids: [],
       titles: {},
+      collectionIds: [],
+      collectionNames: {},
       chunkIds: Array.from(new Set(chunks.map((chunk) => chunk.id))),
       chunkLabels: Object.fromEntries(
         chunks.map((chunk) => [chunk.id, { title: chunk.title, chunkIndex: chunk.chunkIndex }]),
@@ -178,6 +209,8 @@ export const useScopeStore = create((set, get) => ({
     set({
       ids: [],
       titles: {},
+      collectionIds: [],
+      collectionNames: {},
       chunkIds: has
         ? get().chunkIds.filter((value) => value !== chunk.id)
         : [...get().chunkIds, chunk.id],
@@ -188,7 +221,16 @@ export const useScopeStore = create((set, get) => ({
     });
   },
   clearChunks: () => set({ chunkIds: [], chunkLabels: {} }),
-  clear: () => set({ ids: [], titles: {}, chunkIds: [], chunkLabels: {} }),
+  clearCollections: () => set({ collectionIds: [], collectionNames: {} }),
+  clear: () =>
+    set({
+      ids: [],
+      titles: {},
+      collectionIds: [],
+      collectionNames: {},
+      chunkIds: [],
+      chunkLabels: {},
+    }),
 }));
 
 export const useIngestStore = create((set) => ({

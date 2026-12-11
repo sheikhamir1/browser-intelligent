@@ -45,6 +45,7 @@ async def search(payload: SearchRequest) -> dict[str, Any]:
         use_reranking=settings.enable_reranking if payload.rerank is None else payload.rerank,
         min_similarity=payload.min_similarity,
         document_ids=[str(d) for d in payload.documents] if payload.documents else None,
+        collection_ids=[str(c) for c in payload.collections] if payload.collections else None,
     )
     return {
         "query": query,

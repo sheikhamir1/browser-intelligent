@@ -254,6 +254,9 @@ class SearchRequest(ApiModel):
     query: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=6, ge=1, le=50)
     documents: list[uuid.UUID] | None = Field(default=None, max_length=200)
+    collections: list[uuid.UUID] | None = Field(
+        default=None, max_length=200, description="Restrict retrieval to these collections"
+    )
     hybrid: bool | None = None
     rerank: bool | None = None
     hyde: bool | None = Field(default=None, description="Embed a hypothetical answer passage instead of the query (HyDE)")

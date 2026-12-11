@@ -54,12 +54,14 @@ export function normaliseMessage(row) {
  * @param {object} options
  * @param {string|null} options.conversationId  `null` = scratch chat (no thread yet).
  * @param {string[]} [options.documentIds]      Restrict retrieval (scoped question).
+ * @param {string[]} [options.collectionIds]    Restrict retrieval to these collections.
  * @param {string[]} [options.chunkIds]         Use exactly these chunks (skips ranking).
  * @param {(id: string) => void} [options.onConversationCreated]
  */
 export function useChatStream({
   conversationId = null,
   documentIds = [],
+  collectionIds = [],
   chunkIds = [],
   onConversationCreated,
 } = {}) {
@@ -278,13 +280,16 @@ export function useChatStream({
       const body = {
         message: text,
         ...(threadId ? { conversation_id: threadId } : {}),
-        // Chunk scope is more specific than document scope and the two are
-        // mutually exclusive; send only one so the backend never has to guess.
+        // Chunk scope is more specific than document/collection scope: send only
+        // it so the backend never has to guess. Document and collection scope are
+        // both sent - the backend intersects them (a document scope inside a
+        // collection scope is the normal "ask about these docs in this folder").
         ...(chunkIds.length
           ? { chunk_ids: chunkIds }
-          : documentIds.length
-            ? { document_ids: documentIds }
-            : {}),
+          : {
+              ...(documentIds.length ? { document_ids: documentIds } : {}),
+              ...(collectionIds.length ? { collection_ids: collectionIds } : {}),
+            }),
         ...(retrieval ? { retrieval } : {}),
         // The engine + model picked in Settings, sent per request so switching is a
         // client-side choice: no backend restart, no .env edit. Omitted = server default.
@@ -387,7 +392,7 @@ export function useChatStream({
         );
       }
     },
-    [chunkIds, commit, conversationId, documentIds, model, provider, onConversationCreated, retrieval, streaming],
+    [chunkIds, collectionIds, commit, conversationId, documentIds, model, provider, onConversationCreated, retrieval, streaming],
   );
 
   /** Stop streaming; keep what arrived. */

@@ -130,9 +130,12 @@ _WHERE_BASE = """
 _TSQUERY_FUNC = "websearch_to_tsquery"
 
 
-def _doc_filter(documents: Sequence[str] | None) -> tuple[str, dict[str, Any]]:
+def _doc_filter(
+    documents: Sequence[str] | None,
+    collections: Sequence[str] | None = None,
+) -> tuple[str, dict[str, Any]]:
     """
-    Optional "search only inside these documents" restriction.
+    Optional "search only inside these documents / collections" restriction.
 
     Two details that are easy to get wrong and both were:
 
@@ -143,20 +146,44 @@ def _doc_filter(documents: Sequence[str] | None) -> tuple[str, dict[str, Any]]:
     * the array must be real UUIDs, not strings: ``uuid[] = text[]`` has no
       operator class, so passing strings fails at execution time rather than
       compile time.
+
+    ``collections`` is the collection scope: the same "restrict what retrieval
+    may see" idea one level up, so a question can be asked of a named slice of
+    the corpus ("only my Browser-Intelligence-notes") instead of all of it. The
+    membership test is a subquery on the join table rather than a JOIN, because
+    a JOIN duplicates rows for a document in several selected collections and
+    would corrupt the LIMIT/rank arithmetic in the arms below. A malformed id
+    narrows nothing, so it is skipped and the filter stays honest.
     """
-    if not documents:
+    if not documents and not collections:
         return "", {}
     import uuid as _uuid
 
-    ids: list[_uuid.UUID] = []
-    for value in documents:
-        try:
-            ids.append(value if isinstance(value, _uuid.UUID) else _uuid.UUID(str(value)))
-        except (ValueError, AttributeError, TypeError):
-            continue  # a malformed id narrows nothing; skipping keeps the filter honest
-    if not ids:
+    def _uuids(values: Sequence[str]) -> list[_uuid.UUID]:
+        out: list[_uuid.UUID] = []
+        for value in values or []:
+            try:
+                out.append(value if isinstance(value, _uuid.UUID) else _uuid.UUID(str(value)))
+            except (ValueError, AttributeError, TypeError):
+                continue
+        return out
+
+    doc_ids = _uuids(documents or [])
+    col_ids = _uuids(collections or [])
+    clauses: list[str] = []
+    params: dict[str, Any] = {}
+    if doc_ids:
+        clauses.append("c.document_id = ANY(CAST(:doc_ids AS uuid[]))")
+        params["doc_ids"] = doc_ids
+    if col_ids:
+        clauses.append(
+            "c.document_id IN (SELECT dc.document_id FROM document_collections dc "
+            "WHERE dc.collection_id = ANY(CAST(:col_ids AS uuid[])))"
+        )
+        params["col_ids"] = col_ids
+    if not clauses:
         return "", {}
-    return " AND c.document_id = ANY(CAST(:doc_ids AS uuid[]))", {"doc_ids": ids}
+    return " AND " + " AND ".join(clauses), params
 
 
 def vector_search(
@@ -165,6 +192,7 @@ def vector_search(
     *,
     k: int,
     documents: Sequence[str] | None = None,
+    collections: Sequence[str] | None = None,
     statuses: Sequence[str] = SEARCHABLE_STATUSES,
 ) -> list[RetrievedChunk]:
     """
@@ -173,7 +201,7 @@ def vector_search(
     ``SET LOCAL hnsw.ef_search`` widens the beam for this transaction only, so we
     get high recall on the candidate pool without a global latency hit.
     """
-    extra, params = _doc_filter(documents)
+    extra, params = _doc_filter(documents, collections)
     sql = text(
         f"""
         WITH candidates AS (
@@ -272,6 +300,7 @@ def keyword_search(
     *,
     k: int,
     documents: Sequence[str] | None = None,
+    collections: Sequence[str] | None = None,
     statuses: Sequence[str] = SEARCHABLE_STATUSES,
 ) -> list[RetrievedChunk]:
     """
@@ -292,11 +321,21 @@ def keyword_search(
     if not cleaned or not _has_searchable_token(cleaned):
         return []
 
-    hits = _fts_query(engine, cleaned, k=k, documents=documents, statuses=statuses, mode="websearch")
+    hits = _fts_query(
+        engine, cleaned, k=k, documents=documents, collections=collections, statuses=statuses, mode="websearch"
+    )
     if not hits:
         relaxed = _or_tsquery(cleaned)
         if relaxed and relaxed != cleaned:
-            hits = _fts_query(engine, relaxed, k=k, documents=documents, statuses=statuses, mode="or")
+            hits = _fts_query(
+                engine,
+                relaxed,
+                k=k,
+                documents=documents,
+                collections=collections,
+                statuses=statuses,
+                mode="or",
+            )
     return hits
 
 
@@ -307,10 +346,11 @@ def _fts_query(
     k: int,
     documents: Sequence[str] | None,
     statuses: Sequence[str],
-    mode: str,
+    collections: Sequence[str] | None = None,
+    mode: str = "websearch",
 ) -> list[RetrievedChunk]:
     """Run one tsvector search. ``mode`` picks the parser function only."""
-    extra, params = _doc_filter(documents)
+    extra, params = _doc_filter(documents, collections)
     func = "websearch_to_tsquery" if mode == "websearch" else "to_tsquery"
     # Same :query bind used for ranking and filtering, so Postgres can satisfy the
     # predicate from the GIN index on search_vector in a single pass.

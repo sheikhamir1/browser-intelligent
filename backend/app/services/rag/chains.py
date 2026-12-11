@@ -23,6 +23,7 @@ import re
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Literal
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import Runnable, RunnableLambda
@@ -44,6 +45,42 @@ def _clean(text: str) -> str:
     cleaned = (text or "").strip()
     cleaned = re.sub(r"^(?:Here(?:'s| is)|Answer:|Response:)\s*", "", cleaned, flags=re.I)
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
+def _refusal_box() -> dict[str, str | None]:
+    """
+    A one-slot holder for a provider-side refusal, filled by a callback.
+
+    Guardrailed models (NVIDIA's nemotron family among them) can answer a
+    grounded question with an *empty* completion and a ``refusal`` note instead of
+    text: sources are cited, zero tokens stream, and the UI used to hang on a
+    silent "writing answer…" bubble. A callback is the LangChain-native way to see
+    that note without a per-token wrapper (which would add a thread hop per delta).
+    """
+    box: dict[str, str | None] = {"refusal": None, "handler": None}
+
+    class _RefusalSpy(BaseCallbackHandler):
+        def on_chat_model_end(self, outputs: Any, **_kwargs: Any) -> None:
+            if box["refusal"] is not None:
+                return
+            try:
+                for generation_group in getattr(outputs, "generations", None) or []:
+                    for generation in generation_group or []:
+                        message = getattr(generation, "message", None)
+                        note = (getattr(message, "additional_kwargs", None) or {}).get("refusal")
+                        if note:
+                            box["refusal"] = str(note)[:300]
+                            return
+            except Exception:  # noqa: BLE001 - observation only, never fatal
+                return
+
+    box["handler"] = _RefusalSpy()
+    return box
+
+
+def _spy_refusal(chat: BaseChatModel, refuse: dict[str, str | None]) -> BaseChatModel:
+    """Bind the refusal callback to this model instance (once per call)."""
+    return chat.with_config(callbacks=[refuse["handler"]])
 
 
 def _strip_leading_filler(piece: str) -> str:
@@ -122,9 +159,11 @@ def build_streaming_answer_chain(
     *,
     model: BaseChatModel | None = None,
     with_history: bool = True,
-) -> Runnable[dict[str, Any], str]:
+) -> tuple[Runnable[dict[str, Any], str], dict[str, str | None]]:
     """Same chain, but token-wise: ``async for piece in chain.ainvoke``."""
     chat = model or get_chat_model(streaming=True)
+    refuse = _refusal_box()
+    chat = _spy_refusal(chat, refuse)
     prompt = prompts.ANSWER_PROMPT
 
     def _prepare(payload: dict[str, Any]) -> dict[str, Any]:
@@ -135,7 +174,7 @@ def build_streaming_answer_chain(
             "question": payload.get("question") or "",
         }
 
-    return _prepare | prompt | chat | StrOutputParser()
+    return _prepare | prompt | chat | StrOutputParser(), refuse
 
 
 def build_condense_chain(model: BaseChatModel | None = None) -> Runnable[dict[str, Any], str]:
@@ -193,26 +232,34 @@ def build_router_chain(model: BaseChatModel | None = None) -> Runnable[dict[str,
     return prompts.ROUTER_PROMPT | chat
 
 
-def _build_direct_chain(*, model: BaseChatModel | None, streaming: bool) -> Runnable[dict[str, Any], str]:
+def _build_direct_chain(
+    *, model: BaseChatModel | None, streaming: bool
+) -> tuple[Runnable[dict[str, Any], str], dict[str, str | None]]:
     chat = model or get_chat_model(streaming=streaming)
     prompt = prompts.DIRECT_PROMPT
+    refuse = _refusal_box()
+    chat = _spy_refusal(chat, refuse)
 
     def _prepare(payload: dict[str, Any]) -> dict[str, Any]:
         return {
             "system_prompt": (payload.get("system_prompt") or prompts.DIRECT_SYSTEM_PROMPT).strip(),
+            # History rides along when the caller supplied it; the direct prompt
+            # renders it as context (an empty list is simply not rendered).
             "history": list(payload.get("history") or []),
             "question": payload.get("question") or "",
         }
 
-    return _prepare | prompt | chat | StrOutputParser() | RunnableLambda(_clean)
+    return _prepare | prompt | chat | StrOutputParser() | RunnableLambda(_clean), refuse
 
 
-def build_direct_chain(model: BaseChatModel | None = None) -> Runnable[dict[str, Any], str]:
+def build_direct_chain(model: BaseChatModel | None = None) -> tuple[Runnable[dict[str, Any], str], dict[str, str | None]]:
     """Non-grounded chat answer (no retrieval, no citations)."""
     return _build_direct_chain(model=model, streaming=False)
 
 
-def build_streaming_direct_chain(model: BaseChatModel | None = None) -> Runnable[dict[str, Any], str]:
+def build_streaming_direct_chain(
+    model: BaseChatModel | None = None,
+) -> tuple[Runnable[dict[str, Any], str], dict[str, str | None]]:
     """Direct answer, token-wise."""
     return _build_direct_chain(model=model, streaming=True)
 
@@ -309,7 +356,7 @@ async def answer_question(
     return answer, latency
 
 
-async def stream_answer(
+def stream_answer(
     *,
     question: str,
     context: str,
@@ -318,18 +365,25 @@ async def stream_answer(
     source_count: int = 0,
     model: BaseChatModel | None = None,
     model_settings: dict[str, Any] | None = None,
-) -> AsyncIterator[Any]:
+) -> tuple[AsyncIterator[Any], dict[str, str | None]]:
     """
-    Yield answer fragments as they arrive (str pieces; dicts are retry notices).
+    Answer fragments as they arrive, plus the refusal box for this call.
 
+    Returns ``(iterator, refuse)``: the caller iterates the pieces (str pieces;
+    dicts are retry notices) and reads ``refuse["refusal"]`` once the stream ends
+    to explain an *empty* completion (a guardrailed model declining to answer).
     Citations are *not* rewritten mid-stream (that would flicker); the caller
     normalises the concatenated text once at the end and the UI re-renders.
     """
     if source_count == 0:
-        yield prompts.NO_CONTEXT_ANSWER
-        return
+
+        async def _no_context() -> AsyncIterator[Any]:
+            yield prompts.NO_CONTEXT_ANSWER
+
+        return _no_context(), {"refusal": None}
+
     chat = model or get_chat_model(streaming=True, **(model_settings or {}))
-    chain = build_streaming_answer_chain(model=chat, with_history=bool(history))
+    chain, refuse = build_streaming_answer_chain(model=chat, with_history=bool(history))
     payload = {
         "question": question,
         "context": context,
@@ -349,8 +403,11 @@ async def stream_answer(
             if piece:
                 yield piece
 
-    async for item in _stream_with_retry(_pieces, what="chat generation"):
-        yield item
+    async def _run() -> AsyncIterator[Any]:
+        async for item in _stream_with_retry(_pieces, what="chat generation"):
+            yield item
+
+    return _run(), refuse
 
 
 def _normalise_route(text: str) -> str:
@@ -412,7 +469,7 @@ async def answer_direct(
     import time
 
     chat = model or get_chat_model(**(model_settings or {}))
-    chain = build_direct_chain(model=chat)
+    chain, _refuse = build_direct_chain(model=chat)
     started = time.perf_counter()
     payload = {
         "question": question,
@@ -431,17 +488,17 @@ async def answer_direct(
     return raw, latency
 
 
-async def stream_direct(
+def stream_direct(
     *,
     question: str,
     system_prompt: str | None = None,
     history: Sequence[Any] | None = None,
     model: BaseChatModel | None = None,
     model_settings: dict[str, Any] | None = None,
-) -> AsyncIterator[Any]:
-    """Yield a direct (non-grounded) answer token by token (str pieces; dicts are retry notices)."""
+) -> tuple[AsyncIterator[Any], dict[str, str | None]]:
+    """Direct (non-grounded) answer token by token: ``(iterator, refusal_box)``."""
     chat = model or get_chat_model(streaming=True, **(model_settings or {}))
-    chain = build_streaming_direct_chain(model=chat)
+    chain, refuse = build_streaming_direct_chain(model=chat)
     payload = {
         "question": question,
         "system_prompt": system_prompt or prompts.DIRECT_SYSTEM_PROMPT,
@@ -460,8 +517,11 @@ async def stream_direct(
             if piece:
                 yield piece
 
-    async for item in _stream_with_retry(_pieces, what="direct chat generation"):
-        yield item
+    async def _run() -> AsyncIterator[Any]:
+        async for item in _stream_with_retry(_pieces, what="direct chat generation"):
+            yield item
+
+    return _run(), refuse
 
 
 async def condense_query(

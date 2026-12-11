@@ -30,6 +30,7 @@ export function RetrievalPanel({
   conversation = null,
   question = "",
   scopedDocumentIds = [],
+  scopedCollectionIds = [],
   scopedChunkIds = [],
 }) {
   const config = useConfig().data;
@@ -56,12 +57,14 @@ export function RetrievalPanel({
     try {
       const data = await chatApi.preview({
         message,
-        // Chunk scope is the exact context and wins over the document scope.
+        // Chunk scope is the exact context and wins over every weaker scope.
+        // Document and collection scope are both sent (the backend intersects them).
         ...(scopedChunkIds.length
           ? { chunk_ids: scopedChunkIds }
-          : scopedDocumentIds.length
-            ? { document_ids: scopedDocumentIds }
-            : {}),
+          : {
+              ...(scopedDocumentIds.length ? { document_ids: scopedDocumentIds } : {}),
+              ...(scopedCollectionIds.length ? { collection_ids: scopedCollectionIds } : {}),
+            }),
         ...(Object.keys(overrides).length
           ? {
               retrieval: Object.fromEntries(

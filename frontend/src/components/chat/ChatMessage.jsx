@@ -155,10 +155,12 @@ function RetrievalMeta({ retrieval, model }) {
  *          showDebug?: boolean, onRetry?: ()=>void,
  *          onToggleDebug?: ()=>void, onSelectCitation?: (message:object, n:number)=>void,
  *          onShowSources?: (message:object)=>void,
- *          onPreviewRetrieval?: ()=>void}} props
+ *          onPreviewRetrieval?: ()=>void,
+ *          question?: string}} props
  */
 export function ChatMessage({
   message,
+  question = "",
   isLast = false,
   phase = "idle",
   stageMessage = "",
@@ -381,8 +383,9 @@ export function ChatMessage({
         ) : null}
 
         {showDebug && isLast ? <RetrievalMeta retrieval={message.retrieval ?? message.retrieval_meta} model={message.model} /> : null}
+<footer className="mt-2 flex flex-wrap items-center gap-0.5 border-t border-line/70 pt-2 opacity-70 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
 
-        <footer className="mt-2 flex flex-wrap items-center gap-0.5 border-t border-line/70 pt-2 opacity-70 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
+          {question ? <CopyAction text={question} label="Copy prompt" /> : null}
           <CopyAction text={message.content ?? ""} label="Copy answer" />
           <ActionButton
             icon={Download}

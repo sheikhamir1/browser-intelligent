@@ -6,7 +6,8 @@
  * a curl alias:
  *   - side-by-side arm comparison (vector / keyword / both) with per-stage timings,
  *     so "hybrid is what saved this query" is visible;
- *   - scoping to the documents selected in the Library;
+ *   - scoping to the documents selected in the Library, and (more usually, once
+ *     the corpus grows) to the collections they are filed into;
  *   - one click from a hit to the chunk in context, or to a grounded question
  *     about that document (which hands the text to Chat and sends it).
  */
@@ -24,7 +25,7 @@ import { Tooltip } from "@/components/ui/Overlays.jsx";
 import { Header } from "@/components/layout/Header.jsx";
 import { Term } from "@/components/common/Term.jsx";
 import { PanelHeader } from "@/components/layout/PanelHeader.jsx";
-import { useConfig, useDocumentList, errorMessage } from "@/hooks/queries.js";
+import { useConfig, useCollections, useDocumentList, errorMessage } from "@/hooks/queries.js";
 import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import { useDrawerStore, useScopeStore } from "@/store/uiStore.js";
 import { useQuery } from "@tanstack/react-query";
@@ -33,9 +34,10 @@ import { queryKeys } from "@/lib/queryClient.js";
 /** Persisted sizing for the results/scope split (wide screens only). */
 const SEARCH_LAYOUT_ID = "browser-intelligence:search-layout";
 const SCOPE_PANEL_ID = "search-scope";
-const SCOPE_DEFAULT = "16rem";
+/** The scope rail is a ~400px workspace: collections on top, documents below. */
+const SCOPE_DEFAULT = "25rem";
 const SCOPE_MIN = "15rem";
-const SCOPE_MAX = "24rem";
+const SCOPE_MAX = "30rem";
 
 // The API exposes exactly two arms to choose between (`SearchRequest.hybrid`): the
 // keyword arm is always part of a hybrid search, so offering a third option the
@@ -70,7 +72,13 @@ export function SearchPage() {
   const config = useConfig().data;
   const openAtChunk = useDrawerStore((state) => state.openAtChunk);
   const scope = useScopeStore((state) => state);
+  const collections = useCollections();
   const recent = useDocumentList({ limit: 25, sort: "newest" });
+  const [collectionQuery, setCollectionQuery] = useState("");
+  const allCollections = collections.data?.items ?? [];
+  const visibleCollections = allCollections.filter((collection) =>
+    collection.name?.toLowerCase().includes(collectionQuery.trim().toLowerCase()),
+  );
 
   const [query, setQuery] = useState("");
   const [strategy, setStrategy] = useState("hybrid");
@@ -102,8 +110,11 @@ export function SearchPage() {
       hyde,
       ...(minSimilarity > 0 ? { min_similarity: minSimilarity } : {}),
       ...(scope.ids.length ? { documents: scope.ids } : {}),
+      // Collection scope: the Library's filing target, one level above documents.
+      // The backend intersects it with the document scope, so both can be active.
+      ...(scope.collectionIds.length ? { collections: scope.collectionIds } : {}),
     }),
-    [query, topK, strategy, rerank, hyde, minSimilarity, scope.ids],
+    [query, topK, strategy, rerank, hyde, minSimilarity, scope.ids, scope.collectionIds],
   );
 
   const previewPayload = buildPayload();
@@ -200,7 +211,7 @@ export function SearchPage() {
   const header = (
     <Header
       title="Retrieval lab"
-      subtitle="Query the index directly: scores, timing and which arm matched, before the model is involved."
+      subtitle="Query the index directly: scores, timing and which arm matched, before the model is involved. Scope it with the collections panel on the right."
       actions={
         isWide ? (
           <Tooltip content={scopeOpen ? "Hide the scope panel" : "Show the scope panel"}>
@@ -213,13 +224,15 @@ export function SearchPage() {
     />
   );
 
+  const scopeCount = (scope.collectionIds.length ? 1 : 0) + (scope.ids.length ? 1 : 0) + (scope.chunkIds.length ? 1 : 0);
+
   const scopeRail = (
     <aside className="rail-surface flex h-full min-h-0 w-full flex-col border-l border-line" aria-label="Search scope">
       <PanelHeader
         title="Scope"
         count={scope.ids.length ? scope.ids.length : undefined}
         actions={
-          scope.ids.length ? (
+          scopeCount ? (
             <button type="button" onClick={scope.clear} className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-ink">
               <X className="size-3" aria-hidden /> clear
             </button>
@@ -229,8 +242,89 @@ export function SearchPage() {
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {/* Collections come first: with hundreds of saved pages, "which folder is
+            this about?" is the question people actually have, and it is one click
+            instead of hunting through pages. Select none = whole corpus. */}
+        <div className="mb-3">
+          <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">Collections</p>
+            {allCollections.length ? (
+              <span className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="text-[11px] text-muted hover:text-ink"
+                  onClick={() =>
+                    scope.setCollectionScope(
+                      allCollections.map((collection) => collection.id),
+                      Object.fromEntries(allCollections.map((collection) => [collection.id, collection.name])),
+                    )
+                  }
+                >
+                  select all
+                </button>
+                <span className="text-muted">/</span>
+                <button type="button" className="text-[11px] text-muted hover:text-ink" onClick={scope.clearCollections}>
+                  unselect all
+                </button>
+              </span>
+            ) : null}
+          </div>
+          {allCollections.length > 6 ? (
+            <input
+              type="text"
+              value={collectionQuery}
+              onChange={(event) => setCollectionQuery(event.target.value)}
+              placeholder="Filter collections..."
+              aria-label="Filter collections"
+              className="mb-1.5 w-full rounded-md border border-line bg-surface-2 px-2 py-1 text-[12px] text-ink outline-none placeholder:text-muted/70 focus:border-[color:color-mix(in_oklab,var(--brand)_55%,transparent)]"
+            />
+          ) : null}
+          <div className="max-h-[22rem] overflow-y-auto rounded-lg border border-line/60 p-1">
+            {collections.isLoading ? (
+              <SkeletonRows rows={3} />
+            ) : collections.error ? (
+              <ErrorState title="Could not list collections" error={errorMessage(collections.error)} onRetry={collections.refetch} />
+            ) : !allCollections.length ? (
+              <p className="px-1.5 py-2 text-[12px] leading-relaxed text-muted">
+                No collections yet - create one in the Library's Collections panel.
+              </p>
+            ) : (
+              <ul className="space-y-0.5">
+                {visibleCollections.map((collection) => {
+                  const checked = scope.collectionIds.includes(collection.id);
+                  return (
+                    <li key={collection.id}>
+                      <button
+                        type="button"
+                        onClick={() => scope.toggleCollection(collection.id, collection.name)}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors",
+                          checked
+                            ? "bg-[color:color-mix(in_oklab,var(--brand)_12%,transparent)] text-ink"
+                            : "text-ink-soft hover:bg-surface-2 hover:text-ink",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "grid size-4 shrink-0 place-items-center rounded border",
+                            checked ? "border-[color:var(--brand)] bg-[color:var(--brand)] text-accent-ink" : "border-line",
+                          )}
+                        >
+                          {checked ? <Check className="size-3" aria-hidden /> : null}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+                        <span className="shrink-0 font-mono text-[11px] text-muted">{collection.document_count ?? 0}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+
         <p className="mb-2 px-0.5 text-[11px] leading-relaxed text-muted">
-          Restrict the search to the documents you pick. An empty scope searches the whole corpus.
+          Then pick documents to narrow it further. An empty scope searches the whole corpus.
         </p>
         {recent.isLoading ? (
           <SkeletonRows rows={5} />
@@ -370,6 +464,25 @@ export function SearchPage() {
               ) : null}
             </CardBody>
           </Card>
+
+          {scope.collectionIds.length ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-[color:color-mix(in_oklab,var(--brand)_7%,transparent)] px-3 py-2 text-[12.5px]">
+              <Badge tone="brand">
+                <Layers className="size-3" aria-hidden /> scoped to {scope.collectionIds.length} collection
+                {scope.collectionIds.length === 1 ? "" : "s"}
+              </Badge>
+              <span className="min-w-0 flex-1 truncate text-muted">
+                {scope.collectionIds
+                  .slice(0, 3)
+                  .map((id) => scope.collectionNames[id] ?? id.slice(0, 8))
+                  .join(" · ")}
+                {scope.collectionIds.length > 3 ? ` +${scope.collectionIds.length - 3} more` : ""}
+              </span>
+              <Button size="sm" variant="ghost" onClick={scope.clearCollections}>
+                Clear collections
+              </Button>
+            </div>
+          ) : null}
 
           {scope.ids.length ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-[color:color-mix(in_oklab,var(--brand)_7%,transparent)] px-3 py-2 text-[12.5px]">

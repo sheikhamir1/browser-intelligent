@@ -93,10 +93,13 @@ def test_stream_retries_before_first_token_and_reports_it(monkeypatch):
             yield "Hel"
             yield "lo"
 
-    monkeypatch.setattr(chains, "build_streaming_answer_chain", lambda **kw: _StreamChain())
+    monkeypatch.setattr(chains, "build_streaming_answer_chain", lambda **kw: (_StreamChain(), {"refusal": None}))
 
     async def collect():
-        return [item async for item in chains.stream_answer(question="q", context="ctx", source_count=1, model=object())]  # type: ignore[arg-type]
+        # stream_answer returns (iterator, refusal box): the box is what lets the
+        # caller explain a guardrailed model's empty completion.
+        pieces, _refuse = chains.stream_answer(question="q", context="ctx", source_count=1, model=object())  # type: ignore[arg-type]
+        return [item async for item in pieces]
 
     items = asyncio.run(collect())
     assert items[0] == {"retrying": 1, "wait_s": 0.5}  # server asked 0.01s; floored at 0.5s
@@ -135,7 +138,10 @@ def test_stream_service_surfaces_retrying_status_frame(monkeypatch):
         yield "Hel"
         yield "lo"
 
-    monkeypatch.setattr(rag_service.chains, "stream_direct", _fake_stream)
+    def _stream_with_box(**_kwargs):
+        return _fake_stream(), {"refusal": None}
+
+    monkeypatch.setattr(rag_service.chains, "stream_direct", _stream_with_box)
 
     ctx = SimpleNamespace(
         mode="direct",
@@ -166,6 +172,79 @@ def test_stream_service_surfaces_retrying_status_frame(monkeypatch):
     assert retrying and "retrying (attempt 1)" in retrying[0]["message"]
     tokens = "".join(f["content"] for f in frames if f.get("type") == "token")
     assert tokens == "Hello"
+
+
+def test_direct_answer_chain_survives_history(monkeypatch):
+    """A direct answer must not crash on the ('with_history' name) NameError.
+
+    Regression: ``_build_direct_chain._prepare`` referenced ``with_history``,
+    which only exists in the *answer* chain's builder - so every direct-mode
+    (greeting / who-are-you) answer raised NameError mid-stream.
+    """
+    from langchain_core.runnables import RunnableLambda
+
+    from app.services.rag import chains
+
+    async def _chat(_payload):
+        return "Hi back!"
+
+    monkeypatch.setattr(chains, "get_chat_model", lambda **kwargs: RunnableLambda(_chat))
+    pieces, refuse = chains.stream_direct(
+        question="hello", history=[{"role": "user", "content": "hi"}], model=RunnableLambda(_chat)
+    )
+
+    async def collect():
+        return [piece async for piece in pieces]
+
+    text = "".join(piece for piece in asyncio.run(collect()) if isinstance(piece, str))
+    assert text == "Hi back!"
+    assert refuse["refusal"] is None
+
+
+def test_stream_reports_a_guardrailed_empty_completion(monkeypatch):
+    """A model that declines (0 tokens + a refusal note) must end the stream with
+    a reason, not a silent 'writing answer...' bubble forever."""
+    from types import SimpleNamespace
+
+    from app.services.rag import service as rag_service
+
+    async def _silent(**kwargs):
+        if False:  # pragma: no cover - make this an async generator
+            yield ""
+
+    monkeypatch.setattr(rag_service.chains, "stream_answer", lambda **kw: (_silent(), {"refusal": "content filter"}))
+
+    ctx = SimpleNamespace(
+        mode="retrieve",
+        outcome=None,
+        refusal=None,
+        conversation=None,
+        history=None,
+        question="scoped question?",
+        answer_parts=[],
+        meta_answer=None,
+        summary=False,
+        user_message_id=None,
+        assistant_message_id=None,
+        latency_ms=7.0,
+        model_for_run=lambda: {},
+        chosen_model_name=lambda: "nvidia/nemotron-3.5-lightning-30b-a3b",
+    )
+    async def _fake_prepare(*_args, **_kwargs):
+        return ctx
+
+    monkeypatch.setattr(rag_service, "_prepare", _fake_prepare)
+
+    frames = asyncio.run(_frames(rag_service))
+
+    done = next(frame for frame in frames if frame.get("type") == "done")
+    assert done["answer"] == ""
+    assert "declined to answer" in done["error"]
+    assert "Try rephrasing" in done["error"]
+
+
+async def _frames(rag_service):
+    return [frame async for frame in rag_service.stream_query("scoped question?", persist=False)]
 
 
 def test_daily_quota_wait_fails_fast_without_burning_attempts():

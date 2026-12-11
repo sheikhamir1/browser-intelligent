@@ -82,7 +82,7 @@ function makeFetch({ frames = [], streamNeverEnds = false, chat, create } = {}) 
 
 const streamCall = (fetchMock) => fetchMock.calls.find((call) => call.url.endsWith("/api/chat/stream"));
 
-async function setup({ fetchMock, streaming = true, conversationId = null, documentIds = [], chunkIds = [] } = {}) {
+async function setup({ fetchMock, streaming = true, conversationId = null, documentIds = [], collectionIds = [], chunkIds = [] } = {}) {
   const client = createTestQueryClient();
   useSettings.setState({ streaming });
   if (fetchMock) vi.stubGlobal("fetch", fetchMock);
@@ -90,7 +90,7 @@ async function setup({ fetchMock, streaming = true, conversationId = null, docum
   const created = [];
   const wrapper = ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const hook = renderHook(
-    () => useChatStream({ conversationId, documentIds, chunkIds, onConversationCreated: (id) => created.push(id) }),
+    () => useChatStream({ conversationId, documentIds, collectionIds, chunkIds, onConversationCreated: (id) => created.push(id) }),
     { wrapper },
   );
 
@@ -221,6 +221,46 @@ describe("useChatStream", () => {
     // adaptive_routing rides along so the Settings toggle applies per request.
     expect(body.retrieval).toEqual({ top_k: 11, hybrid: false, adaptive_routing: true });
     expect(body.document_ids).toEqual(["doc-a", "doc-b"]);
+  });
+
+  it("sends collection_ids alongside the document scope", async () => {
+    const fetchMock = makeFetch({ frames: [frame("done", { answer: "ok", conversation_id: THREAD })] });
+
+    const { result } = await setup({
+      fetchMock,
+      conversationId: THREAD,
+      documentIds: ["doc-a"],
+      collectionIds: ["c-alpha", "c-beta"],
+    });
+    await act(async () => {
+      await result.current.send("scoped?");
+    });
+
+    const body = streamCall(fetchMock).body;
+    // Document and collection scope are both sent: the backend intersects them,
+    // so "ask these docs inside this collection" is a normal request.
+    expect(body.document_ids).toEqual(["doc-a"]);
+    expect(body.collection_ids).toEqual(["c-alpha", "c-beta"]);
+  });
+
+  it("chunk scope wins over both weaker scopes", async () => {
+    const fetchMock = makeFetch({ frames: [frame("done", { answer: "ok", conversation_id: THREAD })] });
+
+    const { result } = await setup({
+      fetchMock,
+      conversationId: THREAD,
+      documentIds: ["doc-a"],
+      collectionIds: ["c-alpha"],
+      chunkIds: ["chunk-1"],
+    });
+    await act(async () => {
+      await result.current.send("only these?");
+    });
+
+    const body = streamCall(fetchMock).body;
+    expect(body.chunk_ids).toEqual(["chunk-1"]);
+    expect(body.document_ids).toBeUndefined();
+    expect(body.collection_ids).toBeUndefined();
   });
 
   it("sends chunk_ids and never document_ids when exact chunks are selected", async () => {

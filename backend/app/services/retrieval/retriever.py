@@ -112,6 +112,8 @@ class KnowledgeBaseRetriever(BaseRetriever):
     diversify_hits: bool = True
     #: Restrict retrieval to a subset of documents (per-document Q&A, folders).
     document_ids: Sequence[str] | None = None
+    #: Restrict retrieval to these collections (the Library's filing target).
+    collection_ids: Sequence[str] | None = None
     #: Use exactly these chunks, bypassing ranking (retrieval-lab selection).
     chunk_ids: Sequence[str] | None = None
     min_similarity: float = Field(default_factory=lambda: settings.min_similarity)
@@ -129,6 +131,7 @@ class KnowledgeBaseRetriever(BaseRetriever):
             candidate_k=self.candidate_k,
             hybrid=self.hybrid,
             document_ids=self.document_ids,
+            collection_ids=self.collection_ids,
             chunk_ids=self.chunk_ids,
             min_similarity=self.min_similarity,
             max_chunks_per_document=self.max_chunks_per_document,
@@ -172,6 +175,7 @@ async def retrieve(
     hybrid: bool | None = None,
     use_reranking: bool | None = None,
     document_ids: Sequence[str] | None = None,
+    collection_ids: Sequence[str] | None = None,
     chunk_ids: Sequence[str] | None = None,
     min_similarity: float | None = None,
     max_chunks_per_document: int | None = None,
@@ -186,6 +190,9 @@ async def retrieve(
     source snippets are cut around what the user actually typed.
     ``vector_query`` (HyDE, U-RAG-04) replaces only the embedding input; the
     keyword arm and snippets keep using ``effective_query``.
+    ``collection_ids`` restricts retrieval to those collections (intersected with
+    ``document_ids`` when both are given), so a question can be asked of a named
+    slice of the corpus instead of all of it.
     """
     engine = engine or get_engine()
 
@@ -227,6 +234,10 @@ async def retrieve(
     search_query = (effective_query or query).strip()
     timing = kb_search.SearchTiming()
     notes: list[str] = []
+    if collection_ids:
+        notes.append(f"scoped to {len(collection_ids)} collection(s)")
+    if document_ids:
+        notes.append(f"scoped to {len(document_ids)} document(s)")
     started = time.perf_counter()
 
     provider = await get_embedding_provider()
@@ -238,14 +249,18 @@ async def retrieve(
 
     # --- vector arm -----------------------------------------------------------
     t0 = time.perf_counter()
-    vector_hits = kb_search.vector_search(engine, query_vector, k=candidate_k, documents=document_ids)
+    vector_hits = kb_search.vector_search(
+        engine, query_vector, k=candidate_k, documents=document_ids, collections=collection_ids
+    )
     timing.vector_ms = (time.perf_counter() - t0) * 1000
 
     # --- keyword arm ----------------------------------------------------------
     keyword_hits: list[kb_search.RetrievedChunk] = []
     if hybrid:
         t0 = time.perf_counter()
-        keyword_hits = kb_search.keyword_search(engine, search_query, k=candidate_k, documents=document_ids)
+        keyword_hits = kb_search.keyword_search(
+            engine, search_query, k=candidate_k, documents=document_ids, collections=collection_ids
+        )
         timing.keyword_ms = (time.perf_counter() - t0) * 1000
         notes.append(f"hybrid: {len(vector_hits)} vector + {len(keyword_hits)} keyword candidates")
     else:

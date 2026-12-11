@@ -153,6 +153,13 @@ export function ChatWindow({
             <ChatMessage
               key={message.id ?? `${message.role}-${index}`}
               message={message}
+              // The question this answer came from (the paired user row), so the
+              // action row can offer "Copy prompt" next to "Copy answer".
+              question={
+                message.role === "assistant" && index > 0 && messages[index - 1]?.role === "user"
+                  ? (messages[index - 1].content ?? "")
+                  : ""
+              }
               isLast={index === lastAssistantIndex}
               phase={phase}
               stageMessage={stageMessage}

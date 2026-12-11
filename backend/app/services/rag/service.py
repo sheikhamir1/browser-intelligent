@@ -76,6 +76,9 @@ class _RunContext:
     history: Any | None = None
     overrides: dict[str, Any] = field(default_factory=dict)
     outcome: RetrievalOutcome | None = None
+    #: Provider-side refusal note when the model declined the question (an empty
+    #: completion carrying ``additional_kwargs["refusal"]``). Only a signal.
+    refusal: str | None = None
     user_message_id: str | None = None
     assistant_message_id: str | None = None
     started: float = field(default_factory=time.perf_counter)
@@ -153,6 +156,7 @@ async def answer_query(
     *,
     conversation_id: str | None = None,
     document_ids: Sequence[str] | None = None,
+    collection_ids: Sequence[str] | None = None,
     chunk_ids: Sequence[str] | None = None,
     retrieval_overrides: dict[str, Any] | None = None,
     persist: bool = True,
@@ -166,6 +170,7 @@ async def answer_query(
         conversation_id,
         document_ids,
         chunk_ids,
+        collection_ids,
         retrieval_overrides,
         persist,
         model=model,
@@ -194,6 +199,21 @@ async def answer_query(
             model_settings=ctx.model_for_run(),
         )
         answer = chains.normalise_citations(answer, len(ctx.outcome.hits) if ctx.outcome else 0)
+
+    if not answer.strip():
+        # Same guardrailed-empty-completion story as the streaming path: raise a
+        # classified provider error so scripts/tests get a 502 with a reason
+        # instead of a silent empty answer.
+        from app.core.exceptions import ProviderError
+
+        logger.warning(
+            "empty model completion (non-streaming)",
+            extra=log_data(model=ctx.chosen_model_name(), mode=ctx.mode),
+        )
+        raise ProviderError(
+            f"The model ({ctx.chosen_model_name()}) returned an empty answer for this question - "
+            "it may have declined to answer. Try rephrasing, or pick another model."
+        )
 
     if persist:
         ctx.assistant_message_id = await _persist_assistant(ctx, answer, error=None)
@@ -228,6 +248,7 @@ async def stream_query(
     *,
     conversation_id: str | None = None,
     document_ids: Sequence[str] | None = None,
+    collection_ids: Sequence[str] | None = None,
     chunk_ids: Sequence[str] | None = None,
     retrieval_overrides: dict[str, Any] | None = None,
     persist: bool = True,
@@ -247,6 +268,7 @@ async def stream_query(
             conversation_id,
             document_ids,
             chunk_ids,
+            collection_ids,
             retrieval_overrides,
             persist,
             model=model,
@@ -311,13 +333,13 @@ async def stream_query(
     else:
         try:
             if ctx.mode == "direct":
-                stream = chains.stream_direct(
+                stream, refuse = chains.stream_direct(
                     question=ctx.question,
                     history=ctx.history.messages if ctx.history else None,
                     model_settings=ctx.model_for_run(),
                 )
             else:
-                stream = chains.stream_answer(
+                stream, refuse = chains.stream_answer(
                     question=ctx.question,
                     context=build_context(ctx.outcome.hits),
                     system_prompt=(ctx.conversation.system_prompt if ctx.conversation else None)
@@ -326,6 +348,7 @@ async def stream_query(
                     source_count=len(ctx.outcome.hits),
                     model_settings=ctx.model_for_run(),
                 )
+            ctx.refusal = refuse.get("refusal")
             async for piece in stream:
                 if isinstance(piece, dict):  # retry notice from _stream_with_retry
                     yield {
@@ -348,6 +371,22 @@ async def stream_query(
         answer = chains.normalise_citations(answer, len(ctx.outcome.hits))
     if answer and "Not enough information" not in answer[:60]:
         yield {"type": "normalized", "content": answer}
+
+    if not answer:
+        # A guardrailed model (NVIDIA's nemotron family) can answer a grounded
+        # question with zero tokens and a refusal note: sources were cited,
+        # nothing streamed, and the UI used to sit on a silent "writing answer…"
+        # bubble. Say what happened, keep the sources visible, and persist the
+        # turn so a refresh shows it as an error rather than an empty exchange.
+        error = (
+            f"The model declined to answer this question"
+            f"{f' ({ctx.refusal})' if ctx.refusal else ''}. "
+            "Try rephrasing, or pick another model in the composer."
+        )
+        logger.warning(
+            "empty model completion",
+            extra=log_data(model=ctx.chosen_model_name(), refusal=ctx.refusal or "-", mode=ctx.mode),
+        )
 
     if persist:
         # Assign, don't discard: the done frame below carries this id, and the
@@ -496,6 +535,7 @@ async def _prepare(
     conversation_id: str | None,
     document_ids: Sequence[str] | None,
     chunk_ids: Sequence[str] | None,
+    collection_ids: Sequence[str] | None,
     overrides: dict[str, Any] | None,
     persist: bool,
     model: str | None = None,
@@ -633,6 +673,7 @@ async def _prepare(
             "max_chunks_per_document", settings.max_chunks_per_document
         ),
         document_ids=document_ids or ctx.overrides.get("document_ids"),
+        collection_ids=collection_ids or ctx.overrides.get("collection_ids"),
         chunk_ids=selected_chunks,
         vector_query=vector_query,
     )

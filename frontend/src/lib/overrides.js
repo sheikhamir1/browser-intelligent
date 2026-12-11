@@ -132,6 +132,7 @@ export function overridesFromConversation(conversation) {
     if (stored[key] !== undefined) out[key] = stored[key];
   }
   if (stored.document_ids) out.document_ids = stored.document_ids;
+  if (stored.collection_ids) out.collection_ids = stored.collection_ids;
   for (const key of CONVERSATION_GENERATION_KEYS) {
     if (conversation[key] !== undefined && conversation[key] !== null) out[key] = conversation[key];
   }

@@ -50,6 +50,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery.js";
 import {
   errorMessage,
   useClearConversation,
+  useCollections,
   useConfig,
   useConversation,
   useDeleteConversation,
@@ -112,11 +113,17 @@ export function ChatPage() {
   const setShowDebug = useSettings((state) => state.setShowRetrievalDebug);
 
   const scope = useScopeStore((state) => state.ids);
+  const collectionIds = useScopeStore((state) => state.collectionIds);
+  const collectionNames = useScopeStore((state) => state.collectionNames);
+  const clearCollections = useScopeStore((state) => state.clearCollections);
   const chunkIds = useScopeStore((state) => state.chunkIds);
   const chunkLabels = useScopeStore((state) => state.chunkLabels);
   const clearScope = useScopeStore((state) => state.clear);
+  const toggleCollection = useScopeStore((state) => state.toggleCollection);
   const openAtChunk = useDrawerStore((state) => state.openAtChunk);
   const openIngest = useIngestStore((state) => state.openDialog);
+  const collections = useCollections();
+  const collectionOptions = collections.data?.items ?? [];
 
   const conversation = useConversation(conversationId);
   const patchConversation = usePatchConversation(conversationId ?? "");
@@ -136,6 +143,7 @@ export function ChatPage() {
   const stream = useChatStream({
     conversationId,
     documentIds: scope,
+    collectionIds,
     chunkIds,
     onConversationCreated: useCallback(
       (createdId) => {
@@ -380,6 +388,29 @@ export function ChatPage() {
           }
         />
 
+        {collectionIds.length && !chunkIds.length ? (
+          <div className="flex items-center gap-2 border-b border-line bg-[color:color-mix(in_oklab,var(--brand)_8%,transparent)] px-4 py-1.5 text-[12px]">
+            <Badge tone="brand">
+              <Layers className="size-3" aria-hidden /> scoped to {collectionIds.length} collection
+              {collectionIds.length === 1 ? "" : "s"}
+            </Badge>
+            <span className="min-w-0 flex-1 truncate text-muted">
+              Only documents filed into{" "}
+              <span className="text-ink-soft">
+                {collectionIds
+                  .slice(0, 3)
+                  .map((id) => collectionNames[id] ?? id.slice(0, 8))
+                  .join(" · ")}
+                {collectionIds.length > 3 ? ` +${collectionIds.length - 3} more` : ""}
+              </span>{" "}
+              are searched.
+            </span>
+            <button type="button" onClick={clearCollections} className="inline-flex items-center gap-1 text-muted hover:text-ink">
+              <X className="size-3" aria-hidden /> clear
+            </button>
+          </div>
+        ) : null}
+
         {chunkIds.length ? (
           <div className="flex items-center gap-2 border-b border-line bg-[color:color-mix(in_oklab,var(--brand)_8%,transparent)] px-4 py-1.5 text-[12px]">
             <Badge tone="brand">
@@ -471,6 +502,11 @@ export function ChatPage() {
           busy={stream.isBusy}
           scopeIds={scope}
           chunkIds={chunkIds}
+          collectionIds={collectionIds}
+          collectionNames={collectionNames}
+          collectionOptions={collectionOptions}
+          onToggleCollection={toggleCollection}
+          onClearCollections={clearCollections}
           onClearScope={clearScope}
           onOpenRetrieval={() => setPanelOpen(true)}
           retrievalSummary={describeOverrides(overrides, config)}
@@ -541,6 +577,7 @@ export function ChatPage() {
         conversation={conversation.data}
         question={input}
         scopedDocumentIds={scope}
+        scopedCollectionIds={collectionIds}
         scopedChunkIds={chunkIds}
       />
 
