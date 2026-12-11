@@ -30,8 +30,16 @@ WORKDIR /app
 
 # Dependencies first: this layer is cached until requirements.txt changes, so
 # editing code does not re-run pip on every rebuild.
+#
+# torch is installed FIRST and explicitly from the PyTorch CPU index: the default
+# PyPI wheel bundles several GB of CUDA libraries (libtorch_cuda.so) that this app
+# never uses - the reranker runs on CPU - and that do not fit on a CI runner's
+# disk (the image was 6.42GB, mostly CUDA). Keep this pin in step with
+# requirements.txt; pip then leaves the CPU build alone when it installs the rest.
 COPY backend/requirements.txt /app/requirements.txt
-RUN pip install --upgrade pip && pip install -r /app/requirements.txt
+RUN pip install --upgrade pip \
+    && pip install --no-cache-dir torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
+    && pip install --no-cache-dir -r /app/requirements.txt
 
 COPY backend/app /app/app
 

@@ -61,9 +61,11 @@ pytest-asyncio==1.4.0
 ruff==0.15.1                      # lint + format (optional but recommended)
 
 # --- Local reranker (opt-in, loads from RERANKER_MODEL_PATH) -----------------
-# torch CPU-only keeps the image lighter; sentence-transformers loads the
-# cross-encoder from a local folder when RERANKER_MODEL_PATH is set.
-torch==2.15.0                      # CPU-only wheel (no CUDA) - small, works on laptop
+# sentence-transformers loads the cross-encoder from a local folder when
+# RERANKER_MODEL_PATH is set. NOTE: this pin alone does NOT give a CPU wheel -
+# PyPI's torch bundles CUDA (several GB). backend/Dockerfile installs the same
+# version first from the PyTorch CPU index, and pip then leaves it alone.
+torch==2.15.0                      # version pin only; Dockerfile selects the CPU wheel
 sentence-transformers==4.1.0       # loads local cross-encoder models
 
 # --- Optional headless page rendering (U-ING-02, INGEST_RENDER_JS=true) -------

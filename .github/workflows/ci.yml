@@ -112,9 +112,17 @@ jobs:
     runs-on: ubuntu-latest
     # Cold-builds both production images so a Dockerfile regression or a pinned
     # image drift fails CI instead of the user's next `docker-up.ps1`.
+    # The api image carries torch (CPU wheel since the Dockerfile fix) and the
+    # runner's disk is small, so free space first - a cold build died once with
+    # "no space left on device" while extracting libtorch_cuda.so.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
+          docker system prune -af 2>/dev/null || true
+          df -h
       - name: Build api image
         run: docker build -f backend/Dockerfile -t browser-intelligence-api:1.0.0 .
       - name: Build web image
