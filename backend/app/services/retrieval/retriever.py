@@ -43,6 +43,10 @@ class RetrievalOutcome:
     timing: kb_search.SearchTiming = field(default_factory=kb_search.SearchTiming)
     notes: list[str] = field(default_factory=list)
     strategy: str = "hybrid"
+    #: Scope the answer was retrieved under: list of {id, name, document_count}.
+    #: Empty when the corpus was searched whole. Used to tell the model what the
+    #: user asked about, so it can describe the slice instead of refusing.
+    collection_scope: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def found(self) -> bool:
@@ -55,7 +59,7 @@ class RetrievalOutcome:
         return "similarity floor dropped every candidate" in " ".join(self.notes)
 
     def context(self, *, budget_chars: int | None = None) -> str:
-        return build_context(self.hits, budget_chars=budget_chars)
+        return build_context(self.hits, budget_chars=budget_chars, collection_scope=self.collection_scope)
 
     def sources(self) -> list[dict[str, Any]]:
         """Citation payloads persisted with the message and sent to the UI."""
@@ -87,6 +91,7 @@ class RetrievalOutcome:
             "low_confidence": self.low_confidence,
             "timing_ms": self.timing.as_dict(),
             "notes": self.notes,
+            "collection_scope": self.collection_scope,
             "candidates": [
                 {
                     "title": hit.title,
@@ -181,6 +186,7 @@ async def retrieve(
     max_chunks_per_document: int | None = None,
     effective_query: str | None = None,
     vector_query: str | None = None,
+    collection_scope: Sequence[dict[str, Any]] | None = None,
 ) -> RetrievalOutcome:
     """
     Retrieve the chunks that should ground an answer.
@@ -222,6 +228,7 @@ async def retrieve(
             timing=timing,
             notes=notes,
             strategy="selected",
+            collection_scope=list(collection_scope or []),
         )
 
     # Remember whether the caller named a threshold: an explicit value is an
@@ -349,6 +356,7 @@ async def retrieve(
         timing=timing,
         notes=notes,
         strategy="hybrid+rerank" if (hybrid and use_reranking) else ("hybrid" if hybrid else "vector"),
+        collection_scope=list(collection_scope or []),
     )
 
 
@@ -357,7 +365,12 @@ async def retrieve(
 # --------------------------------------------------------------------------- #
 
 
-def build_context(hits: Sequence[kb_search.RetrievedChunk], *, budget_chars: int | None = None) -> str:
+def build_context(
+    hits: Sequence[kb_search.RetrievedChunk],
+    *,
+    budget_chars: int | None = None,
+    collection_scope: Sequence[dict[str, Any]] | None = None,
+) -> str:
     """
     Pack retrieved chunks into the prompt, highest score first, under a budget.
 
@@ -366,6 +379,11 @@ def build_context(hits: Sequence[kb_search.RetrievedChunk], *, budget_chars: int
     characters (≈4 chars/token) and enforced by *dropping the weakest passage*,
     which is the safe direction: truncating inside a passage breaks the sentence
     the answer would quote.
+
+    When a collection scope is active, a short preamble is prepended so the model
+    knows what slice of the corpus it is answering from - without it a question
+    like "what is inside my collection?" has no way to be answered, because the
+    collection's name and membership never appear in any passage.
     """
     budget = budget_chars or (settings.context_token_budget * 4)
     used = 0
@@ -385,4 +403,19 @@ def build_context(hits: Sequence[kb_search.RetrievedChunk], *, budget_chars: int
             break
         parts.append(block)
         used += cost
-    return "\n\n---\n\n".join(parts)
+    body = "\n\n---\n\n".join(parts)
+    if collection_scope:
+        names = ", ".join(
+            f'"{entry.get("name", entry.get("id"))}" ({entry.get("document_count", 0)} documents)'
+            for entry in collection_scope
+        )
+        preamble = (
+            f"[Scope] You are answering only from the user's collection(s): {names}. "
+            "The numbered passages below come from those collections. "
+            "If asked what is inside a collection, name the documents and passages you "
+            "were actually given, state the collection's document count, and say plainly "
+            "that you can only enumerate what you retrieved - not necessarily every "
+            "member. Do not claim to have read the whole collection."
+        )
+        return f"{preamble}\n\n{body}" if body else preamble
+    return body

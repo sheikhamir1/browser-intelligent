@@ -76,6 +76,9 @@ class _RunContext:
     history: Any | None = None
     overrides: dict[str, Any] = field(default_factory=dict)
     outcome: RetrievalOutcome | None = None
+    #: Resolved collection scope: [{id, name, document_count}] for the collections
+    #: this turn is restricted to. Empty when the corpus is searched whole.
+    collection_scope: list[dict[str, Any]] = field(default_factory=list)
     #: Provider-side refusal note when the model declined the question (an empty
     #: completion carrying ``additional_kwargs["refusal"]``). Only a signal.
     refusal: str | None = None
@@ -177,28 +180,47 @@ async def answer_query(
         provider=provider,
     )
 
+    answer = ""
     if ctx.mode == "meta":
         answer = ctx.meta_answer or ""
     elif ctx.mode == "clarify":
         answer = prompts.CLARIFY_ANSWER
-    elif ctx.mode == "direct":
-        answer, _ = await chains.answer_direct(
-            question=ctx.question,
-            history=ctx.history.messages if ctx.history else None,
-            model_settings=ctx.model_for_run(),
-        )
-    else:
-        context_text = build_context(ctx.outcome.hits) if ctx.outcome else ""
-        answer, _ = await chains.answer_question(
-            question=ctx.question,
-            context=context_text,
-            system_prompt=(ctx.conversation.system_prompt if ctx.conversation else None)
-            or (OVERVIEW_SYSTEM if ctx.summary else DEFAULT_SYSTEM_PROMPT),
-            history=ctx.history.messages if ctx.history else None,
-            source_count=len(ctx.outcome.hits) if ctx.outcome else 0,
-            model_settings=ctx.model_for_run(),
-        )
-        answer = chains.normalise_citations(answer, len(ctx.outcome.hits) if ctx.outcome else 0)
+    elif ctx.mode in ("direct", "retrieve"):
+
+        async def _generate(bumped: bool) -> str:
+            run_settings = dict(ctx.model_for_run())
+            if bumped:
+                run_settings["max_tokens"] = max(
+                    run_settings.get("max_tokens") or settings.llm_max_tokens, _EMPTY_RETRY_TOKENS
+                )
+            if ctx.mode == "direct":
+                text, _ = await chains.answer_direct(
+                    question=ctx.question,
+                    history=ctx.history.messages if ctx.history else None,
+                    model_settings=run_settings,
+                )
+                return text
+            context_text = build_context(ctx.outcome.hits, collection_scope=ctx.collection_scope) if ctx.outcome else ""
+            text, _ = await chains.answer_question(
+                question=ctx.question,
+                context=context_text,
+                system_prompt=(ctx.conversation.system_prompt if ctx.conversation else None)
+                or (OVERVIEW_SYSTEM if ctx.summary else DEFAULT_SYSTEM_PROMPT),
+                history=ctx.history.messages if ctx.history else None,
+                source_count=len(ctx.outcome.hits) if ctx.outcome else 0,
+                model_settings=run_settings,
+            )
+            return chains.normalise_citations(text, len(ctx.outcome.hits) if ctx.outcome else 0)
+
+        answer = await _generate(False)
+        if not answer.strip():
+            # Thinking models intermittently burn the whole completion budget on
+            # reasoning and return nothing. One retry with headroom recovers most.
+            logger.info(
+                "empty completion; retrying once with a larger token budget",
+                extra=log_data(model=ctx.chosen_model_name(), mode=ctx.mode),
+            )
+            answer = await _generate(True)
 
     if not answer.strip():
         # Same guardrailed-empty-completion story as the streaming path: raise a
@@ -229,6 +251,7 @@ async def answer_query(
 
     retrieval = ctx.outcome.debug_payload() if ctx.outcome else {}
     retrieval["mode"] = ctx.mode
+    retrieval["collection_scope"] = ctx.collection_scope
     return ChatAnswer(
         answer=answer,
         sources=ctx.outcome.sources() if ctx.outcome else [],
@@ -331,24 +354,30 @@ async def stream_query(
         ctx.answer_parts.append(prompts.CLARIFY_ANSWER)
         yield {"type": "token", "content": prompts.CLARIFY_ANSWER}
     else:
-        try:
+
+        async def _gen(bumped: bool) -> AsyncIterator[dict[str, Any]]:
+            run_settings = dict(ctx.model_for_run())
+            if bumped:
+                run_settings["max_tokens"] = max(
+                    run_settings.get("max_tokens") or settings.llm_max_tokens, _EMPTY_RETRY_TOKENS
+                )
             if ctx.mode == "direct":
                 stream, refuse = chains.stream_direct(
                     question=ctx.question,
                     history=ctx.history.messages if ctx.history else None,
-                    model_settings=ctx.model_for_run(),
+                    model_settings=run_settings,
                 )
             else:
                 stream, refuse = chains.stream_answer(
                     question=ctx.question,
-                    context=build_context(ctx.outcome.hits),
+                    context=build_context(ctx.outcome.hits, collection_scope=ctx.collection_scope),
                     system_prompt=(ctx.conversation.system_prompt if ctx.conversation else None)
                     or (OVERVIEW_SYSTEM if ctx.summary else DEFAULT_SYSTEM_PROMPT),
                     history=ctx.history.messages if ctx.history else None,
                     source_count=len(ctx.outcome.hits),
-                    model_settings=ctx.model_for_run(),
+                    model_settings=run_settings,
                 )
-            ctx.refusal = refuse.get("refusal")
+            ctx.refusal = refuse.get("refusal") or ctx.refusal
             async for piece in stream:
                 if isinstance(piece, dict):  # retry notice from _stream_with_retry
                     yield {
@@ -359,6 +388,21 @@ async def stream_query(
                     continue
                 ctx.answer_parts.append(piece)
                 yield {"type": "token", "content": piece}
+
+        try:
+            async for frame in _gen(False):
+                yield frame
+            if not "".join(ctx.answer_parts).strip():
+                # Thinking models intermittently burn the whole completion budget
+                # on reasoning and return nothing (sources shown, zero tokens).
+                # One retry with headroom recovers most of those; the error below
+                # is only for when even that comes back empty.
+                logger.info(
+                    "empty completion; retrying once with a larger token budget",
+                    extra=log_data(model=ctx.chosen_model_name(), mode=ctx.mode),
+                )
+                async for frame in _gen(True):
+                    yield frame
         except Exception as exc:
             from app.core.exceptions import friendly_provider_message
 
@@ -493,6 +537,12 @@ _CONTENT_WORDS = frozenset(
 #: happens to start politely; hand those to the router (which still classifies).
 _SMALLTALK_MAX_WORDS = 8
 
+#: Completion budget for the one empty-answer retry. Thinking models (nemotron,
+#: minimax) spend most of ``max_tokens`` on reasoning; when that leaves nothing
+#: for the answer text the completion comes back EMPTY (no tokens, no error).
+#: One retry with real headroom recovers nearly all of those - verified live.
+_EMPTY_RETRY_TOKENS = 4096
+
 
 def _is_greeting_smalltalk(question: str) -> bool:
     """
@@ -570,6 +620,19 @@ async def _prepare(
         # The chat, conversation-chat and preview endpoints all funnel through
         # here, so translating once here keeps them consistent.
         ctx.overrides.update(_normalise_overrides(overrides))
+
+    # Resolve the collection scope (id + name + member count) so the answer can
+    # say *what* it is scoped to. Without this a question like "what is inside my
+    # this Collection" is unanswerable from the passages alone - no passage ever
+    # says it belongs to which collection. Best-effort: a lookup failure must
+    # never fail the turn (the scope still restricts retrieval by id).
+    effective_collection_ids = collection_ids or ctx.overrides.get("collection_ids")
+    if effective_collection_ids:
+        try:
+            ctx.collection_scope = await db_call(_load_collection_scope, effective_collection_ids)
+        except Exception:  # a scope note must never break the answer
+            logger.exception("collection scope lookup failed; continuing without the preamble")
+            ctx.collection_scope = []
 
     # An explicit chunk selection is the strongest scope: it must win over
     # corpus-meta shortcuts, the "summarise everything" mode and adaptive routing,
@@ -673,7 +736,8 @@ async def _prepare(
             "max_chunks_per_document", settings.max_chunks_per_document
         ),
         document_ids=document_ids or ctx.overrides.get("document_ids"),
-        collection_ids=collection_ids or ctx.overrides.get("collection_ids"),
+        collection_ids=effective_collection_ids,
+        collection_scope=ctx.collection_scope,
         chunk_ids=selected_chunks,
         vector_query=vector_query,
     )
@@ -687,6 +751,44 @@ async def _prepare(
 # --------------------------------------------------------------------------- #
 # persistence (sync, run via db_call)
 # --------------------------------------------------------------------------- #
+
+
+def _load_collection_scope(session: Any, collection_ids: Sequence[str] | None) -> list[dict[str, Any]]:
+    """
+    Resolve a collection scope into ``[{id, name, document_count}]`` for the prompt.
+
+    Runs in a sync DB session (via db_call). Unknown or malformed ids are dropped
+    silently - they narrow nothing and must never break the answer. The document
+    count is the membership count, so "what's inside my collection" can quote a
+    real number instead of refusing.
+    """
+    if not collection_ids:
+        return []
+    import uuid as _uuid
+
+    from sqlalchemy import func, select
+
+    from app.models import Collection, DocumentCollection
+
+    ids: list[_uuid.UUID] = []
+    for value in collection_ids:
+        try:
+            ids.append(value if isinstance(value, _uuid.UUID) else _uuid.UUID(str(value)))
+        except (ValueError, AttributeError, TypeError):
+            continue
+    if not ids:
+        return []
+    rows = session.execute(
+        select(
+            Collection.id,
+            Collection.name,
+            func.count(DocumentCollection.document_id),
+        )
+        .outerjoin(DocumentCollection, DocumentCollection.collection_id == Collection.id)
+        .where(Collection.id.in_(ids))
+        .group_by(Collection.id, Collection.name)
+    ).all()
+    return [{"id": str(row[0]), "name": row[1], "document_count": int(row[2] or 0)} for row in rows]
 
 
 def _load_conversation(session: Any, conversation_id: str) -> tuple[Any, Any]:

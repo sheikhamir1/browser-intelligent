@@ -181,6 +181,61 @@ def test_search_collection_scope_with_no_members_matches_nothing(client) -> None
 # --------------------------------------------------------------------------- #
 
 
+class TestScopePreamble:
+    """The scope note the model sees: without it, "what is inside my collection?"
+    is unanswerable, because membership never appears in any passage."""
+
+    def test_build_context_prepends_the_scope_preamble(self) -> None:
+        from app.services.retrieval.retriever import build_context
+        from app.services.retrieval.search import RetrievedChunk
+
+        hit = RetrievedChunk(
+            rank=1, citation=1, chunk_id="c1", chunk_index=0, document_id="d1", title="Models | Try NVIDIA NIM APIs",
+            url="https://x", heading_path="", content="Some passage text.", similarity=0.9, fused_score=0.9,
+        )
+        scoped = build_context([hit], collection_scope=[{"id": "x", "name": "llm free api", "document_count": 10}])
+        assert scoped.startswith('[Scope] You are answering only from the user\'s collection(s): "llm free api" (10 documents).')
+        assert "[1] Models | Try NVIDIA NIM APIs" in scoped
+
+    def test_build_context_without_scope_is_byte_identical(self) -> None:
+        from app.services.retrieval.retriever import build_context
+        from app.services.retrieval.search import RetrievedChunk
+
+        hit = RetrievedChunk(
+            rank=1, citation=1, chunk_id="c1", chunk_index=0, document_id="d1", title="T",
+            url="https://x", heading_path="", content="Body.", similarity=0.9, fused_score=0.9,
+        )
+        assert build_context([hit]) == "[1] T\nBody."
+        assert build_context([hit], collection_scope=[]) == "[1] T\nBody."
+
+    def test_scope_preamble_survives_an_empty_corpus(self) -> None:
+        from app.services.retrieval.retriever import build_context
+
+        text = build_context([], collection_scope=[{"id": "x", "name": "empty", "document_count": 0}])
+        assert text.startswith("[Scope]")
+        assert "passages below" in text
+
+
+def test_chat_collection_scope_tells_the_model_what_it_asked_about(client) -> None:
+    """End to end through the API: the answer's retrieval meta carries the scope
+    the backend resolved, so a scoped question can describe its collection."""
+    mine = make_collection(client, "scope-note")
+    document_id = _ingest(client, title="Scoped Doc", body=SEARCH_BODY + " scopetestalpha")
+    file_into(client, document_id, mine)
+
+    scoped = client.post(
+        "/api/chat",
+        json={
+            "message": "What is inside this collection?",
+            "collection_ids": [mine],
+            "include_debug": True,
+        },
+    )
+    assert scoped.status_code == 200, scoped.text
+    scope = scoped.json()["retrieval"].get("collection_scope")
+    assert scope == [{"id": mine, "name": "scope-note", "document_count": 1}]
+
+
 def test_chat_collection_scope_limits_the_cited_sources(client) -> None:
     mine = make_collection(client, "chat-mine")
     theirs = make_collection(client, "chat-theirs")

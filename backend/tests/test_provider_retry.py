@@ -146,6 +146,8 @@ def test_stream_service_surfaces_retrying_status_frame(monkeypatch):
     ctx = SimpleNamespace(
         mode="direct",
         outcome=None,
+        refusal=None,
+        collection_scope=[],
         conversation=None,
         history=None,
         question="hello?",
@@ -236,11 +238,80 @@ def test_stream_reports_a_guardrailed_empty_completion(monkeypatch):
     monkeypatch.setattr(rag_service, "_prepare", _fake_prepare)
 
     frames = asyncio.run(_frames(rag_service))
-
     done = next(frame for frame in frames if frame.get("type") == "done")
     assert done["answer"] == ""
     assert "declined to answer" in done["error"]
     assert "Try rephrasing" in done["error"]
+
+
+def test_empty_stream_retries_once_with_a_bigger_budget(monkeypatch):
+    """Thinking models sometimes burn the whole completion budget on reasoning
+    (~empty answer). The stream must retry once with headroom instead of
+    surfacing the empty bubble the user reported."""
+    from types import SimpleNamespace
+
+    from app.services.rag import service as rag_service
+
+    calls: list[int] = []
+
+    async def _empty_stream():
+        if False:  # pragma: no cover
+            yield ""
+
+    async def _full_stream():
+        yield "Recovered "
+        yield "answer."
+
+    def _fake_stream_answer(**kwargs):
+        calls.append((kwargs.get("model_settings") or {}).get("max_tokens"))
+        stream = _empty_stream() if len(calls) == 1 else _full_stream()
+        return stream, {"refusal": None}
+
+    monkeypatch.setattr(rag_service.chains, "stream_answer", _fake_stream_answer)
+
+    ctx = SimpleNamespace(
+        mode="retrieve",
+        outcome=SimpleNamespace(
+            hits=[
+                SimpleNamespace(
+                    rank=1, citation=1, title="T", heading_path="", content="Body text.",
+                )
+            ],
+            effective_query="scoped question?",
+            rewritten=False,
+            strategy="hybrid",
+            sources=lambda: [],
+            debug_payload=lambda: {"strategy": "hybrid"},
+        ),
+        refusal=None,
+        collection_scope=[],
+        conversation=None,
+        history=None,
+        question="scoped question?",
+        answer_parts=[],
+        meta_answer=None,
+        summary=False,
+        user_message_id=None,
+        assistant_message_id=None,
+        latency_ms=7.0,
+        model_for_run=lambda: {},
+        chosen_model_name=lambda: "test-model",
+    )
+
+    async def _fake_prepare(*_args, **_kwargs):
+        return ctx
+
+    monkeypatch.setattr(rag_service, "_prepare", _fake_prepare)
+
+    frames = asyncio.run(_frames(rag_service))
+    tokens = "".join(f["content"] for f in frames if f.get("type") == "token")
+    assert tokens == "Recovered answer."
+    assert len(calls) == 2
+    assert (calls[1] or 0) >= 4096  # the retry asked for real headroom
+
+    done = next(frame for frame in frames if frame.get("type") == "done")
+    assert done["answer"] == "Recovered answer."
+    assert done["error"] is None
 
 
 async def _frames(rag_service):
