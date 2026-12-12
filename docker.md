@@ -55,12 +55,12 @@ is `pgvector/pgvector:pg17` (PostgreSQL 17 + pgvector 0.8.x) in every stack.
 
 | File / profile | Project name | Services | Host ports (loopback) | Volumes |
 | --- | --- | --- | --- | --- |
-| `docker-compose.yml` (default) | `browser-intelligence-rag` | `postgres`, `api`, `web` | `3000` (web only) | `browser-intelligence-pgdata` |
-| `docker-compose.yml --profile dev` | `browser-intelligence-rag` | adds `api-dev`, `frontend` | `8001` (api-dev), `5174` (frontend) | same |
+| `docker-compose.yml` (default) | `browser-intelligence-rag` | `postgres`, `api`, `web` | `3002` (web), `5436` (postgres) | `browser-intelligence-pgdata` |
+| `docker-compose.yml --profile dev` | `browser-intelligence-rag` | adds `api-dev`, `frontend` | `8003` (api-dev), `5176` (frontend) | same |
 | `docker-compose.e2e.yml` | `bi-e2e` | `postgres`, `ollama`, `api`, `web` | `18001` (api), `15174` (web) | `bi-e2e-pgdata`, `bi-e2e-ollama` |
 | `docker-compose.mock.yml` | `bi-mock` | `postgres`, `ollama`, `api`, `web` | `8002` (api), `5175` (web), `15432` (pg) | `bi-mock-pgdata`, `bi-mock-ollama` |
 
-In production the **only** published port is `127.0.0.1:3000`. The API (`:8001`)
+In production the published ports are `127.0.0.1:3002` (web) and `127.0.0.1:5436` (postgres). The API (`:8003` inside the container)
 and Postgres are internal to the compose network - nginx in the `web` container
 proxies `/api` (and `/docs`, `/openapi.json`) to the API. One origin, no CORS.
 
@@ -84,9 +84,9 @@ starts compose and prints/opens the URL:
 .\scripts\docker-up.ps1 -Mode mock   # disposable clone stack
 ```
 
-If `3000` is free it uses `3000`; if busy it tries `3001`, then `3002`, ... until
+If `3002` is free it uses `3002`; if busy it tries `3003`, then `3004`, ... until
 free. The chosen port is printed, shown in Docker Desktop, and available via
-`docker compose port web 3000`.
+`docker compose port web 3002`.
 
 ### Or run compose yourself (the port must already be free)
 
@@ -101,20 +101,20 @@ docker compose up -d --build
 docker compose ps
 
 # 4. Open the app
-Start-Process http://localhost:3000
+Start-Process http://localhost:3002
 ```
 
 What you should see:
 
-- **App:** <http://localhost:3000>
-- **Health:** <http://localhost:3000/api/health> and `/api/health/ready`
-- **API docs:** <http://localhost:3000/docs>
+- **App:** <http://localhost:3002>
+- **Health:** <http://localhost:3002/api/health> and `/api/health/ready`
+- **API docs:** <http://localhost:3002/docs>
 
 Verify from the shell:
 
 ```powershell
-curl.exe -s http://localhost:3000/api/health
-curl.exe -s http://localhost:3000/api/health/ready
+curl.exe -s http://localhost:3002/api/health
+curl.exe -s http://localhost:3002/api/health/ready
 ```
 
 Watch it run / debug:
@@ -132,7 +132,7 @@ Run in the foreground instead of background (Ctrl+C stops it):
 docker compose up --build
 ```
 
-Change the published port (do not kill whatever owns 3000 - just pick another):
+Change the published port (do not kill whatever owns 3002 - just pick another):
 
 ```powershell
 $env:WEB_PORT = "3001"
@@ -174,9 +174,9 @@ docker compose --profile dev up -d --build postgres api-dev frontend
 
 Open:
 
-- **Frontend (Vite, HMR):** <http://localhost:5174>
-- **API directly:** <http://localhost:8001/docs>
-- **Health:** <http://localhost:8001/api/health>
+- **Frontend (Vite, HMR):** <http://localhost:5176>
+- **API directly:** <http://localhost:8003/docs>
+- **Health:** <http://localhost:8003/api/health>
 
 Edit `frontend/src/**` and the browser hot-reloads; edit `backend/app/**` and
 `api-dev` restarts. (Polling is enabled in the container so HMR works on
@@ -191,7 +191,7 @@ docker compose ps
 docker compose --profile dev down
 ```
 
-If `8001` or `5174` is already taken (for example a natively running backend),
+If `8003` or `5176` is already taken (for example a natively running backend),
 change the host port instead of killing the process:
 
 ```powershell
@@ -200,8 +200,8 @@ $env:FRONTEND_PORT = "5184"
 docker compose --profile dev up -d postgres api-dev frontend
 ```
 
-> The `dev` profile publishes the API on `127.0.0.1:8001` and Vite on
-> `127.0.0.1:5174`. Postgres is **not** published (use `docker compose exec` if
+> The `dev` profile publishes the API on `127.0.0.1:8003` and Vite on
+> `127.0.0.1:5176`; Postgres is published on `127.0.0.1:5436` (use `docker compose exec` if
 > you need `psql`).
 
 ---
@@ -448,9 +448,9 @@ Base ports (the runner may bump them by +1 until free):
 
 | Purpose | Base port | Override |
 | --- | --- | --- |
-| Production web (app + `/api` + `/docs`) | `3000` | `WEB_PORT` |
-| Dev API | `8001` | `BACKEND_PORT` |
-| Dev frontend (Vite) | `5174` | `FRONTEND_PORT` |
+| Production web (app + `/api` + `/docs`) | `3002` | `WEB_PORT` |
+| Dev API | `8003` | `BACKEND_PORT` |
+| Dev frontend (Vite) | `5176` | `FRONTEND_PORT` |
 | E2E API / web | `18001` / `15174` | `E2E_API_PORT` / `E2E_WEB_PORT` |
 | Mock API / web / pg | `8002` / `5175` / `15432` | `MOCK_API_PORT` / `MOCK_WEB_PORT` / `MOCK_PG_PORT` |
 
@@ -458,18 +458,18 @@ Base ports (the runner may bump them by +1 until free):
 
 | Compose `ports:` | Meaning | Use it for |
 | --- | --- | --- |
-| `"127.0.0.1:3000:3000"` | fixed port on **loopback** (this machine only) | default; the repo's style |
-| `"3000:3000"` or `"0.0.0.0:3000:3000"` | fixed port on **all interfaces** - reachable from your LAN | avoid unless you really want LAN access |
-| `"127.0.0.1::3000"` | **random** free loopback port Docker chooses | "never collide", but not sequential |
-| `"127.0.0.1:3000-3010:3000"` | Docker picks a free port **inside the range** | "never collide", range-bounded |
+| `"127.0.0.1:3002:3002"` | fixed port on **loopback** (this machine only) | default; the repo's style |
+| `"3002:3002"` or `"0.0.0.0:3002:3002"` | fixed port on **all interfaces** - reachable from your LAN | avoid unless you really want LAN access |
+| `"127.0.0.1::3002"` | **random** free loopback port Docker chooses | "never collide", but not sequential |
+| `"127.0.0.1:3002-3012:3002"` | Docker picks a free port **inside the range** | "never collide", range-bounded |
 
-`127.0.0.1::3000` and a range never collide, but they are **not sequential** -
-Docker may pick `3047` even when `3000` is free. If you need "start at 3000, then
+`127.0.0.1::3002` and a range never collide, but they are **not sequential** -
+Docker may pick `3047` even when `3002` is free. If you need "start at 3002, then
 3001, then 3002 ... until free", use the runner below.
 
 ### Sequential next-free port (what this repo uses)
 
-`scripts/docker-up.ps1` implements exactly the rule "if `3000` is busy use
+`scripts/docker-up.ps1` implements exactly the rule "if `3002` is busy use
 `3001`, then `3002`, ... `3011`":
 
 - It probes the **Windows host** by actually binding the candidate loopback port,
@@ -492,9 +492,9 @@ on its own; no wrapper needed there.
 
 | Dockerfile | Image | What it does |
 | --- | --- | --- |
-| `backend/Dockerfile` | `browser-intelligence-api:1.0.0` | Python 3.12 slim, non-root, `uvicorn` bound `0.0.0.0:8001` inside the container. Never copies `.env`. |
+| `backend/Dockerfile` | `browser-intelligence-api:1.0.0` | Python 3.12 slim, non-root, `uvicorn` bound `0.0.0.0:$BACKEND_PORT (compose sets 8003)` inside the container. Never copies `.env`. |
 | `frontend/Dockerfile` | `browser-intelligence-frontend:1.0.0` | Node 20 Alpine running `npm run dev` (Vite HMR); `node_modules` stays in the image. |
-| `frontend/Dockerfile.prod` | `browser-intelligence-web:1.0.0` | Multi-stage: Node builds the SPA, then nginx 1.27 Alpine serves `dist/` on `:3000` and reverse-proxies `/api` (SSE-safe, streaming). |
+| `frontend/Dockerfile.prod` | `browser-intelligence-web:1.0.0` | Multi-stage: Node builds the SPA, then nginx 1.27 Alpine serves `dist/` on `:3002` and reverse-proxies `/api` (SSE-safe, streaming). |
 
 Build context is the **repository root** for all three (so `scripts/` and
 `docker/` are available). Production nginx is the single origin; the SPA talks to
@@ -528,9 +528,9 @@ key/model from `.env`.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `Bind for 0.0.0.0:3000 failed: port is already allocated` | something else owns the port | use `.\scripts\docker-up.ps1` (auto +1 until free), or set `WEB_PORT` - never kill |
+| `Bind for 0.0.0.0:3002 failed: port is already allocated` | something else owns the port | use `.\scripts\docker-up.ps1` (auto +1 until free), or set `WEB_PORT` - never kill |
 | `web` is `unhealthy` | API not ready yet / crashed | `docker compose logs api`; wait for `/api/health/ready` |
-| Browser shows API errors on `:3000` | you hit the API port directly | in prod use `http://localhost:3000/api/...` (nginx proxies it) |
+| Browser shows API errors on `:3002` | you hit the API port directly | in prod use `http://localhost:3002/api/...` (nginx proxies it) |
 | `.env` changes seem ignored | `restart` reuses the old container env | `docker compose up -d --force-recreate <service>` |
 | `Cannot reach Ollama at http://127.0.0.1:11434` | no host daemon, or wrong URL in a container | run `ollama serve`; set `OLLAMA_BASE_URL=http://host.docker.internal:11434` |
 | Container name already in use | another stack (old project) owns `bi-postgres` etc. | identify it with `docker compose ps -a` / `docker ps`; ask before stopping anything |
@@ -545,7 +545,7 @@ key/model from `.env`.
 # Setup
 Copy-Item .env.example .env              # once; then set GOOGLE_API_KEY
 
-# Production (auto free port: 3000, then 3001, 3002, ...)
+# Production (auto free port: 3002, then 3003, 3004, ...)
 .\scripts\docker-up.ps1
 docker compose ps
 docker compose logs -f api

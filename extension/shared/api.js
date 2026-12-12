@@ -53,7 +53,7 @@ function describeError(response, body) {
 /**
  * @param {string} base  e.g. "http://localhost:3002" (no trailing slash)
  * @param {string} path
- * @param {{method?: string, body?: object, timeout?: number}} [options]
+ * @param {{method?: string, body?: object|FormData, timeout?: number}} [options]
  */
 export async function request(base, path, { method = "GET", body, timeout = 30_000 } = {}) {
   const cleanBase = String(base || "").replace(/\/+$/, "");
@@ -69,7 +69,10 @@ export async function request(base, path, { method = "GET", body, timeout = 30_0
   const timer = setTimeout(() => controller.abort(), timeout);
 
   const headers = {};
-  if (body) headers["content-type"] = "application/json";
+  // Multipart uploads must keep the boundary the browser generates, so only
+  // plain object bodies get the JSON content type.
+  const isForm = typeof FormData !== "undefined" && body instanceof FormData;
+  if (body && !isForm) headers["content-type"] = "application/json";
   // App lock: stored locally, attached to every call when present. Harmless on
   // the exempt routes (/api/health, /api/auth/unlock) and required everywhere else.
   const lockToken = await getAppLockToken();
@@ -81,7 +84,7 @@ export async function request(base, path, { method = "GET", body, timeout = 30_0
       method,
       signal: controller.signal,
       headers,
-      body: body ? JSON.stringify(body) : undefined,
+      body: isForm ? body : body ? JSON.stringify(body) : undefined,
     });
   } catch (error) {
     clearTimeout(timer);
@@ -147,6 +150,17 @@ export const api = {
    */
   saveBulk: (base, items, { fetch: fetchServerSide = false } = {}) =>
     request(base, "/api/ingest/bulk", { method: "POST", body: { items, fetch: fetchServerSide }, timeout: 300_000 }),
+
+  /**
+   * Import a Netscape bookmark file (folder subtree). Returns {queued, blocked,
+   * total, folders}; the server fetches and embeds the pages in the background.
+   */
+  importBookmarks: (base, html, collectionId) => {
+    const form = new FormData();
+    form.append("file", new Blob([String(html)], { type: "text/html" }), "bookmarks.html");
+    if (collectionId) form.append("collection_id", collectionId);
+    return request(base, "/api/ingest/bookmarks", { method: "POST", body: form, timeout: 120_000 });
+  },
 
   /** Progress of a single ingestion job. */
   jobStatus: (base, jobId) => request(base, `/api/ingest/status/${encodeURIComponent(jobId)}`, { timeout: 10_000 }),

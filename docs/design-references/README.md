@@ -3,6 +3,12 @@
 These PNGs are the **UI reference targets** — the page layouts this app is built and
 visually verified against. They are testing artifacts, not marketing assets.
 
+> **Not to confuse with `docs/reference/`**: that folder holds as-built captures
+> for theming review; this one holds the layout targets the app is built against.
+
+> **Not to confuse with `docs/reference/`**: that folder holds as-built captures
+> for theming review; this one holds the layout targets the app is built against.
+
 | File | Page it describes |
 |---|---|
 | `layout-home.png` | Home — sidebar + product landing content |

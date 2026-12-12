@@ -14,7 +14,7 @@ Pick **one** — they do the same things, in the same order:
 **Shared facts for both parts**
 
 - Isolated stack: compose project `bi-e2e`, database `browser_intelligence_e2e`,
-  volumes `bi-e2e-pgdata` + `bi-e2e-ollama`. Production (ports 8001/5174, volume
+  volumes `bi-e2e-pgdata` + `bi-e2e-ollama`. Production (native ports 8003/5175, Docker web 3002, volume
   `browser-intelligence-pgdata`, your real data) is never named or touched.
 - Ports are loopback-only, default API **18001** / web **15174**. If busy, pick the
   next free ones (Part A does this automatically; Part B shows how).
@@ -55,9 +55,9 @@ backend\venv\Scripts\python.exe scripts\e2e.py
 2. `step 1/6 — infrastructure up` → PASS lines for postgres+ollama, then
    `step 2/6` bge-m3 pull (skipped quickly if already in the volume),
    `step 3/6` full stack + `api ready`, `step 4/6` seeding to 25 docs and
-   `all chunks embedded`, `step 5/6` browser flows (7 PASS lines),
+   `all chunks embedded`, `step 5/6` browser flows (a dozen PASS lines),
    `step 6/6` report, then `tearing down ephemeral stack…`
-3. Final line: `RESULT: 13/13 checks passed — report: …\e2e-report\report.json`
+3. Final line reads `RESULT: N/N checks passed — report: …\e2e-report\report.json` (N varies with the run)
 
 Total: ~3–6 minutes (first run longer: image build + model download).
 
@@ -130,7 +130,7 @@ This is the only model this stack installs — chat goes to the real API in B6.
 
 ```powershell
 docker compose -p bi-e2e -f docker-compose.e2e.yml up -d --build
-curl.exe http://localhost:18001/api/health/ready
+curl.exe -s http://localhost:18001/api/health/ready
 ```
 
 *Observe:* containers start; the curl returns `{"status":"ok",…}` within a
@@ -185,7 +185,7 @@ chat model; sample status shows `loaded: 25`.
 docker compose -p bi-e2e -f docker-compose.e2e.yml down -v --remove-orphans
 docker volume ls --filter name=bi-e2e        # expect: (nothing)
 docker ps --filter name=bi-postgres          # production: still Up, untouched
-Invoke-RestMethod http://localhost:8001/api/health   # production: status ok, your real count unchanged
+Invoke-RestMethod http://localhost:8003/api/health   # production: status ok, your real count unchanged
 ```
 
 *Observe:* E2E containers/network/volumes removed (the ~1.2 GB model volume
@@ -232,7 +232,7 @@ it lives in gitignored `.kilo-temp\`; delete it when done (Step C4).
 ### C3. Use and verify the clone
 
 Open **http://localhost:5175/** — a byte-identical copy of your library
-(verified 2026-12-07: 249 docs / 2,611 embedded chunks on both sides), or:
+(a point-in-time measurement from 2026-12-07 — 249 docs / 2,611 embedded chunks on both sides; your counts will differ), or:
 
 ```powershell
 Invoke-RestMethod http://localhost:8002/api/stats
@@ -250,7 +250,7 @@ mounted, named, or stopped by this stack.
 docker compose -p bi-mock -f docker-compose.mock.yml down -v --remove-orphans
 Remove-Item .\.kilo-temp\prod-clone.dump
 docker volume ls --filter name=bi-mock     # expect: (nothing)
-Invoke-RestMethod http://localhost:8001/api/health   # production still ok, real counts unchanged
+Invoke-RestMethod http://localhost:8003/api/health   # production still ok, real counts unchanged
 ```
 
 ---
@@ -263,7 +263,7 @@ Invoke-RestMethod http://localhost:8001/api/health   # production still ok, real
 | `port is already allocated` | Pick the next free ports (B1 env vars; Part A does this automatically) — never kill the holder |
 | Chat returns `rate_limited` 429 | Real Gemini daily quota for that model — switch model in Settings or wait for the reset estimate in the message |
 | Seed POST returns 422 mentioning never-save | A seeded URL matched your prod never-save rules copied via `.env` — check the URL in the message |
-| Frontend loads but API calls fail inside E2E web | You opened production's port (5174) by mistake — E2E web is 15174 (or your chosen port) |
+| Frontend loads but API calls fail inside E2E web | You opened a production port (5175 native / 5176 Docker dev) by mistake — E2E web is 15174 (or your chosen port) |
 | `ollama pull` stalls | Network is slow, not stuck — bge-m3 is ~1.2 GB; re-running the pull resumes from cache |
 
 ## Disk footprint (measured 2026-12-07)

@@ -9,21 +9,22 @@ static, copy-pasteable form (U-DOC-05).
 
 ## Fixed architecture (this deployment)
 
-- **Vector space is `ollama:bge-m3@1024d`.** The pgvector column is 1024-wide
-  (`EMBEDDING_DIMENSION=1024`), built around **BGE-M3** (1024-d, multilingual,
-  8k context). Treat **1024 as fixed**: an embedding model is a DO only if it
-  emits exactly 1024 numbers in this deployment (natively, or by truncation
-  set to 1024). Anything else is a DON'T — it does not “switch the dimension,”
-  it breaks the column.
+- **Vector space in this deployment is `ollama:bge-m3@1024d` (per `.env.example`).** The pgvector
+  column is 1024-wide (`EMBEDDING_DIMENSION=1024` in this repo's `.env.example`),
+  built around **BGE-M3** (1024-d, multilingual, 8k context). Treat **1024 as fixed**:
+  an embedding model is a DO only if it emits exactly 1024 numbers in this deployment
+  (natively, or by truncation set to 1024). Anything else is a DON'T — it does not
+  “switch the dimension,” it breaks the column. (Code default is `nomic-embed-text` @768d;
+  the `.env.example` pin is what makes it 1024d/BGE-M3.)
 - **Chat and embedding are independent arms.** `LLM_PROVIDER` and
   `EMBEDDING_PROVIDER` are separate switches; all four hosted/local combinations
   are legal. Only the chat arm can be overridden per question
   (`ChatRequest.provider` / `ChatRequest.model`); embedding and reranker are
   process-level (.env + restart).
-- **Only implemented providers exist.** Chat: `gemini`, `ollama`, `offline`.
-  Embedding: `gemini`, `ollama`, `local` (hashed fallback). A great model behind
-  a provider with no code arm (OpenAI, Anthropic, Cohere, Voyage…) is a DON'T
-  here, however free its tier is.
+- **Only implemented providers exist.** Chat: `gemini`, `nvidia`, `openai`, `ollama`,
+  `offline`. Embedding: `gemini`, `ollama`, `local` (hashed fallback). A great model behind
+  a provider with no code arm (Anthropic, Cohere, Voyage…) is a DON'T here,
+  however free its tier is.
 - **Names are provider-shaped.** Ollama = `name:tag`, pulled locally first.
   Gemini = plain name, no `:` or `/`. Cross-shaped names are dropped, not fixed.
 
@@ -65,7 +66,7 @@ provider shape.
 - `qwen2.5:7b` — strong local instruct model, good multilingual manners.
 
 ✅ **DO — remote/free-tier (Gemini API; add the name to `GEMINI_LLM_MODELS`)**
-- `gemini-3.1-flash-lite` — current fast default; frontier quality at flash-lite cost.
+- `gemini-3.1-flash-lite` — the capacity fallback when the 3.5 family is 503ing (`GEMINI_FAST_MODEL` default remains `gemini-3.5-flash-lite`).
 - `gemini-3.5-flash-lite` — fastest, most cost-effective 3.5 model; high-throughput pick.
 - `gemini-2.5-flash-lite` — budget 2.5 still served via API; cheap and quick.
 - `gemini-3.8-flash` — stronger stable Flash when answers matter more than speed.
@@ -74,7 +75,7 @@ provider shape.
 - `bge-m3` (or any embedding model) as chat — it only returns vectors, writes no answers.
 - Image/TTS/Live Gemini models (`*-image`, `*-tts`, `*-live`) — wrong modality for text chat.
 - `gemini-2.0-flash` / `gemini-2.0-flash-lite` — shut down.
-- `gemini-2.5-flash`, `gemini-2.5-pro` — deprecated; API calls auto-route to replacements, so pin the replacement name instead (`gemini-3.5-flash-lite` / `gemini-3.8-flash`).
+- `gemini-2.5-flash`, `gemini-2.5-pro` — still offered in `GEMINI_LLM_MODELS`; prefer the 3.5 family for new pins.
 - Any Ollama name not actually pulled, or a 32B+ pulled model on an 8 GB GPU — it will not load/run acceptably.
 - OpenAI/Claude/etc. model names — no provider arm exists in this codebase.
 - `offline` considered a “model” — it is the extractive fallback arm, not a generative LLM.
@@ -88,12 +89,11 @@ tightest gate in the system — width is destiny.
 ✅ **DO — local (Ollama)**
 - `bge-m3` — **the incumbent**: native 1024-d, multilingual (100+ languages), 8k context.
 - `mxbai-embed-large` — native 1024-d, English-strong general embedder.
-- `bge-large` — native 1024-d BGE; English-focused, so multilingual corpora lose BGE-M3's edge.
-- `qwen3-embedding:0.6b` — the 0.6B Qwen3 embedder is the 1024-d member of its family (larger siblings are wider — check the tag's width before pulling).
-- `snowflake-arctic-embed2` — matryoshka family; DO **only** with `OLLAMA_EMBEDDING_DIMENSIONS=1024` set so it emits exactly 1024.
+- Any other **pulled** Ollama model emitting exactly 1024 dimensions works even
+  if it is not in the UI's starter list — pull the tag first; the width gate still applies.
 
 ✅ **DO — remote/free-tier (Gemini only — the only implemented remote arm)**
-- `gemini-embedding-001` @ **1024** — flexible output (128–3072); set `output_dimensionality=1024`. Free tier via AI Studio (rate-limited). Incumbent alternative to BGE-M3 only after a full re-embed.
+- `gemini-embedding-001` — flexible output (128–3072); this deployment sets `output_dimensionality=1024` (`EMBEDDING_DIMENSION=1024`), while the code default dimension is 768. Free tier via AI Studio (rate-limited). Incumbent alternative to BGE-M3 only after a full re-embed.
 - `gemini-embedding-2` @ **1024** — same flexible sizing; note it uses task instructions in the prompt instead of `task_type`, and its space is incompatible with 001 (full re-embed either way).
 
 ❌ **DON'T**
@@ -112,13 +112,13 @@ weights + tokenizer) selected by `RERANKER_MODEL_PATH` (+ `RERANKER_DEVICE`),
 else exists in this codebase.
 
 ✅ **DO — local cross-encoder folders (download the folder, point the path at it)**
-- `reranker_models/ms-marco-MiniLM-L12-v2` (local copy of `cross-encoder/ms-marco-MiniLM-L-12-v2`) — the current reranker; fast, proven here.
+- `reranker_models/ms-marco-MiniLM-L12-v2` (local copy of `cross-encoder/ms-marco-MiniLM-L-12-v2`) — the offered local option; reranking itself is opt-in (`ENABLE_RERANKING`, off in code by default; `.env.example` turns it on).
 - `cross-encoder/ms-marco-MiniLM-L-6-v2` — smaller/faster sibling for weaker hardware.
 - `BAAI/bge-reranker-base` — stronger general reranker; heavier download + slower scoring.
 - `BAAI/bge-reranker-v2-m3` — multilingual reranker, matches BGE-M3's language coverage.
 
 ✅ **DO — remote/free-tier LLM judges (only with `RERANKER_MODEL_PATH` empty)**
-- `gemini-3.1-flash-lite` as judge — fast enough for listwise ranking, current default family.
+- `gemini-3.1-flash-lite` as judge — fast enough for listwise ranking (capacity fallback family).
 - `gemini-3.5-flash-lite` as judge — cheapest/fastest judge option.
 - `gemini-2.5-flash-lite` as judge — budget judge while it remains served.
 - `gemini-3.8-flash` as judge — best judgment quality when rerank precision matters most.
@@ -134,6 +134,6 @@ else exists in this codebase.
 ## The one-line version
 
 Chat: any pulled Ollama instruct model or plain-named Gemini text model ✅ ·
-Embedding: Ollama/Gemini only, exactly **1024-d** (BGE-M3 is the standard) ✅ ·
+Embedding: Ollama/Gemini only, exactly **1024-d** (BGE-M3 is the standard in this deployment; code default is 768d/nomic-embed-text) ✅ ·
 Reranker: local cross-encoder folder, or the chat model as judge ✅ ·
 Everything else, however popular: ❌.

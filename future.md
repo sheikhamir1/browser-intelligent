@@ -157,22 +157,15 @@ still scoped RAG.
 4. **Model badge check (DONE 2026-12-04).** Resolved by CHAT-BADGE-01: the chat header now
    shows the engine/model that actually answered (from the streamed `meta`/`done` frames), not
    the conversation's stored default — verified live for gemini-3.5-flash-lite and llama3.2:1b.
-5. **Update the 2 ChatMessage tests (DONE).** The frontend suite is now 104/104 green across
-   13 files (these were updated in an earlier session to assert the per-message sources rail).
+5. **Update the 2 ChatMessage tests (DONE).** The frontend suite is now fully green —
+   45 test files, 268 tests at the last full run (updated in an earlier session to assert
+   the per-message sources rail).
    Stale note kept for traceability only.
-   `src/components/chat/__tests__/ChatMessage.test.jsx` has 2 tests still asserting the OLD
-   behaviour that the per-message sources rail replaced:
-   - *"calls onCitation with the marker number when it is clicked"* — the callback is now
-     `(message, number)` (it pins the message's sources first), so the assertion must
-     expect two arguments;
-   - *"lists the cited passage and its scores so a claim can be verified"* — the inline
-     `<SourceList>` was removed on purpose; sources now live in the right rail, so the test
-     should assert the eye button and an `onShowSources(message)` callback instead.
-   Everything else is green: 94/96 tests, lint clean, build passes. **Fix these two, then re-run
-   `npm test`.**
+   Stale note kept for traceability only - the two historical assertions it referenced
+   have long since been superseded by the current `ChatMessage` test file.
 6. **Finish U-SEC-01's Docker half (DONE 2026-12-03).** Compose published ports are now
-   prefixed with `127.0.0.1:` (postgres/api/frontend in `docker-compose.yml`, web in
-   `docker-compose.prod.yml`). **Resume:** none — done.
+   prefixed with `127.0.0.1:` (postgres/web in `docker-compose.yml`; there is no separate
+   `docker-compose.prod.yml` — production is the default file). **Resume:** none — done.
 5. **Then the roadmap below**, in this order: ~~F-UX-02 global search~~ **(DONE 2026-12-05 — the
    command palette server-searches documents + conversations in one box)**, ~~U-UX-01 first-run onboarding~~ **(DONE 2026-12-05 — 4-step setup wizard, auto-opens on an empty library, reopenable from Home)**, ~~U-DATA-05 + U-ING-05 bulk re-index with progress~~ **(DONE 2026-12-05 — one bulk
    call for the selection / whole corpus, confirm-first, jobs-pill progress)**, ~~U-DATA-03 + U-UX-07 soft-delete + undo toast~~ **(DONE 2026-12-06 — Trash with restore/permanent + Undo toast)**, ~~U-UX-03 state audit~~ **(DONE 2026-12-06 — Settings/Chat skeleton+error gaps fixed)**, ~~U-UX-04 a11y audits~~ **(DONE 2026-12-06 — skip link, mobile nav dialog trap/Esc/focus-return, drawer-tab arrows)**,
@@ -186,9 +179,10 @@ still scoped RAG.
    (multilingual embeddings preset — no multilingual RAG), U-ING-01
    (PDF/Office ingestion), U-TEST-02 (Playwright E2E).
 
-**Port reference (corrected 2026-12-02):** dev frontend **5174** in Docker / **5173** native ·
-API **8001** · prod nginx **3000** (prod only) · Postgres **5434** (Docker, never published on
-all interfaces) · Ollama **11434**.
+**Port reference (corrected 2026-12-02, pins updated 2026-12-11):** dev frontend **5176** in
+Docker / **5175** native · API **8003** · prod nginx **3002** (prod only) · Postgres **5436**
+(Docker, loopback-published only) · Ollama **11434**. (Code defaults when unset: API 8001 ·
+Vite 5173 · Postgres internal 5432.)
 
 ---
 
@@ -238,7 +232,7 @@ stay, because a local server is still reachable by things that are not "you":
    ports, so anyone on the same Wi-Fi can read/delete the whole corpus. This is the single
    most important fix.
 2. **`Host` / `Origin` allowlist (DNS-rebinding & cross-origin defense).** A malicious page you
-   visit can try to POST to `http://localhost:8001` (DNS rebinding bypasses CORS). A tiny
+   visit can try to POST to `http://localhost:8003` (DNS rebinding bypasses CORS). A tiny
    middleware that accepts only `localhost`/`127.0.0.1` hosts and known web/extension origins
    closes this without any login.
 3. **Keep the input-side guards that already exist or should:** SSRF guard on URL ingest,
@@ -266,11 +260,12 @@ Everything else is normal product improvement.
 - [x] **U-SEC-01 — Bind loopback by default.** `BACKEND_HOST` already defaults to
       `127.0.0.1` in `backend/app/core/config.py` (done). **Remaining:** publish the Docker
       ports on the loopback interface explicitly instead of every interface —
-      dev: `127.0.0.1:${BACKEND_PORT:-8001}:8001` (API) and
-      `127.0.0.1:${FRONTEND_PORT:-5174}:5174` (Vite; the *native* frontend is 5173);
-      prod: `127.0.0.1:${WEB_PORT:-3000}:3000` (nginx — 3000 is the **prod** web port only)
-      and `127.0.0.1:8001:8001`; Postgres is never published (local dababase only,
-      `127.0.0.1:5434:5432` at most). **P0 · S · Phase 0.**
+      dev profile: `127.0.0.1:${BACKEND_PORT:-8003}:8003` (API) and
+      `127.0.0.1:${FRONTEND_PORT:-5176}:5176` (Vite; the *native* frontend is 5175);
+      prod (default file): `127.0.0.1:${WEB_PORT:-3002}:3002` (nginx — 3002 is the **prod**
+      web port only) and Postgres `127.0.0.1:${POSTGRES_PORT:-5436}:5432` (loopback-published
+      so native backend runs can reach it; the API itself is expose-only in prod).
+      **P0 · S · Phase 0.**
       Accept: the API and DB are unreachable from another machine on the LAN. *Done 2026-12-06 ? verified loopback defaults (backend host + all compose ports 127.0.0.1-bound) with regression test.*
 - [x] **U-SEC-02 — `Host`/`Origin` allowlist middleware (DNS-rebinding / CSRF defense).** *Done — see SEC-01.*
       Accept only `localhost`/`127.0.0.1` in `Host`; allow only the configured web origins and
@@ -540,9 +535,9 @@ Everything else is normal product improvement.
 - [x] **F-UX-14 — Keyboard shortcut cheat-sheet (press `?`).** **P2 · S · Phase 1.**
 - [x] **F-UX-15 — Activity/timeline feed** of recent saves/imports/answers. **P2 · M · Phase 2.**
 - [x] **F-UX-16 — Installable PWA** (offline app shell + add-to-homescreen). **P2 · M · Phase 3.**
-      *Done 2026-12-07 — `public/manifest.webmanifest` (standalone, `/` scope, `#070b14`
+      *Done 2026-12-07 — `frontend/public/manifest.webmanifest` (standalone, `/` scope, `#070b14`
       Midnight theme/background, 192/512 any + 512 maskable icons) + hand-written
-      `public/sw.js` (no build plugin): versioned shell cache discovered from the
+      `frontend/public/sw.js` (no build plugin): versioned shell cache discovered from the
       served HTML (hashed JS/CSS/fonts), skipWaiting + claim, old caches pruned,
       navigations network-first → cached shell offline, static assets cache-first;
       **`/api/*` bypassed entirely** (never stale, never buffered SSE) along with
@@ -637,7 +632,7 @@ Everything else is normal product improvement.
         reuses the existing prod images/entrypoints but with project name `bi-e2e`, its own
         pgvector block, own volume, `POSTGRES_DB=browser_intelligence_e2e`, loopback-only
         ports (API 18001 / frontend 15174, increment-if-busy); the running production stack
-        (:8001/:5174 + its `pgdata` volume) is never named, shared, or stopped. (2) A built-in
+        (native :8003/:5175, Docker web :3002 + its `pgdata` volume) is never named, shared, or stopped. (2) A built-in
         seeder (API-only) generates 20–30 varied mock documents
         (default 25; topics/tags/folders, some deliberately duplicate/dead-link edge cases)
         and ingests them via `POST /api/ingest/text` so chunking, jobs, the embedding gate,
@@ -766,10 +761,10 @@ BACKUP_DIR=./backups
 ## Appendix B — New endpoints (local-only, no auth)
 
 ```
-GET  /api/version
-GET  /api/system/status        consolidated health for the UI status page
+GET  /api/version               build version
+GET  /api/health · /api/metrics  status-page data (health + Prometheus metrics)
 POST /api/ingest/file          PDF/Office upload (Phase 2)
-POST /api/admin/reindex-all     bulk re-embed with progress (local admin)
+POST /api/documents/reindex     bulk re-embed with progress
 ```
 
 ## Appendix C — Data-model changes (local-only)

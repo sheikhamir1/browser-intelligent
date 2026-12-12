@@ -30,7 +30,8 @@
     "tabs",
     "scripting",
     "contextMenus",
-    "alarms"
+    "alarms",
+    "bookmarks"
   ],
   "host_permissions": [
     "http://*/*",

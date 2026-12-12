@@ -10,17 +10,17 @@ Docker below), Ollama with the models pulled.
 
 ```bash
 # 1. Database (Docker just for Postgres is the easiest path)
-docker compose up -d postgres        # pgvector/pgvector:pg17 (internal to the compose network)
+docker compose up -d postgres        # pgvector/pgvector:pg17, published on loopback 127.0.0.1:5436
 
 # 2. Backend
 cp .env.example .env                 # set POSTGRES_PASSWORD + provider choices
-cd backend && python -m venv venv && source venv/bin/activate
+cd backend && python -m venv venv && .\venv\Scripts\Activate.ps1   # Windows; macOS/Linux: source venv/bin/activate
 pip install -r requirements.txt
 ollama pull llama3.2:1b && ollama pull bge-m3
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8001   # single worker only
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8003   # single worker only (this repo's .env pin)
 
 # 3. Frontend (separate terminal)
-cd frontend && npm install && npm run dev    # http://localhost:5173
+cd frontend && npm install && npm run dev    # http://localhost:5175
 ```
 
 The architecture is fixed at **BGE-M3 @ 1024 dimensions**
@@ -29,12 +29,13 @@ The architecture is fixed at **BGE-M3 @ 1024 dimensions**
 ## Option B — Docker Compose (dev)
 
 ```bash
-docker compose up -d        # Postgres + API (--reload) + Vite dev server
-# API http://localhost:8001 · Frontend http://localhost:5174 · Postgres 127.0.0.1:5434
+docker compose up -d        # production shape (no profile): Postgres + API + web
+# Web http://localhost:3002 · Postgres 127.0.0.1:5436 (API internal only)
+# Dev profile (`--profile dev`): API http://localhost:8003 · Frontend http://localhost:5176
 ```
 
 Production-shaped stack: `docker-compose.yml` (the default file; built frontend served by
-nginx on `:3000`, `/api` proxied; `--profile dev` adds the hot-reload services). Both compose
+nginx on `:3002`, `/api` proxied; `--profile dev` adds the hot-reload services). Both compose
 files (`docker-compose.yml`, `docker-compose.e2e.yml` for ephemeral testing) bind ports to loopback.
 
 ## Offline / private mode
@@ -77,8 +78,8 @@ embeddings); **Import** restores it and re-embeds under the current model.
 
 - **Single worker only:** never `--workers N` — jobs and provider singletons
   live in process memory.
-- **Ports:** dev defaults are Postgres `5434`, API `8001`, Vite `5173` native
-  / `5174` Docker, Ollama `11434`. If a port is busy, increment it and point
+- **Ports:** dev defaults are Postgres `5436`, API `8003`, Vite `5175` native
+  / `5176` Docker, Ollama `11434`. If a port is busy, increment it and point
   the frontend's `VITE_PROXY_TARGET` at the matching backend — and always
   test through the frontend URL that proxies to the backend you started.
 - **Interrupted jobs resume** on startup (queued jobs are rescheduled);

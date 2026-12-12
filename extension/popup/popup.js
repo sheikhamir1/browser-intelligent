@@ -7,6 +7,7 @@
  *   - No innerHTML with page-derived data. Titles and error strings come from
  *     arbitrary websites, so everything is built with textContent / createElement.
  */
+import { flattenFolders, getBookmarkTree } from "../shared/bookmarks.js";
 import { extractPage } from "../shared/extract.js";
 
 const $ = (id) => document.getElementById(id);
@@ -32,6 +33,9 @@ const state = {
   tab: null,
   preview: null, // the read-only scrape of the active tab
   saveableTabs: [],
+  bookmarkFolders: [],
+  bookmarkError: "",
+  bookmarksLoaded: false,
   busy: false,
 };
 
@@ -52,6 +56,9 @@ function setBusy(busy, label = "Working...") {
   for (const id of ["save-page", "save-selection", "save-tabs", "url-form"]) {
     const node = $(id);
     if (node) node.disabled = busy || node.dataset.disabled === "true";
+  }
+  for (const button of document.querySelectorAll(".bm-import")) {
+    button.disabled = busy || button.dataset.empty === "true";
   }
   $("save-page").querySelector(".btn-label").textContent = busy ? label : "Save this page";
   status(busy ? label : "", "busy");
@@ -148,6 +155,67 @@ function timeAgo(ms) {
   return `${Math.round(seconds / 86_400)}d ago`;
 }
 
+/* ------------------------------------------------------------ bookmark folders */
+
+function renderBookmarkFolders() {
+  const list = $("bm-list");
+  list.replaceChildren();
+  const query = $("bm-filter").value.trim().toLowerCase();
+  const visible = state.bookmarkFolders.filter(
+    (folder) => !query || folder.title.toLowerCase().includes(query) || folder.path.join(" / ").toLowerCase().includes(query),
+  );
+
+  for (const folder of visible) {
+    const row = el("div", "bm-row");
+    row.setAttribute("role", "listitem");
+    row.style.paddingLeft = `${Math.min(folder.depth, 6) * 12}px`;
+
+    const info = el("div", "bm-info");
+    info.append(el("span", "bm-name", folder.title));
+    const parent = folder.path.slice(0, -1).filter(Boolean).join(" / ");
+    if (parent) info.append(el("span", "bm-path", parent));
+    row.append(info);
+
+    row.append(el("span", "bm-count", `${folder.urlCount} link${folder.urlCount === 1 ? "" : "s"}`));
+
+    const button = el("button", "bm-import", "Import");
+    button.type = "button";
+    button.dataset.folderId = folder.id;
+    button.dataset.empty = String(folder.urlCount === 0);
+    button.disabled = state.busy || folder.urlCount === 0;
+    row.append(button);
+    list.append(row);
+  }
+
+  const empty = $("bm-empty");
+  empty.hidden = visible.length > 0;
+  if (!visible.length) {
+    empty.textContent = state.bookmarkError
+      ? state.bookmarkError
+      : state.bookmarkFolders.length
+        ? "No folders match that filter."
+        : "No bookmark folders with links found yet.";
+  }
+  $("bm-filter").hidden = state.bookmarkFolders.length <= 6;
+}
+
+/**
+ * Reading the tree is local and cheap, so it is refreshed whenever the section
+ * is opened (bookmarks can change while the popup is alive).
+ */
+async function loadBookmarkFolders() {
+  try {
+    const tree = await getBookmarkTree();
+    state.bookmarkFolders = flattenFolders(tree).filter((folder) => folder.urlCount > 0);
+    state.bookmarkError = "";
+  } catch (error) {
+    state.bookmarkFolders = [];
+    state.bookmarkError = String(error?.message ?? error);
+  }
+  state.bookmarksLoaded = true;
+  renderBookmarkFolders();
+}
+
 /* -------------------------------------------------------------------- loading */
 
 async function loadActiveTab() {
@@ -186,6 +254,8 @@ async function refresh({ scrapeTab = true } = {}) {
   renderPageCard();
   renderSelectionAndTabs();
   renderHistory();
+  if (!state.bookmarksLoaded) await loadBookmarkFolders();
+  else renderBookmarkFolders();
 
   $("tag-input").placeholder = state.settings.defaultTags ? `default: ${state.settings.defaultTags}` : "research, to-read";
 
@@ -283,6 +353,35 @@ $("url-form").addEventListener("submit", async (event) => {
     $("url-input").value = "";
     await refresh({ scrapeTab: false });
   }, "Queueing URL...");
+});
+
+$("bookmark-import").addEventListener("toggle", () => {
+  if ($("bookmark-import").open) void loadBookmarkFolders();
+});
+
+$("bm-filter").addEventListener("input", renderBookmarkFolders);
+
+$("bm-list").addEventListener("click", (event) => {
+  const button = event.target.closest(".bm-import");
+  if (!button || state.busy) return;
+  const folder = state.bookmarkFolders.find((item) => item.id === button.dataset.folderId);
+  if (!folder) return;
+  // A folder import is many fetches + embeddings; make the large case explicit.
+  if (folder.urlCount > 50 && !window.confirm(`Import ${folder.urlCount} bookmarks from "${folder.title}"? They are fetched and embedded in the background and can take a while.`)) {
+    return;
+  }
+  void (async () => {
+    const result = await guard(
+      () => send("IMPORT_BOOKMARK_FOLDER", { folderId: folder.id }),
+      `Importing "${folder.title}"...`,
+    );
+    if (!result) return;
+    const skipped = Number(result.blocked) || 0;
+    status(
+      `Queued ${result.queued} bookmark(s) for indexing${skipped ? `; ${skipped} skipped (never-save)` : ""}. Watch the Library for progress.`,
+      "ok",
+    );
+  })();
 });
 
 $("refresh").addEventListener("click", () => void guard(() => refresh(), "Refreshing..."));

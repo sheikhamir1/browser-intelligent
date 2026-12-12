@@ -57,7 +57,7 @@ flowchart LR
 | Database | PostgreSQL 17 · pgvector (HNSW) · `tsvector` GIN for keyword search |
 | Frontend | React 19 + Vite 8 + Tailwind v4, plain **JavaScript/JSX** (no TypeScript), react-query, zustand, Radix, framer-motion, react-markdown, **react-resizable-panels v4** (the panel shell) |
 | Extension | Manifest V3, zero dependencies, load-unpacked |
-| Providers | Chosen per arm: `gemini` (hosted) or `ollama` (local) or `offline`. The current working copy runs **Ollama end-to-end** — chat `llama3.2:1b`, embeddings `bge-m3` (1024-d) — plus a local cross-encoder reranker |
+| Providers | Chosen per arm — chat: `gemini`/`nvidia`/`openai`/`ollama`/`offline`; embeddings: `gemini`/`ollama`/`local` (hashed). This repo's `.env.example` defaults to **NVIDIA chat** (`minimaxai/minimax-m3.1-flash`) + **Ollama `bge-m3` embeddings** (1024-d), plus a local cross-encoder reranker (opt-in). The code's built-in Ollama defaults are `llama3.1:8b` chat / `nomic-embed-text` embeddings |
 
 ---
 
@@ -131,7 +131,7 @@ Reference screenshots for every page live in [`docs/design-references/`](docs/de
 | PostgreSQL | **15+** with **pgvector 0.5+** | `psql -c "select extversion from pg_extension where extname='vector'"` | Docker path needs nothing installed (see step 3) |
 | Docker | 24+ / Docker Desktop 4.25+ | `docker compose version` | only needed for the Compose paths (and it is the easiest way to get pgvector even locally) |
 | Gemini API key | — | — | <https://aistudio.google.com/apikey>; free tier is enough for local use. Skip it entirely with the offline providers |
-| Chrome | 114+ | `chrome://version` | MV3 service-worker APIs used here (`chrome.scripting`, `storage.session`) |
+| Chrome | 116+ | `chrome://version` | MV3 service-worker APIs used here (`chrome.scripting`, `storage.session`) |
 
 **One `.env` file is the whole configuration surface.** It lives at the repo root and is read by the
 backend (native and containerised), by `scripts/*.sh`, and by docker compose.
@@ -260,13 +260,13 @@ Realistically, Option 1 is less work on Windows and gives identical URLs.
 ### 3. Create the schema
 
 ```bash
-cd backend && source .venv/bin/activate
+cd backend && .\venv\Scripts\Activate.ps1   # Windows; macOS/Linux: source venv/bin/activate
 python -m app.db.init_db
 ```
 
 Idempotent: it runs `CREATE EXTENSION IF NOT EXISTS vector`, creates the tables, and builds the
 vector and full-text indexes. It prints a `Database initialised:` block with `tables_created`,
-`vector_index` (`hnsw` or `ivfflat`), `documents`, `chunks`, `embedded_chunks`, `reconciled_jobs`
+`vector_index` (`hnsw`, `ivfflat` or `none`), `documents`, `chunks`, `embedded_chunks`, `reconciled_jobs`, `migrations_applied`, `expired_jobs`
 and the effective embedding dimension — and it exits `2`
 with a warning if the stored vectors' dimension disagrees with `EMBEDDING_DIMENSION`, instead of
 letting you discover that at query time. Re-run it after model changes; `AUTO_INIT_SCHEMA=true`
@@ -296,8 +296,8 @@ curl -s localhost:8003/api/health | python3 -m json.tool   # "status": "ok"
 open http://localhost:8003/docs                             # Swagger UI
 ```
 
-If that `curl` prints `Expecting value: line 1 column 1`, the API is **not** running (or an `.env`
-with `VITE_API_URL` pointed your shell at the frontend) — see
+If that `curl` prints `Expecting value: line 1 column 1`, the API is **not** running (or something
+else is listening on the port) — see
 [troubleshooting](#troubleshooting).
 
 ### 5. Put something in it (optional but recommended)
@@ -307,8 +307,8 @@ bash scripts/seed_samples.sh
 ```
 
 Five real pages + one pasted note go through the full pipeline (extract → chunk → embed). It prints a
-JSON line per document with `document_id`, `chunk_count`, `created`/`duplicate_of`. Expect roughly
-`5 documents / 50 chunks / 50 embedded`.
+JSON line per document with `document_id`, `chunk_count`, `created`/`duplicate_of`. Document count is 6
+(5 URLs + 1 note); chunk and embedded counts depend on the pages' size and are reported at runtime.
 
 Windows PowerShell equivalent (no bash needed):
 
@@ -335,7 +335,7 @@ Open **<http://localhost:5175>**. Ask: *"What chunk overlap does the corpus desc
 see streamed tokens, a source rail, and `[1]`-style markers that open the exact chunk in a drawer.
 
 No extra configuration is needed: the dev server proxies `/api` → `http://127.0.0.1:8003`
-(`VITE_PROXY_TARGET` in `frontend/vite.config.js`). That is why the browser bundle contains no
+(`VITE_PROXY_TARGET` in `frontend/.env`; the committed `frontend/vite.config.js` fallback default is `:8001`, and `frontend/.env.example` ships `:8003` — the pinned value). That is why the browser bundle contains no
 backend origin and CORS never comes up in local runs. If you prefer the frontend to call the API
 directly (e.g. from another machine), set `VITE_API_URL=http://<host>:8003` in `frontend/.env` **and**
 add your origin to `CORS_ORIGINS` in the root `.env`, then restart both servers.
@@ -376,7 +376,7 @@ What that starts:
 | --- | --- | --- | --- |
 | `postgres` | `pgvector/pgvector:pg17` | (not published) | volume `browser-intelligence-pgdata`; `docker/init/01-pgvector.sql` enables the extension on first create |
 | `api` | `backend/Dockerfile` | `8003` (`BACKEND_PORT`) | `--reload`, `./backend/app` mounted, schema auto-init on boot |
-| `frontend` | `frontend/Dockerfile` | `5176` (`FRONTEND_PORT`) | `npm run dev --host`, `./frontend/src` mounted, `/api` proxied to `http://api:8003` |
+| `frontend` | `frontend/Dockerfile` | `5176` (`FRONTEND_PORT`) | `npm run dev --host`, `./frontend/src` mounted, `/api` proxied to `http://api-dev:8003` |
 
 Day-to-day:
 
@@ -384,7 +384,7 @@ Day-to-day:
 docker compose --profile dev logs -f api-dev frontend       # streaming logs
 docker compose --profile dev exec api-dev python -m pytest -q
 docker compose --profile dev exec api-dev python -m app.db.init_db     # only after model changes
-bash scripts/seed_samples.sh                          # host curl -> published :8003
+bash scripts/seed_samples.sh                          # host curl -> published :8003 (seed_samples.sh defaults BASE=http://localhost:8001; override with BASE=http://localhost:8003)
 docker compose --profile dev restart api-dev          # nudge (rarely needed: --reload is on)
 docker compose --profile dev down                     # stops dev profile; data survives
 docker compose --profile dev down -v                  # DELETES the indexed documents
@@ -526,6 +526,7 @@ What the popup can do:
 | Save selection | `POST /api/ingest/text` | ≥ 20 chars; becomes a note tagged `selection`, linked to the page URL |
 | Save *N* tabs | `POST /api/ingest/bulk` | every other http(s) tab in the window, capped at 50, with a confirm step |
 | Save by URL | `POST /api/ingest/url` | for pages an extension may not read (`chrome://`, the Web Store, PDFs) — the server fetches |
+| Import a bookmark folder | `POST /api/ingest/bookmarks` | lists the browser's bookmark folders; folder names become tags, pages are fetched/embedded in the background |
 | Right-click menu | as above | "Save this page", "Save selection as a note", "Save linked page" |
 
 Behaviour worth knowing:
@@ -537,6 +538,9 @@ Behaviour worth knowing:
   "Clear save log" in options deletes that log only — never your documents.
 - **Restricted pages** (browser internals, Web Store) cannot be injected into; the popup says so
   instead of failing silently, and "Save by URL" is the way around it.
+- **Bookmark import** lists folders in the popup (browsers do not allow extension context-menu
+  items on bookmark folders). Only http(s) links are sent, duplicates and never-save hosts are
+  dropped, and the default collection applies. See `use-extension.md` §7.
 - **Settings** (gear icon): API base URL, dashboard URL, a **default collection** every save is
   filed into ("" = unfiled), an **App lock** unlock (passphrase -> a token kept only on this
   machine, used when the backend runs with `APP_LOCK_PASSPHRASE`), capture mode, char cap, default
@@ -615,7 +619,7 @@ curl -Ns localhost:8003/api/chat/stream -H 'content-type: application/json' \
   -d '{"message":"What overlap size does the corpus recommend?","include_sources":true}'
 
 # 4. the dashboard
-open http://localhost:5175      # compose dev; prod build: http://localhost:3002
+open http://localhost:5176      # compose dev; prod build: http://localhost:3002
 ```
 
 Expected: `"status":"ok"` with `checks.database.ok=true` and an embedding dimension of `1024`;
@@ -650,15 +654,16 @@ curl -s localhost:8003/api/documents -G --data-urlencode "limit=200" |
   xargs -I{} curl -s -X POST localhost:8003/api/documents/{}/reindex
 ```
 
-(In the UI it is **Library → header checkbox to select all → Re-index**; the table selects one page at a
-time, so a large corpus needs one click per page. Progress shows inline on each row.)
+(In the UI it is **Library → header checkbox to select all → Re-index**; the table can also re-index
+a single page from its row menu. Progress shows inline on each row.)
 
 ---
 
 ## Providers: Gemini and local, chosen independently
 
-The chat model and the embedding model are **two settings, not one**. Each resolves to
-`gemini` (hosted), `ollama` (a local daemon) or the keyless arm, and the interesting
+The chat model and the embedding model are **two settings, not one**. Chat resolves to
+`gemini` / `nvidia` / `openai` (hosted), `ollama` (a local daemon) or `offline` (keyless);
+embeddings resolve to `gemini` / `ollama` / `local` (hashed vectors). The interesting
 deployments are the crossed ones:
 
 | Chat (`LLM_PROVIDER`) | Embeddings (`EMBEDDING_PROVIDER`) | Why you would run this | Needs |
@@ -669,8 +674,10 @@ deployments are the crossed ones:
 | `gemini` | `ollama` | Indexed locally and for free (embedding a 10k-page archive costs nothing), while Gemini writes the answers. | `ollama pull nomic-embed-text` |
 | `offline` | `local` | Nothing to install at all: hashed vectors + extractive answers. What CI and the no-key demo run on. | nothing |
 | `offline` | `ollama` | Real semantic search with zero generation cost — retrieval quality without any model talking back. | `ollama pull bge-m3` |
+| `nvidia` | `ollama` | **This repo's `.env.example` default.** NVIDIA-hosted chat writes the answers while Ollama embeds locally. | `NVIDIA_API_KEY` + `ollama pull bge-m3` |
+| `openai` | `ollama` | Hosted OpenAI chat with a local index (keyless embed remains available). | `OPENAI_API_KEY` + `ollama pull bge-m3` |
 
-All six share one code path: retrieval, chunking, hybrid fusion, reranking, citations,
+All combinations share one code path: retrieval, chunking, hybrid fusion, reranking, citations,
 streaming and persistence are identical whichever pair is active.
 
 ### Why this is the right shape here
@@ -684,8 +691,9 @@ removes. Cross-combinations are also what real budgets look like: embedding is a
 one-off cost per page, generation is per question, so the cheapest high-quality
 configuration is usually the asymmetric one.
 
-**`auto` stays, but never picks Ollama.** Empty settings mean "gemini if a key exists,
-otherwise the keyless arm". Local models are opt-in on purpose: silently starting to
+**`auto` stays, but never picks Ollama.** Empty settings mean auto-resolution in the
+order gemini → nvidia → openai → offline (the first arm that has a key; no key anywhere
+falls through to the keyless arm). Local models are opt-in on purpose: silently starting to
 talk to whatever listens on port 11434 would make a machine's answers depend on
 whether some other app happens to be running — the opposite of reproducible.
 
@@ -839,7 +847,7 @@ UI and `.env` cannot drift into different meanings of the same setting.
 | Model | Output width | Notes |
 | --- | --- | --- |
 | `bge-m3` | 1024 | **What this copy runs.** Multilingual (strong on Arabic/Urdu/Chinese), no prefix ceremony, and the corpus was indexed at `EMBEDDING_DIMENSION=1024`. |
-| `nomic-embed-text` | 768 | The low-friction default: it equals `EMBEDDING_DIMENSION=768`, so no schema change, and it is one of the smaller downloads (a few hundred MB). Wants its `search_document:` / `search_query:` prefixes, which this app applies for it. |
+| `nomic-embed-text` | 768 | The low-friction default: it equals `EMBEDDING_DIMENSION=1024`, so no schema change, and it is one of the smaller downloads (a few hundred MB). Wants its `search_document:` / `search_query:` prefixes, which this app applies for it. |
 | `snowflake-arctic-embed-m-v2.0` | 768 (MRL: 256/512/768) | Also fits the column as-is; truncate with `OLLAMA_EMBEDDING_DIMENSIONS` when index size matters more than a little recall. |
 | `mxbai-embed-large` | 1024 | Strong, but it does NOT match the 768-dim column: set `EMBEDDING_DIMENSION=1024` *before* the first index, or ask for 768 via `OLLAMA_EMBEDDING_DIMENSIONS`. |
 | `all-minilm` | 384 | Tiny and fast. Fine for a laptop demo or CI; weaker on long chunks. Same column caveat — it needs `EMBEDDING_DIMENSION=384`. |
@@ -871,7 +879,7 @@ Individually:
 ```bash
 # backend: unit + integration + live-provider tests
 cd backend && source .venv/bin/activate
-python -m pytest -q                      # → 279 passed, 11 skipped (290 collected)
+python -m pytest -q                      # 28 test files; full output shows the live pass/skip count
 # live provider tests - they SKIP unless the arm they exercise is the one selected,
 # so nothing runs by accident and nothing is billed without you asking:
 EMBEDDING_PROVIDER=gemini python -m pytest -m live -q -s   # 4 tests, needs GOOGLE_API_KEY
@@ -882,8 +890,8 @@ python -m ruff check app tests && python -m ruff format --check app tests
 # frontend: static guards + component/hook tests + production build
 cd frontend
 npm run lint                             # eslint, 0 problems
-npm run check:api                        # 33 client calls vs 40 server routes
-npm run test                             # vitest: 36 files, 201 tests
+npm run check:api                        # frontend client calls vs backend routes (live counts printed)
+npm run test                             # vitest: 45 files, 268 tests (last full run; run it for the live count)
 npm run test:coverage                    # v8 coverage report
 npm run build                            # vite build (rolldown), ~1.7s
 
@@ -904,7 +912,9 @@ What the tests actually pin down (rather than "coverage for its own sake"):
 | Backend pipeline | HTML cleaning and main-content extraction, chunk overlap/size invariants, dedupe-by-hash, duplicate detection, SSRF guard, `MAX_CHUNKS_PER_DOCUMENT`, token-budget packing, citation normalisation (drops `[7]` when 5 sources exist), job status transitions, partial-failure (`partial`) reporting |
 | Retrieval | hybrid fusion (RRF) ordering, `min_similarity` floor, tag `@>` containment filtering, re-index not deadlocking on its own row lock, `SET LOCAL` (not session) for `hnsw.ef_search` |
 | LLM layer | malformed-JSON / fenced-JSON parsing, retry/backoff on 429, `thinking_config` passthrough, empty-completion handling, embedding batch sizing (≤100 per call) |
-| Provider matrix | all 9 `LLM_PROVIDER` × `EMBEDDING_PROVIDER` resolutions (incl. both crossed pairs), unknown names rejected at config load, `ChatOllama` receiving `num_ctx`/`num_predict`/`keep_alive` on the wire and `stream:false` for non-streaming calls, embedding batch slicing with input-order preserved, nomic prefixes only for nomic, dimension mismatch refused with the three ways out, 500-then-success retry, unreachable daemon → the two commands that fix it, healthchecks for ok / model-not-pulled / daemon-down, `POST /api/providers` probe-then-apply (warnings vs `409`), re-index detection from the recorded vector space. 39 tests drive an in-process fake Ollama daemon speaking the real wire protocol, so `langchain-ollama` itself is under test, not a mock of it |
+| Provider matrix | all 9 `LLM_PROVIDER` × `EMBEDDING_PROVIDER` resolutions (incl. both crossed pairs), unknown names rejected at config load, `ChatOllama` receiving `num_ctx`/`num_predict`/`keep_alive` on the wire and `stream:false` for non-streaming calls, embedding batch slicing with input-order preserved, nomic prefixes only for nomic, dimension mismatch refused with the three ways out, 500-then-success retry, unreachable daemon → the two commands that fix it, healthchecks for ok / model-not-pulled / daemon-down, `POST /api/providers` probe-then-apply (warnings vs `409`), re-index detection from the recorded vector space. The Ollama provider arm is exercised without network via an in-process fake daemon
+(`scripts/fake_ollama.py`); 28 tests live in `backend/tests/test_providers_matrix.py`,
+of which ~11 exercise the fake daemon. `langchain-ollama` itself is under test, not a mock of it |
 | Chat service | conversation auto-persistence, `POST /api/conversations/{id}/chat/stream` frame sequence, abort → partial answer persisted with `status="error"`, export markdown |
 | Frontend | SSE parser (split frames, `[DONE]`, unknown events, heartbeats), `ApiError` normalisation incl. 422 field lists, override diffing (only deltas are sent), `useChatStream` state machine against a real `ReadableStream` (cache commits, id adoption, Stop keeps partials, Retry re-asks), ChatMessage citation markers → drawer, JobProgress normalising both payload shapes, LibraryPage filters/selection/bulk-delete/empty-states, the extension's in-page extraction heuristic (prose wins over nav; nav-only → "nothing to save") |
 
@@ -918,18 +928,19 @@ is not — a fresh clone with no database still gets a green run.
 
 ## Configuration reference
 
-All of it is optional except `GOOGLE_API_KEY`. Defined once in `backend/app/core/config.py`
+Nothing here is required at startup; `GOOGLE_API_KEY` is required only when a gemini arm
+is selected. Defined once in `backend/app/core/config.py`
 (pydantic-settings, `extra="ignore"`, root `.env`), mirrored by `.env.example` with comments.
 
 ```ini
 # Providers
 GOOGLE_API_KEY=                       # chat + embeddings
-GEMINI_LLM_MODEL=gemini-2.5-flash
-GEMINI_FAST_MODEL=gemini-flash-lite-latest   # query rewrite, conversation titles
+GEMINI_LLM_MODEL=gemini-3.5-flash-lite
+GEMINI_FAST_MODEL=gemini-3.5-flash-lite      # query rewrite, conversation titles
 EMBEDDING_MODEL=gemini-embedding-001
 EMBEDDING_DIMENSION=768
-EMBEDDING_PROVIDER=                     # auto: gemini if key, else local hash
-LLM_PROVIDER=                           # auto: gemini if key, else offline extractive
+EMBEDDING_PROVIDER=ollama               # gemini | ollama (empty = auto)
+LLM_PROVIDER=nvidia                     # gemini | nvidia | openai | ollama | offline (empty = auto)
 
 # Local models (read only by an arm set to ollama) - rationale in the provider section
 OLLAMA_BASE_URL=http://127.0.0.1:11434   OLLAMA_EMBEDDING_BASE_URL=   # 2nd daemon for vectors
@@ -938,7 +949,7 @@ OLLAMA_NUM_CTX=16384   OLLAMA_KEEP_ALIVE=30m   OLLAMA_TIMEOUT_SECONDS=300
 OLLAMA_EMBEDDING_PREFIXES=auto   OLLAMA_EMBEDDING_DIMENSIONS=   # auto|none; truncation size
 
 # Database (DATABASE_URL wins if set)
-POSTGRES_HOST=localhost  POSTGRES_PORT=5432  POSTGRES_DB=browser_intelligence
+POSTGRES_HOST=127.0.0.1  POSTGRES_PORT=5436  POSTGRES_DB=browser_intelligence
 POSTGRES_USER=postgres   POSTGRES_PASSWORD=postgres
 AUTO_INIT_SCHEMA=true
 
@@ -948,7 +959,7 @@ CHUNK_SIZE_WORDS=400  CHUNK_OVERLAP_WORDS=80  CHUNK_MAX_CHARS=12000  CHUNK_MIN_W
 # Retrieval — the UI can override all of these per conversation
 TOP_K_RESULTS=6  RETRIEVAL_CANDIDATE_K=25  RRF_K=60  MIN_SIMILARITY=0.2
 MAX_CHUNKS_PER_DOCUMENT=2  CONTEXT_TOKEN_BUDGET=12000
-ENABLE_HYBRID_SEARCH=true  ENABLE_RERANKING=false  ENABLE_QUERY_REWRITE=true
+ENABLE_HYBRID_SEARCH=true  ENABLE_RERANKING=true  ENABLE_QUERY_REWRITE=true
 
 # Generation
 LLM_TEMPERATURE=0.2  LLM_MAX_TOKENS=2048  LLM_TOP_P=0.95
@@ -957,15 +968,15 @@ LLM_TIMEOUT_SECONDS=120  LLM_MAX_RETRIES=2
 # FAST_THINKING_BUDGET=0       # flash-lite models REJECT 0 - leave commented
 
 # Embedding throughput (be nice to the free tier)
-EMBEDDING_BATCH_SIZE=96  EMBEDDING_MAX_RETRIES=4  EMBEDDING_MIN_DELAY_SECONDS=0.35
-EMBEDDING_MAX_CONCURRENCY=2
+EMBEDDING_BATCH_SIZE=32  EMBEDDING_MAX_RETRIES=4  EMBEDDING_MIN_DELAY_SECONDS=10
+EMBEDDING_MAX_CONCURRENCY=1
 
 # Ingestion
 MAX_HTML_CHARS=2000000  URL_FETCH_TIMEOUT_SECONDS=25  URL_FETCH_MAX_BYTES=8000000
 ALLOW_PRIVATE_URLS=false        # true => /api/ingest/url may fetch localhost (SSRF guard off)
 
 # Server
-BACKEND_HOST=0.0.0.0  BACKEND_PORT=8003  FRONTEND_PORT=5175
+BACKEND_HOST=127.0.0.1  BACKEND_PORT=8003  FRONTEND_PORT=5176   # FRONTEND_PORT is read by Compose/Vite, not the backend (native Vite: VITE_PORT=5175)
 ENVIRONMENT=development  LOG_LEVEL=INFO  LOG_JSON=false  ENABLE_API_DOCS=true
 CORS_ORIGINS=http://localhost:5175,http://localhost:4173,http://localhost:3002
 CORS_ALLOW_CHROME_EXTENSIONS=true    # allows chrome-extension:// origins (the extension itself needs none)
@@ -995,10 +1006,12 @@ cannot rot quietly.
 | `GET /api/providers` | both arms: provider, model, Ollama reachability + installed models, and which vector space the corpus was written in (`?probe=true` adds one live call per arm) |
 | `POST /api/providers` | switch arms at runtime (validated, never writes `.env`); `?require_ready=true` turns an unreachable daemon or a missing model into `409` |
 | `GET /api/stats` | corpus, chunk/embedding counts, jobs by status |
-| `POST /api/ingest` | save a page (extension payload: `url`, `title`, `html_content` \| `text`, `tags`, `metadata`) |
+| `POST /api/ingest` | save a page (extension payload: `url`, `title`, `html_content` \| `text`, `tags`, `metadata`, optional `collection_id`, `source`) |
 | `POST /api/ingest/url` · `/api/ingest/text` | server-side fetch / pasted note |
+| `POST /api/ingest/file` | upload a file (.txt/.md/.html/.csv/.json/.log/.pdf) |
+| `POST /api/ingest/bookmarks` | Netscape bookmark export (.html): folders become tags, every page fetched in the background, optional `collection_id` |
 | `POST /api/ingest/bulk` | up to 50 items, `fetch: false` uses the inline HTML |
-| `GET /api/ingest/jobs` · `GET /api/ingest/status/{job_id}` | queue + per-job progress (`progress.percent`, `eta_seconds`) |
+| `GET /api/ingest/jobs` · `GET /api/ingest/status/{job_id}` · `GET /api/ingest/jobs/stream` | queue + per-job progress (`progress.percent`, `eta_seconds`) + SSE progress stream |
 | `GET /api/documents` | list with `q`, `status`, `tags`, `sort`, `limit/offset`; each row carries a flat `job` |
 | `GET /api/documents/stats/summary` | counts by status, totals for the header |
 | `GET\|PATCH\|DELETE /api/documents/{id}` | detail (incl. `extraction_stats`) / edit title+tags / delete |
@@ -1017,7 +1030,25 @@ cannot rot quietly.
 | `DELETE /api/conversations/{id}/messages` | clear the thread, keep the conversation |
 | `POST /api/conversations/{id}/title` | LLM-generated title |
 | `POST /api/conversations/{id}/chat` · `/chat/stream` | ask within a thread |
-| `GET /api/conversations/{id}/export` | markdown download |
+| `GET /api/conversations/{id}/export` | markdown download of the whole thread |
+| `POST /api/conversations/{id}/messages/{message_id}/feedback` | good-answer / bad-answer / wrong-citation rating (F-UX-08) |
+| `GET /api/conversations/{id}/messages/{message_id}/suggestions` | follow-up questions for an answer (F-UX-09) |
+| `GET /api/conversations/{id}/messages/{message_id}/export` | markdown for one message |
+| `POST /api/auth/unlock` | exchange the app-lock passphrase for a token (empty token when no lock is set) |
+| `GET /api/version` · `GET /api/metrics` · `GET /api/security/env-check` | build version / Prometheus metrics / env-check findings for the Status page |
+| `GET /api/activity` | recent events feed (saves, deletions, jobs) |
+| `GET\|POST\|PATCH\|DELETE /api/collections*` · `/api/saved-views*` | folders (+ rename/recolour) and saved Library filters |
+| `GET\|POST\|DELETE /api/never-save*` · `POST /api/never-save/check` | do-not-save host rules + a test against them |
+| `POST /api/documents/{id}/collections/{collection_id}` · `DELETE …` | add a document to / remove it from a collection (copy vs move) |
+| `POST /api/documents/{id}/move-collection` · `/move-collection` · `/copy-collection` | move one (or bulk) into a collection; bulk copy adds membership without removing others |
+| `POST /api/documents/restore` · `/delete-all` | un-delete selected / every document |
+| `GET /api/documents/export` · `POST /api/documents/export/encrypted` · `POST /api/documents/import` · `/import/encrypted` | plaintext or AES-256-GCM encrypted corpus export/import |
+| `POST /api/documents/reindex` | re-embed the whole corpus (bulk counterpart of `/{id}/reindex`) |
+| `POST /api/chat/transcribe` | speech-to-text for the composer mic (Groq Whisper) |
+| `GET\|POST\|PATCH\|DELETE /api/webhooks*` · `POST /api/webhooks/{id}/test` | outgoing webhooks (`document.saved`, `embedding.completed`, `embedding.failed`, `document.deleted`) |
+| `GET /api/sample` · `POST /api/sample/load` · `/remove` | bundled sample documents for a first-run demo |
+| `GET /api/providers/models` | the model catalogue for the UI pickers (probe optional) |
+| `GET /api/docs/{name}` | serve a documentation page (the Docs view) |
 
 Errors are JSON with a `detail` (string, or FastAPI's list for validation); the client turns
 `detail[]` into `error.fields` so forms can highlight the offending input. Ingestion answers as soon
@@ -1068,7 +1099,7 @@ the partial answer with `status="error"`; the frontend keeps the partial text an
 
 **Storage** (`backend/app/models/`): `documents` (unique `normalized_url`, title, site, author,
 language, source, `ingestion_status`, word/char/chunk counts, `reading_minutes`, JSONB `metadata` with
-`tags`, extraction stats), `document_chunks` (`vector(1024)` embedding, `heading_path`, `block_type`,
+`tags`, extraction stats), `document_chunks` (`vector(EMBEDDING_DIMENSION)` embedding, `heading_path`, `block_type`,
 token/char counts, and a **`GENERATED ALWAYS AS ... STORED` tsvector** over
 `heading_path || content`), `ingestion_jobs` (progress, error details, the `options` snapshot that lets
 a reindex reproduce the original chunking), `conversations` (title, status/archived,
@@ -1221,13 +1252,13 @@ that caused it.
 │       ├── pages/                    HomePage (product home), ChatPage, LibraryPage, SearchPage,
 │       │                             DashboardPage, SettingsPage
 │       ├── test/                     setup.js (jsdom shims), utils.jsx (renderWithProviders, fixtures)
-│       └── **/__tests__/             10 files, 96 tests — incl. the extension's extractor
+│       └── **/__tests__/             vitest suites (45 test files, 268 tests at last full run)
 ├── extension/                       MV3, dependency-free
 │   ├── manifest.json                storage/tabs/scripting/contextMenus/alarms; http/https/file hosts
 │   ├── background/service-worker.js API client, job tracking, badge, context menus, message router
 │   ├── popup/                       page card, tags, save/selection/bulk/url, recent saves with progress
 │   ├── options/                     settings form + system/light/dark theme + connection test
-│   ├── shared/                      extract.js (in-page heuristic), api.js, defaults.js
+│   ├── shared/                      extract.js (in-page heuristic), api.js, defaults.js, bookmarks.js
 │   └── icons/                       16/32/48/128 PNG (the same mark as the web app)
 ├── docker/
 │   ├── nginx.conf                   SPA fallback + SSE-safe /api proxy (resolver + 1h timeouts)
@@ -1247,8 +1278,8 @@ that caused it.
 └── README.md                        this file
 ```
 
-Backend: 61 app modules + 10 test modules. Frontend: 43 JS/JSX source files + 10 test files (96 tests).
-Extension: 11 modules. Every file carries a header comment explaining *why* it exists, not just what it does.
+Backend: 63 app modules + 28 test files. Frontend: 45 test files (268 tests at last full run).
+Extension: 8 JS modules (extract, api, defaults, bookmarks, service-worker, popup, options). Every file carries a header comment explaining *why* it exists, not just what it does.
 
 ---
 
@@ -1260,11 +1291,13 @@ Deliberate, and worth stating so nobody "fixes" them back:
    by `@typedef`/`@param` JSDoc in `src/lib/api.js` (editor-checked, zero build cost).
 2. **React 19 + Tailwind v4 + Vite 8** (rolldown) instead of React 18 / Tailwind 3 / Vite 5 —
    current stable, and Tailwind v4's `@theme` removes the JS config file.
-3. **`langchain` only; no LangGraph** (explicitly out), and **Groq is gone** — the spec's separate
-   "LLM provider" and "embedding provider" settings are honoured as *two* switches instead
-   (`LLM_PROVIDER`, `EMBEDDING_PROVIDER`), each accepting `gemini` / `ollama` / the keyless arm, so
+3. **`langchain` only; no LangGraph** (explicitly out), and **Groq is speech-to-text only** — the
+   spec's separate "LLM provider" and "embedding provider" settings are honoured as *two*
+   switches instead (`LLM_PROVIDER`, `EMBEDDING_PROVIDER`), each resolving independently, so
    a deployment can mix hosted and local on either half. See
    [Providers: Gemini and local, chosen independently](#providers-gemini-and-local-chosen-independently).
+   (Groq is not gone: it transcribes the chat microphone via `/api/chat/transcribe` —
+   `TRANSCRIBE_PROVIDER=groq`.)
 4. **One root `.env`** instead of `backend/.env.example` + `frontend/.env.example` — the settings
    class reads the repo root, compose reads the same file, and `scripts/check_docker.py` plus
    `scripts/check_env_template.py` verify every key in the compose files and the template against

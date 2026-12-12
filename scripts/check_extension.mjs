@@ -127,6 +127,7 @@ const usedPermissions = {
   storage: /chrome\.storage\./.test(worker) || [...sources.values()].some((code) => /chrome\.storage\./.test(code)),
   contextMenus: /chrome\.contextMenus\./.test(worker),
   alarms: /chrome\.alarms\./.test(worker),
+  bookmarks: /chrome\??\.bookmarks/.test(worker) || [...sources.values()].some((code) => /chrome\??\.bookmarks/.test(code)),
 };
 for (const [name, used] of Object.entries(usedPermissions)) {
   const declared = manifest.permissions.includes(name);

@@ -1,9 +1,9 @@
 # Privacy policy — Save to Knowledge Base extension
 
-_Last updated: 2026-12-06._
+_Last updated: 2026-12-12._
 
 This extension saves web pages you explicitly choose into **your own**
-Browser Intelligence backend (by default `http://127.0.0.1:8001` on your
+Browser Intelligence backend (by default `http://localhost:3002` on your
 machine). It has no analytics, no ads, no membership, and no servers of its
 own.
 
@@ -15,6 +15,9 @@ own.
   options (your machine by default).
 - **Selections you save as notes:** the selected text, its title, and the
   page URL.
+- **Bookmark folders you import:** the folder's titles and http(s) URLs,
+  read only when you choose a folder and click **Import**; folder names
+  become tags. No other bookmarks are read.
 - **Settings:** API base URL, dashboard URL, capture preferences, default
   tags, theme, and your never-save host list — stored in
   `chrome.storage.sync` (follows your Chrome profile; Google syncs it
@@ -25,7 +28,8 @@ own.
 ## What it never collects
 
 - Cookies, passwords, form values, browsing history beyond the tab you
-  explicitly save, or content from tabs you did not ask to save.
+  explicitly save, content from tabs you did not ask to save, or bookmarks
+  outside the folder you explicitly import.
 - Anything leaves your machine except the save request to **your configured
   backend**. There are no third-party endpoints, trackers, or beacons.
 

@@ -3,7 +3,7 @@
 Three terminals. Detailed setup, Docker alternatives and troubleshooting live in
 [`README.md`](README.md) — this file is only "get it running now".
 
-**Ports:** Postgres `5434` · Backend `8001` · Frontend `5173`
+**Ports:** Postgres `5436` · Backend `8003` · Frontend `5175` (this repo's `.env`; the built-in code defaults are 5432/8001/5173)
 
 ---
 
@@ -11,18 +11,18 @@ Three terminals. Detailed setup, Docker alternatives and troubleshooting live in
 
 ```powershell
 docker start bi-postgres        # already created; recreate: docker compose up -d postgres
-docker ps                       # healthy on 127.0.0.1:5434
+docker ps                       # healthy on 127.0.0.1:5436
 ```
 
 ## 2. Backend
 
 ```powershell
 cd backend
-.\.venv\Scripts\Activate.ps1
-python -m uvicorn app.main:app --port 8001 --reload
+.\venv\Scripts\Activate.ps1
+python -m uvicorn app.main:app --port 8003 --reload
 ```
 
-- Check: <http://127.0.0.1:8001/api/health>
+- Check: <http://127.0.0.1:8003/api/health>
 - Providers come from the root `.env` (currently Ollama: chat `llama3.2:1b`, embeddings `bge-m3`).
 - Ollama must be running on `:11434` — `ollama serve` if it is not.
 
@@ -33,22 +33,22 @@ cd frontend
 npm run dev
 ```
 
-- App: <http://localhost:5173> (the dev server proxies `/api` → `127.0.0.1:8001`)
+- App: <http://localhost:5175> (the dev server proxies `/api` → `127.0.0.1:8003`)
 
 ## If something is down
 
 | Symptom | Fix |
 | --- | --- |
-| `connection refused` on 8001 | backend terminal not running |
-| `connection refused` on 5173 | `npm run dev` in `frontend/` |
-| `connection refused` on 5434 | `docker start bi-postgres` |
+| `connection refused` on 8003 | backend terminal not running |
+| `connection refused` on 5175 | `npm run dev` in `frontend/` |
+| `connection refused` on 5436 | `docker start bi-postgres` |
 | Ollama errors in chat | `ollama serve`; models: `llama3.2:1b`, `bge-m3` |
 | Health check shows a provider as down | see README → Troubleshooting |
 
 ## Extension (optional)
 
 `chrome://extensions` → Developer mode → **Load unpacked** → pick the `extension/` folder.
-API base `http://127.0.0.1:8001`.
+API base `http://127.0.0.1:8003` natively, or the Docker web origin `http://localhost:3002`.
 
 ## Back up (do this early)
 

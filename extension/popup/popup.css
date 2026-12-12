@@ -163,7 +163,8 @@ label {
 }
 
 input[type="text"],
-input[type="url"] {
+input[type="url"],
+input[type="search"] {
   width: 100%;
   padding: 7px 9px;
   border-radius: 8px;
@@ -182,6 +183,72 @@ input:focus-visible {
   margin: 5px 0 0;
   color: var(--muted);
   font-size: 11px;
+}
+
+.bookmarks {
+  border-bottom: 1px solid var(--line);
+}
+.bookmarks summary {
+  padding: 10px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.bookmarks summary:hover {
+  background: var(--bg-2);
+}
+.bm-body {
+  display: grid;
+  gap: 7px;
+  padding: 0 12px 10px;
+}
+.bm-body > .hint:first-child {
+  margin: 0;
+}
+.bm-list {
+  display: grid;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.bm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+.bm-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.bm-path {
+  color: var(--muted);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bm-count {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bm-import {
+  padding: 4px 9px;
+  font-size: 11.5px;
 }
 
 .actions {

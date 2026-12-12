@@ -57,6 +57,16 @@
       </form>
     </section>
 
+    <details id="bookmark-import" class="bookmarks">
+      <summary>Import a bookmark folder</summary>
+      <div class="bm-body">
+        <p class="hint">Fetch and index every page in a folder from this browser's bookmarks. Folder names become tags.</p>
+        <input id="bm-filter" type="search" placeholder="Filter folders" autocomplete="off" spellcheck="false" hidden />
+        <div id="bm-list" class="bm-list" role="list"></div>
+        <p id="bm-empty" class="hint" hidden></p>
+      </div>
+    </details>
+
     <p id="status" class="status" role="status" aria-live="polite"></p>
 
     <section class="history">

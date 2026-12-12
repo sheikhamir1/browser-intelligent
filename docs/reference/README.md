@@ -6,6 +6,14 @@ manually from the running app instead: open the page at the width of interest,
 screenshot it (full-page where the tool allows), and drop the PNG here with a
 descriptive name (`<screen>-<variant>.png`).
 
+> **Not to confuse with `docs/design-references/`**: that folder holds the
+> intended-layout targets; this one holds captures of the app as it actually
+> rendered, kept for theming/layout review (U-UX-18).
+
+> **Not to confuse with `docs/design-references/`**: that folder holds the
+> intended-layout targets; this one holds captures of the app as it actually
+> rendered, kept for theming/layout review (U-UX-18).
+
 ## Current captures
 
 | File | Shows |

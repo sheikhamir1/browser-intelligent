@@ -27,7 +27,7 @@ model slots and `DEPLOYMENT.md` for how to run it.
 │         │                                │                          │
 │         └──────── grounded answer + citations ◀── LLM (Ollama/Gemini)│
 │                                                                     │
-│  Ollama (llama3.2 chat · bge-m3 embeddings)   Rust-free, no cloud   │
+│  LLM (multi-provider: Gemini/NVIDIA/OpenAI/Ollama/Offline)           │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -39,7 +39,7 @@ model slots and `DEPLOYMENT.md` for how to run it.
    heading breadcrumbs, and chunks them (~400-word blocks). Duplicate URLs
    refresh in place; identical content under a new URL dedupes by hash.
 2. **Embed (background job per document)** — chunks are embedded in
-   model-sized batches (BGE-M3 @ 1024d locally) by asyncio tasks owned by
+   model-sized batches (Ollama/Gemini, width = EMBEDDING_DIMENSION) by asyncio tasks owned by
    the single backend process. Progress lives in the `ingestion_jobs`
    table; the UI follows it via the SSE jobs stream (polling fallback).
    Interrupted jobs re-queue and resume after a restart.
@@ -65,7 +65,8 @@ model slots and `DEPLOYMENT.md` for how to run it.
   queue this replaced broke on every container restart.
 - **Vectors are labelled by space.** Every job records the embedding
   identity (`ollama:bge-m3@1024d`); `/api/providers` compares it with the
-  current space to report stale documents and offer a one-click re-index.
+  current space to report stale documents and `reindex_recommended`; re-index
+  itself is a separate `POST /api/providers` with `reindex=true`.
 - **Soft-delete everywhere destructive.** Deletes move rows to Trash
   (`deleted_at`) with restore/permanent paths; exports exclude embeddings
   so a restore re-embeds under the then-current model.

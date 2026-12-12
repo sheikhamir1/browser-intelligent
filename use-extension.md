@@ -11,8 +11,9 @@ The app itself must be running:
 - **Docker (recommended):** `.\scripts\docker-up.ps1` — web app on
   `http://localhost:3002` (its nginx also proxies the API, which is what the
   extension talks to).
-- **Native local dev:** backend on `http://localhost:8003`, frontend on
-  `http://localhost:5175` (see `START-SERVER.md`).
+- **Native local dev:** backend on `http://localhost:8001` by default (this repo's `.env`
+  pins `:8003`; see `START-SERVER.md`), frontend on `http://localhost:5173` (`:5175` with
+  `frontend/.env`).
 
 If your backend has an app lock (`APP_LOCK_PASSPHRASE` set), you also need that
 passphrase in step 3 below.
@@ -40,11 +41,11 @@ To update the extension later: repeat steps 3–4 after pulling new code
 1. Click the extension icon → gear icon (or right-click the icon → Options).
 2. **API base URL** — leave the default for Docker:
    - Docker stack: `http://localhost:3002` (already the default)
-   - Native backend: `http://localhost:8003`
+   - Native backend: `http://localhost:8001` (code default; this repo's `.env` pins `:8003`)
    - Other machine / LAN: `http://<host>:<port>` of wherever the backend runs
 3. **Dashboard URL** — where the popup's "open dashboard" arrow goes.
    Default `http://localhost:3002` (Docker); native Vite dev:
-   `http://localhost:5175`.
+   `http://localhost:5173`.
 4. Click **Test connection**. You should see
    `Reachable at ... - ok`.
    - If it says the backend is **locked**, do step 3 (below), then test again.
@@ -55,7 +56,7 @@ To update the extension later: repeat steps 3–4 after pulling new code
 > Already had the extension installed before? Your saved settings win over the
 > new defaults. If saves fail with "Cannot reach", open Options and update the
 > API base URL by hand (Docker `http://localhost:3002` / native
-> `http://localhost:8003`), then Save + Test connection.
+> `http://localhost:8001` (or `:8003` with this repo's `.env`)), then Save + Test connection.
 
 ## 3. Unlock (only if your backend has an app lock)
 
@@ -83,8 +84,9 @@ To file them automatically:
    (The list loads from your backend — if it's empty, unlock first, step 3.)
 2. Click **Save options**.
 
-Every page, selection, URL fetch and bulk save now lands in that collection.
-Clear it back to "No collection" any time to save unfiled again.
+Every page, selection, URL fetch, bulk save and bookmark-folder import now
+lands in that collection. Clear it back to "No collection" any time to save
+unfiled again.
 
 ## 5. Optional: capture & safety settings
 
@@ -128,11 +130,43 @@ Pages the extension cannot read (browser pages like `chrome://…`, the Web
 Store, PDFs) show a friendly message — use **Fetch** (paste the URL) or
 select text and use **Save selection** for those.
 
-## 7. Troubleshooting
+## 7. Import a whole bookmark folder
+
+You can import every page from one of your browser's bookmark folders in a
+single step:
+
+1. Open the popup and expand **Import a bookmark folder**.
+2. Pick the folder (indented under its parent folder; a filter box appears when
+   there are more than six folders). The number of importable links is shown.
+3. Click **Import** on that row.
+
+What happens:
+
+- Folder names become tags on the imported documents, so an import arrives
+  organized instead of flat.
+- Pages are fetched and indexed **in the background** by the backend — the
+  popup returns immediately. Open the dashboard → Library (or its jobs list) to
+  watch progress; a large folder can take a while.
+- Only `http(s)` links are imported; duplicates and browser-internal links
+  (`chrome://…`) are skipped. Hosts on your **Never save** list are skipped
+  too, and the popup reports how many were.
+- The import is filed into your **Default collection** (step 4), when one is
+  set.
+- Folders with more than 50 links ask for confirmation first.
+
+> There is no "Save this folder" right-click menu: Chrome and Firefox do not let
+> extensions add context-menu items to bookmark folders or the bookmarks
+> manager. This popup panel is the supported way to do it.
+>
+> Firefox note: the same panel works in Firefox (load the folder as a temporary
+> add-on from `about:debugging`); folder names from Firefox are used as tags the
+> same way.
+
+## 8. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| "Cannot reach …" / Test connection fails | Backend not running, or wrong API base URL. Start the stack (`.\scripts\docker-up.ps1` or the native backend), then set API base URL in Options (Docker `http://localhost:3002`, native `http://localhost:8003`), Save, Test again. |
+| "Cannot reach …" / Test connection fails | Backend not running, or wrong API base URL. Start the stack (`.\scripts\docker-up.ps1` or the native backend), then set API base URL in Options (Docker `http://localhost:3002`, native `http://localhost:8001` (or `:8003` with this repo's `.env`)), Save, Test again. |
 | Saves fail / "App is locked…" | Your backend has an app lock and the extension has no token. Options → App lock → passphrase → **Unlock** (step 3). |
 | "Incorrect passphrase" | Typo, or the backend's `APP_LOCK_PASSPHRASE` changed. The token is per-passphrase — unlock again after any change. |
 | "This page cannot be read by an extension…" | Browser/store/PDF page. Use the URL box + **Fetch**, or select text → **Save selection**. |

@@ -9,7 +9,7 @@ increment the port by **1** and try again, repeating until you find a free one.
 
 - Applies to **every** service and **every** port: frontend (Vite), backend
   (uvicorn), and the database (Postgres).
-- Example: want `8001`, but it is busy → try `8002` → busy → `8003` → … until free.
+- Example: want `8003`, but it is busy → try `8004` → busy → `8003` → … until free.
 - Do **not** run `Stop-Process`, `taskkill`, `kill`, `docker stop`, or anything
   that terminates another running process to reclaim a port. Another agent or the
   user may be using it.
@@ -17,8 +17,8 @@ increment the port by **1** and try again, repeating until you find a free one.
   start it with `npx @playwright/mcp@latest --port 8931` in a background terminal
   and leave that terminal alone.
 - **Exception (release only):** when the product is being finalized for shipping,
-  the ports are pinned back to the canonical values (Postgres `5434`, API `8001`,
-  frontend `5173` native / `5174` Docker, prod nginx `3000`) and the loopback
+  the ports are pinned back to the this repo's fixed set (Postgres `5436`, API `8003`,
+  frontend `5175` native / `5176` Docker, prod nginx `3002`) and the loopback
   bind is enforced. Until then, increment freely.
 
 ## 2. Frozen branches
@@ -55,8 +55,8 @@ prominent frontend URL per hand-over prevents testing against the wrong stack.
 ## 6. Docker: never bind a busy host port — use `scripts/docker-up.ps1`
 
 Container host ports follow the same "never kill, always increment" rule as
-rule 1. If a published port (production `3000`, dev `8001`/`5174`, mock
-`8002`/`5175`/`15432`) is busy, the next free port is **base + 1, + 2, …**
+rule 1. If a published port (production `3002`, dev `8003`/`5176`, mock runner bases
+`8004`/`3004`/`15434`; compose defaults `8002`/`5175`/`15432`) is busy, the next free port is **base + 1, + 2, …**
 until one is free.
 
 - **Start Docker stacks with `scripts/docker-up.ps1`**, not a bare
@@ -68,8 +68,8 @@ until one is free.
   already-running stack, then prints and opens the URL. (`-NoBuild`, `-NoOpen`,
   `-DryRun` are available.)
 - All published ports stay **loopback-only** (`127.0.0.1:<host>:<container>`).
-  Do not use bare `"3000:3000"` / `0.0.0.0` — that exposes private docs to the
-  LAN. `127.0.0.1::3000` (random) or a range (`127.0.0.1:3000-3010:3000`) is fine
+  Do not use bare `"3002:3002"` / `0.0.0.0` — that exposes private docs to the
+  LAN. `127.0.0.1::3002` (random) or a range (`127.0.0.1:3002-3012:3002`) is fine
   only when you just need *a* free port; use the wrapper when you need
   sequential base, base+1, base+2, ….
 - Docker binds ports at `docker compose up`, never at `docker build`. Never kill

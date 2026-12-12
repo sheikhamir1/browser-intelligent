@@ -4,8 +4,9 @@
 
 This product runs on a **single user's machine** and binds to `127.0.0.1` only.
 It is **not** a multi-user service and is **not** designed to be exposed to the
-public internet. There are no accounts, sessions, or authorization levels:
-anyone who can reach the loopback API *is* the user. Everything below defends
+public internet. There are no accounts, sessions, or authorization levels beyond the
+optional app lock — see the *Casual local access* row above for the single passphrase
+gate: anyone who can reach the loopback API *is* the user. Everything below defends
 that machine against the ways a browser session — or a malicious page — could
 reach the API or the corpus without being the user.
 
@@ -15,9 +16,9 @@ reach the API or the corpus without being the user.
 |---|---|
 | DNS rebinding / cross-origin POST from a page you visit | `HostOriginGuardMiddleware` rejects any `Host`/`http(s) Origin` outside the local allowlist → 403 before any handler runs |
 | SSRF via `/api/ingest/url` | http(s) only; private/loopback hosts blocked by string *and* after DNS resolution (rebinding-safe); redirects followed manually with the same checks on every hop |
-| Stored XSS from ingested pages | Server-side HTML sanitization at ingest; frontend re-renders through `rehype-sanitize` |
+| Stored XSS from ingested pages | Server-side tag stripping / text sanitization at ingest (`sanitize.py` is deliberately not a full HTML sanitizer); frontend re-renders through `rehype-sanitize` |
 | Oversized request bodies | Central body/upload byte cap (`MAX_UPLOAD_MB`) → 413 before handlers run |
-| Secrets / PII in logs or config responses | `log_data` never records keys; `/api/config` masks secrets; error responses are structured envelopes with no stack traces |
+| Secrets / PII in logs or config responses | `log_data` is a pass-through (callers must not pass secrets); `/api/config` excludes secrets entirely (reports `api_key_configured` booleans, never the value); error responses are structured envelopes with no stack traces |
 | Casual local access (shared laptop) | Optional app lock (`APP_LOCK_PASSPHRASE`): API rejects calls without the unlock token; lock screen in the UI. Off by default |
 | Accidental destructive actions | Deletes are soft (Trash + Undo/restore); permanent erase and delete-all require explicit confirmation |
 
@@ -26,8 +27,9 @@ reach the API or the corpus without being the user.
 - **No authentication or multi-user isolation** beyond the optional app lock.
   Anyone with local process access owns the data — by design.
 - **No network exposure.** Keep `BACKEND_HOST=127.0.0.1` and compose ports
-  loopback-bound. Do not publish the ports or put a public reverse proxy in
-  front without adding real authentication first.
+  loopback-bound. The API container binds `0.0.0.0` inside with
+  `LOCAL_ONLY_OVERRIDE=true` behind the loopback proxy; do not publish the ports
+  or put a public reverse proxy in front without adding real authentication first.
 - **No encryption at rest** beyond the host OS / volume encryption. The
   Postgres volume *is* the corpus — back it up.
 - **No protection against a malicious local process** already running as
@@ -35,12 +37,14 @@ reach the API or the corpus without being the user.
 
 ## Providers and data egress
 
-- **Local by default:** chat + embeddings via Ollama on your machine; nothing
-  leaves the computer.
-- **Optional Gemini:** if you set a Google API key, question text sent for
-  generation/embedding goes to Google's API. The extension never sends
-  cookies, form values, or other tabs' content to anyone.
-- Reranking is a local cross-encoder folder by default; the LLM-listwise
+- **Local when no key is configured:** offline extractive chat + hashed embeddings,
+  and nothing leaves the computer. Ollama is opt-in, not the default — `.env.example`
+  pre-selects NVIDIA chat + Ollama embeddings.
+- **Optional hosted arms:** if you set a Google, NVIDIA or OpenAI key, question text sent for
+  generation/embedding goes to that provider. The extension never sends cookies, form
+  values, or other tabs' content to anyone.
+- Reranking is opt-in (`ENABLE_RERANKING`, off in code by default): a local
+  cross-encoder folder when `RERANKER_MODEL_PATH` is set, else the LLM-listwise
   fallback uses whichever chat provider is configured.
 
 ## Credentials hygiene

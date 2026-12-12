@@ -13,6 +13,7 @@
  *      a save never gets stuck at "queued" because the worker blinked.
  */
 import { api } from "../shared/api.js";
+import { countUrls, folderToNetscapeHtml, getBookmarkTree } from "../shared/bookmarks.js";
 import { buildTags, getHistory, getSettings, hostOf, isNeverSaveHost, saveSettings, setAppLockToken, truncate, upsertHistory } from "../shared/defaults.js";
 import { extractPage } from "../shared/extract.js";
 
@@ -318,6 +319,52 @@ async function saveUrl({ url, tags = [] }) {
   return { documentId: response.document_id, jobId: response.job_id, status: response.status, chunks: response.chunk_count, duplicate: Boolean(response.duplicate_of) };
 }
 
+/** Depth-first search for a bookmark node by id (folder trees are small). */
+function findBookmarkNode(node, id) {
+  if (!node) return null;
+  if (String(node.id) === String(id)) return node;
+  for (const child of node.children ?? []) {
+    const hit = findBookmarkNode(child, id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * Browsers cannot add a "save this bookmark folder" context-menu entry, so the
+ * popup sends a folder id and the worker rebuilds the subtree as a Netscape
+ * bookmark file. The never-save list is applied here first; the backend applies
+ * it again (it is the source of truth for hosts configured on the web side).
+ */
+async function importBookmarkFolder({ folderId }) {
+  const settings = await getSettings();
+  const tree = await getBookmarkTree();
+  const folder = findBookmarkNode(tree?.[0] ?? tree, folderId);
+  if (!folder) throw new Error("That bookmark folder no longer exists. Close and reopen the popup.");
+
+  const total = countUrls(folder);
+  if (!total) throw new Error("That folder has no http(s) bookmarks to import.");
+
+  let allowed = 0;
+  const html = folderToNetscapeHtml(folder, {
+    filterUrl: (url) => {
+      const keep = !isNeverSaveHost(url, settings.neverSaveHosts);
+      if (keep) allowed += 1;
+      return keep;
+    },
+  });
+  if (!allowed) throw new Error(`All ${total} bookmark(s) in that folder are on your never-save list.`);
+
+  const response = await api.importBookmarks(settings.apiBase, html, settings.defaultCollectionId || undefined);
+  return {
+    queued: response.queued ?? allowed,
+    blocked: (response.blocked_count ?? response.blocked?.length ?? 0) + (total - allowed),
+    total,
+    folders: response.folders ?? 0,
+    title: String(folder.title ?? "").trim() || "Bookmarks",
+  };
+}
+
 async function testConnection({ base }) {
   const settings = await getSettings();
   const target = base || settings.apiBase;
@@ -437,6 +484,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return await saveUrl(message);
       case "SAVE_TABS":
         return await saveTabs(message);
+      case "IMPORT_BOOKMARK_FOLDER":
+        return await importBookmarkFolder(message);
       case "TEST_CONNECTION":
         return await testConnection(message);
       case "UNLOCK":
