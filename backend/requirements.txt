@@ -41,7 +41,7 @@ langchain-text-splitters==1.1.2
 # Optional at runtime - the code imports it only when a provider is set to 'ollama' - but
 # pinned here so "works on my machine" does not become "pip install it and restart".
 langchain-ollama==1.1.0
-ollama==0.6.3                     # HTTP client langchain-ollama drives (pinned, as google-genai is)
+ollama==0.6.5                     # HTTP client langchain-ollama drives (pinned, as google-genai is)
 langchain-google-genai==4.4.0
 google-genai==2.25.0
 # Multi-provider chat arms (NVIDIA NIM + generic OpenAI-compatible), via LangChain.
