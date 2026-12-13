@@ -8,8 +8,6 @@ keep it runnable offline on one machine with zero required setup.
 - Work on **`browser-intelligent`**. The branches `arena/01a0ee22-browser`,
   `imported/arena-01a0ee22-browser`, and `project` are frozen — never commit to,
   merge, rename, or delete them.
-- Every change traces to an ID in `future.md` (add one if none fits) and is logged
-  in `tracker.md` in the same change.
 
 ## Setup
 
