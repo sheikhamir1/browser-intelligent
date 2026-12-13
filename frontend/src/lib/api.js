@@ -8,7 +8,7 @@
  * makes every network call observable from a single place.
  *
  * Base URL resolution:
- *   - `VITE_API_URL` set (e.g. http://192.168.0.20:8001)  -> absolute calls (backend CORS must allow the origin).
+ *   - `VITE_API_URL` set (e.g. http://192.168.0.20:8003)  -> absolute calls (backend CORS must allow the origin).
  *   - `VITE_API_URL` empty (default)                       -> same-origin `/api/...` calls.
  * The default is the proxy-friendly one: `vite dev` forwards /api to the backend
  * (see vite.config.js) and nginx does the same in production, so the same build
@@ -179,7 +179,7 @@ export async function apiFetch(path, options = {}) {
     throw new ApiError(
       API_BASE
         ? `Cannot reach the API at ${API_BASE}. Is the backend running, and does CORS_ORIGINS include this origin?`
-        : "Cannot reach the API on this origin. Start the backend (uvicorn on :8001) or set VITE_PROXY_TARGET.",
+        : "Cannot reach the API on this origin. Start the backend (uvicorn on :8003) or set VITE_PROXY_TARGET.",
       { cause: error, url },
     );
   }

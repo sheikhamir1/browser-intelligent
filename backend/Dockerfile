@@ -48,14 +48,14 @@ COPY backend/app /app/app
 RUN useradd --create-home --shell /usr/sbin/nologin --uid 10001 bi && chown -R bi:bi /app
 USER bi
 
-EXPOSE 8001
+EXPOSE 8003
 ENV BACKEND_HOST=0.0.0.0 \
-    BACKEND_PORT=8001 \
+    BACKEND_PORT=8003 \
     ENVIRONMENT=production \
     AUTO_INIT_SCHEMA=true \
     LOG_JSON=true
 
-# `HEALTHCHECK CMD curl -f http://127.0.0.1:8001/api/health/ready` is a container-level
+# `HEALTHCHECK CMD curl -f http://127.0.0.1:8003/api/health/ready` is a container-level
 # gate, but compose also defines its own (with a start period) so that schema init
 # has time to finish; keeping only compose's avoids two different notions of ready.
 CMD ["sh", "-c", "exec uvicorn app.main:app --host \"$BACKEND_HOST\" --port \"$BACKEND_PORT\" --proxy-headers --forwarded-allow-ips '*'"]

@@ -52,7 +52,9 @@ def test_loopback_defaults_and_compose_bindings():
     # loopback; dev-profile services publish api/frontend on loopback too).
     compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "127.0.0.1:${WEB_PORT" in compose
-    assert "127.0.0.1:${BACKEND_PORT" in compose
+    # Dev-profile API publishes on API_DEV_PORT (host :8004) so it can run
+    # alongside the native backend on :8003; prod api stays expose-only.
+    assert "127.0.0.1:${API_DEV_PORT" in compose
     assert "127.0.0.1:${FRONTEND_PORT" in compose
     assert "0.0.0.0:" not in compose
     # The ephemeral testing stack binds loopback only as well.

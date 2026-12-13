@@ -254,7 +254,7 @@ class HostOriginGuardMiddleware:
         headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
         # X-Forwarded-Host is set by reverse proxies (e.g. Vite dev proxy, nginx) and
         # names the original client host. Prefer it over the raw Host header so that
-        # proxied requests (Host: api:8001) are still validated against the real
+        # proxied requests (Host: api:8003) are still validated against the real
         # client host (localhost). A malicious site cannot forge X-Forwarded-Host to
         # bypass this: the browser's same-origin policy still forces Host to match
         # the origin, so DNS rebinding sends Host: <evil-domain> which is rejected.

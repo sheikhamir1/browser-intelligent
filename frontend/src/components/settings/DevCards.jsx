@@ -174,9 +174,9 @@ export function WebhooksCard() {
 // --------------------------------------------------------------------------- //
 
 function apiBase() {
-  if (typeof window === "undefined") return "http://localhost:8001";
+  if (typeof window === "undefined") return "http://localhost:8003";
   const host = window.location.hostname || "localhost";
-  return `http://${host}:8001`;
+  return `http://${host}:8003`;
 }
 
 function recipeSnippets(base) {

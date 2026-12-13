@@ -3,7 +3,7 @@
 # something to show. Idempotent-ish: duplicates are detected by content hash and
 # reported as `duplicate_of` rather than re-embedded.
 set -uo pipefail
-BASE="${BASE:-http://localhost:8001}"
+BASE="${BASE:-http://localhost:8003}"
 
 ingest_url() {
   echo "-> $1"

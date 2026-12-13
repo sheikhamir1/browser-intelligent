@@ -5,7 +5,7 @@
  *
  * 1. **API calls are same-origin (`/api/...`) in development** and the dev server
  *    proxies them to the backend. That keeps the browser free of any hardcoded
- *    `http://localhost:8001`, which means the exact same build works when it is
+ *    `http://localhost:8003`, which means the exact same build works when it is
  *    served behind nginx in Docker, when it is opened from another machine on the
  *    LAN, or when the backend runs on a different port - you change one variable
  *    here (`VITE_PROXY_TARGET`) instead of rebuilding the app.
@@ -21,8 +21,8 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const proxyTarget = env.VITE_PROXY_TARGET || "http://127.0.0.1:8001";
-  const port = Number(env.VITE_PORT || 5173);
+  const proxyTarget = env.VITE_PROXY_TARGET || "http://127.0.0.1:8003";
+  const port = Number(env.VITE_PORT || 5175);
 
   return {
     plugins: [react(), tailwindcss()],
@@ -61,7 +61,7 @@ export default defineConfig(({ mode }) => {
                 res.writeHead(502, { "content-type": "application/json" });
                 res.end(
                   JSON.stringify({
-                    detail: `Dev proxy cannot reach the backend at ${proxyTarget}. Is 'uvicorn app.main:app --port 8001' running? (${err.message})`,
+                    detail: `Dev proxy cannot reach the backend at ${proxyTarget}. Is 'uvicorn app.main:app --port 8003' running? (${err.message})`,
                   }),
                 );
               }

@@ -10,10 +10,6 @@ descriptive name (`<screen>-<variant>.png`).
 > intended-layout targets; this one holds captures of the app as it actually
 > rendered, kept for theming/layout review (U-UX-18).
 
-> **Not to confuse with `docs/design-references/`**: that folder holds the
-> intended-layout targets; this one holds captures of the app as it actually
-> rendered, kept for theming/layout review (U-UX-18).
-
 ## Current captures
 
 | File | Shows |

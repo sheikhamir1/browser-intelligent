@@ -2,7 +2,7 @@
 #
 # Rule (AGENTS.md): never kill a process to free a port. Instead, if the base
 # host port is busy, increment by 1 and retry until a port is free:
-#   3000 busy -> 3001 -> 3002 -> ... until free.
+#   3002 busy -> 3003 -> 3004 -> ... until free.
 # If this stack is already running, its existing published port is reused so
 # repeated runs do not drift to a new port.
 #
@@ -12,9 +12,9 @@
 # the compose file already reads (WEB_PORT, BACKEND_PORT, FRONTEND_PORT, MOCK_*).
 #
 # Usage:
-#   .\scripts\docker-up.ps1                 # production (web on 3000+)
-#   .\scripts\docker-up.ps1 -Mode dev       # hot-reload dev (api 8001+, vite 5174+)
-#   .\scripts\docker-up.ps1 -Mode mock      # disposable clone (8002/5175/15432+)
+#   .\scripts\docker-up.ps1                 # production (web on 3002+)
+#   .\scripts\docker-up.ps1 -Mode dev       # hot-reload dev (api-dev host 8004+, vite 5176+)
+#   .\scripts\docker-up.ps1 -Mode mock      # disposable clone (8004/3004/15434+)
 #   .\scripts\docker-up.ps1 -NoBuild        # skip image rebuild
 #   .\scripts\docker-up.ps1 -NoOpen         # do not open the browser
 #   .\scripts\docker-up.ps1 -DryRun         # print the plan + ports, start nothing
@@ -75,7 +75,7 @@ function Find-FreePort {
     }
     throw "No free loopback port found in $Start..$($end - 1). " +
           "Set the matching env var explicitly, or use a Docker random port " +
-          "('127.0.0.1::3000')."
+          "('127.0.0.1::3002')."
 }
 
 function Get-RunningHostPort {
@@ -119,7 +119,7 @@ switch ($Mode) {
     'dev' {
         $composeArgs = @('-f', 'docker-compose.yml', '--profile', 'dev')
         $probes = @(
-            [pscustomobject]@{ Env = 'BACKEND_PORT'; Service = 'api-dev'; ContainerPort = 8003; Base = 8003 },
+            [pscustomobject]@{ Env = 'API_DEV_PORT'; Service = 'api-dev'; ContainerPort = 8003; Base = 8004 },
             [pscustomobject]@{ Env = 'FRONTEND_PORT'; Service = 'frontend'; ContainerPort = 5176; Base = 5176 }
         )
         $primaryEnv = 'FRONTEND_PORT'
@@ -198,7 +198,7 @@ Write-Host ""
 foreach ($probe in $probes) {
     $label =
         switch ($probe.Env) {
-            'BACKEND_PORT' { 'API' }
+            'API_DEV_PORT' { 'API (dev)' }
             'MOCK_API_PORT' { 'API' }
             'MOCK_PG_PORT' { 'Postgres' }
             default { $primaryLabel }

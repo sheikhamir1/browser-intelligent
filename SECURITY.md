@@ -55,10 +55,30 @@ reach the API or the corpus without being the user.
   then update `.env` and restart.
 - Never commit `.env`; `.env.example` is the template.
 
+## Supported versions
+
+| Version | Supported |
+| --- | --- |
+| Latest `browser-intelligent` branch (frontend/extension 1.0.0) | :white_check_mark: |
+| Older snapshots / forks | :x: (best effort via issues) |
+
+Security fixes land on the default branch first; there is no long-term-support
+release line for this local-first project.
+
 ## Reporting a vulnerability
 
-This is a personal local-first project. Please open an issue in the
-repository describing the problem (no exploit payloads against anyone
-else's instance — the software only ever runs on the reporter's machine
-by design). If you believe data could be destroyed by a bug, say so
-plainly; data-loss bugs are treated as security bugs here.
+This is a personal local-first project, so there is no dedicated security team or
+SLA — reports are read by the maintainer in spare time.
+
+1. **Preferred, when enabled:** use GitHub's *Private vulnerability reporting*
+   (**Security → Report a vulnerability** on the repository) so details stay
+   private until a fix exists. (Enabling it is a repository-settings toggle;
+   if the button is not visible, use option 2.)
+2. **Otherwise:** open a GitHub issue describing the problem **without exploit
+   payloads**, secrets, `.env` contents, or saved-page/corpus content. Say
+   plainly if data could be destroyed by the bug — data-loss bugs are treated
+   as security bugs here. A maintainer will move sensitive details to a private
+   channel.
+
+Please never test exploits against anyone else's instance — by design the
+software only ever runs on the reporter's own machine.

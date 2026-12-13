@@ -149,7 +149,7 @@ export function ErrorState({ title = "Could not load this", error, onRetry, clas
       tone="danger"
       icon={offline ? WifiOff : AlertTriangle}
       title={title}
-      description={detail || "The backend did not answer. Check that uvicorn is running on port 8001."}
+      description={detail || "The backend did not answer. Check that uvicorn is running on port 8003."}
       action={
         onRetry ? (
           <Button variant="secondary" size="sm" icon={<RefreshCw className="size-3.5" />} onClick={onRetry}>

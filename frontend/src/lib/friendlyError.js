@@ -9,11 +9,11 @@
 const RULES = [
   {
     match: /cannot reach the api/i,
-    fix: "Check your connection and that the backend is running (uvicorn on :8001), then try again.",
+    fix: "Check your connection and that the backend is running (uvicorn on :8003), then try again.",
   },
   {
     match: /failed to fetch|networkerror|load failed|offline/i,
-    fix: "Check your connection and that the backend is running (uvicorn on :8001), then try again.",
+    fix: "Check your connection and that the backend is running (uvicorn on :8003), then try again.",
   },
   {
     match: /timed?\s?-?\s?out|timeout|etimedout/i,

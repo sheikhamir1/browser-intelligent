@@ -22,7 +22,9 @@
 # --- Development (opt-in profile) ---------------------------------------------
 #   docker compose --profile dev up -d --build
 # adds hot-reload services on top of the same database:
-#   - api-dev   FastAPI with --reload + bind-mounted backend/app, host :8003
+#   - api-dev   FastAPI with --reload + bind-mounted backend/app, host :8004 (API_DEV_PORT;
+#               container port stays 8003, so a NATIVELY running backend on host :8003
+#               and the Docker dev API can run at the same time without colliding)
 #   - frontend  Vite dev server with HMR, host :5176
 # Stop the production web/api first if you don't want both stacks answering.
 # (The old docker-compose.local.yml override is folded in here: to use a
@@ -142,7 +144,7 @@ services:
       - ./backend/app:/app/app:delegated
       - ./logs:/app/logs:delegated
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-8003}:8003"
+      - "127.0.0.1:${API_DEV_PORT:-8004}:8003"
     depends_on:
       postgres:
         condition: service_healthy

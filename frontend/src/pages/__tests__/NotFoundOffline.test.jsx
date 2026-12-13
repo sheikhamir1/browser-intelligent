@@ -41,7 +41,7 @@ describe("OfflinePage", () => {
     renderWithProviders(<OfflinePage onRetry={onRetry} />);
 
     expect(await screen.findByText(/Server unreachable/)).toBeInTheDocument();
-    expect(screen.getByText(/uvicorn app.main:app --port 8001/)).toBeInTheDocument();
+    expect(screen.getByText(/uvicorn app.main:app --port 8003/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Try again/ }));
     expect(onRetry).toHaveBeenCalledTimes(1);

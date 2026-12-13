@@ -1,5 +1,9 @@
 # Browser Intelligence RAG
 
+[![CI](https://github.com/sheikhamir1/browser-intelligent/actions/workflows/ci.yml/badge.svg)](https://github.com/sheikhamir1/browser-intelligent/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688.svg) ![React 19](https://img.shields.io/badge/React-19-61dafb.svg)
+
+![Browser Intelligence dashboard](docs/design-references/layout-dashboard.png)
+
 Local-first "save the web, then ask about it". A Chrome extension captures pages, a FastAPI backend
 cleans / chunks / embeds them into PostgreSQL + pgvector, and a React app gives you grounded
 chat with clickable citations, hybrid search, an ingestion queue you can watch, and per-thread
@@ -79,6 +83,7 @@ flowchart LR
 14. [Troubleshooting](#troubleshooting)
 15. [Project layout](#project-layout)
 16. [Deviations from the original spec](#deviations-from-the-original-spec)
+17. [License](#license)
 
 ---
 
@@ -335,7 +340,7 @@ Open **<http://localhost:5175>**. Ask: *"What chunk overlap does the corpus desc
 see streamed tokens, a source rail, and `[1]`-style markers that open the exact chunk in a drawer.
 
 No extra configuration is needed: the dev server proxies `/api` → `http://127.0.0.1:8003`
-(`VITE_PROXY_TARGET` in `frontend/.env`; the committed `frontend/vite.config.js` fallback default is `:8001`, and `frontend/.env.example` ships `:8003` — the pinned value). That is why the browser bundle contains no
+(`VITE_PROXY_TARGET` in `frontend/.env`; the committed `frontend/vite.config.js` fallback default is `:8003`, and `frontend/.env.example` ships `:8003` — the pinned value). That is why the browser bundle contains no
 backend origin and CORS never comes up in local runs. If you prefer the frontend to call the API
 directly (e.g. from another machine), set `VITE_API_URL=http://<host>:8003` in `frontend/.env` **and**
 add your origin to `CORS_ORIGINS` in the root `.env`, then restart both servers.
@@ -358,7 +363,7 @@ Two files, same `.env`, same Postgres volume:
 
 | File | What you get | URL |
 | --- | --- | --- |
-| `docker-compose.yml` | **production (default):** real build, `vite build` output served by nginx which also proxies `/api`; add `--profile dev` for the hot-reload dev services (`api-dev` + Vite `frontend`) on the same database | `http://localhost:3002` (dev profile: `:5176` + API `:8003`) |
+| `docker-compose.yml` | **production (default):** real build, `vite build` output served by nginx which also proxies `/api`; add `--profile dev` for the hot-reload dev services (`api-dev` + Vite `frontend`) on the same database | `http://localhost:3002` (dev profile: `:5176` + API host `:8004`) |
 | `docker-compose.e2e.yml` | ephemeral testing stack (F-DEV-08): isolated project/volume/database with a real in-compose Ollama; destroyed with `down -v` | `http://localhost:15174` (API `:18001`) |
 
 ### Development stack
@@ -374,8 +379,8 @@ What that starts:
 
 | Service | Image / build | Host port | Notes |
 | --- | --- | --- | --- |
-| `postgres` | `pgvector/pgvector:pg17` | (not published) | volume `browser-intelligence-pgdata`; `docker/init/01-pgvector.sql` enables the extension on first create |
-| `api` | `backend/Dockerfile` | `8003` (`BACKEND_PORT`) | `--reload`, `./backend/app` mounted, schema auto-init on boot |
+| `postgres` | `pgvector/pgvector:pg17` | `5436` (loopback; shared by native, dev, and prod) | volume `browser-intelligence-pgdata`; `docker/init/01-pgvector.sql` enables the extension on first create |
+| `api-dev` (dev profile) | `backend/Dockerfile` | `8004` host → `8003` container (`API_DEV_PORT`) so it can run alongside the native backend on `:8003` | `--reload`, `./backend/app` mounted, schema auto-init on boot |
 | `frontend` | `frontend/Dockerfile` | `5176` (`FRONTEND_PORT`) | `npm run dev --host`, `./frontend/src` mounted, `/api` proxied to `http://api-dev:8003` |
 
 Day-to-day:
@@ -384,7 +389,7 @@ Day-to-day:
 docker compose --profile dev logs -f api-dev frontend       # streaming logs
 docker compose --profile dev exec api-dev python -m pytest -q
 docker compose --profile dev exec api-dev python -m app.db.init_db     # only after model changes
-bash scripts/seed_samples.sh                          # host curl -> published :8003 (seed_samples.sh defaults BASE=http://localhost:8001; override with BASE=http://localhost:8003)
+bash scripts/seed_samples.sh                          # host curl -> native :8003 by default (BASE=http://localhost:8003; use BASE=http://localhost:8004 for the Docker dev API)
 docker compose --profile dev restart api-dev          # nudge (rarely needed: --reload is on)
 docker compose --profile dev down                     # stops dev profile; data survives
 docker compose --profile dev down -v                  # DELETES the indexed documents
@@ -1254,7 +1259,7 @@ that caused it.
 │       ├── test/                     setup.js (jsdom shims), utils.jsx (renderWithProviders, fixtures)
 │       └── **/__tests__/             vitest suites (45 test files, 268 tests at last full run)
 ├── extension/                       MV3, dependency-free
-│   ├── manifest.json                storage/tabs/scripting/contextMenus/alarms; http/https/file hosts
+│   ├── manifest.json                storage/tabs/scripting/contextMenus/alarms; http/https hosts
 │   ├── background/service-worker.js API client, job tracking, badge, context menus, message router
 │   ├── popup/                       page card, tags, save/selection/bulk/url, recent saves with progress
 │   ├── options/                     settings form + system/light/dark theme + connection test
@@ -1326,3 +1331,13 @@ Deliberate, and worth stating so nobody "fixes" them back:
   buttons, so page content cannot inject markup into an answer.
 - The extension's permissions are the minimum that works (see the check script), and it reads only the
   active tab or the tabs you explicitly bulk-save.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE) — see [LICENSE](LICENSE) for the full text.
+
+Contributing guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md), the code of conduct in
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), security reporting in [SECURITY.md](SECURITY.md),
+and release notes in [CHANGELOG.md](CHANGELOG.md).

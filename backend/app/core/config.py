@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     postgres_user: str = "postgres"
     postgres_password: str = "postgres"
     postgres_host: str = "localhost"
-    postgres_port: int = 5432
+    postgres_port: int = 5436
     postgres_db: str = "browser_intelligence"
     #: Full SQLAlchemy URL. Wins over the POSTGRES_* parts when set.
     database_url: str | None = None
@@ -303,14 +303,14 @@ class Settings(BaseSettings):
 
     # -------------------------------------------------------------- server ---
     backend_host: str = "127.0.0.1"
-    backend_port: int = 8001
+    backend_port: int = 8003
     #: Explicit "local-only" posture for a deployment whose process binds a
     #: non-loopback address *inside* a container while the host publishes only
-    #: loopback (the Docker stack: api binds 0.0.0.0, web is 127.0.0.1:3000).
+    #: loopback (the Docker stack: api binds 0.0.0.0, web is 127.0.0.1:3002).
     #: ``None`` = infer from ``backend_host``; ``true`` silences the false
     #: "network-exposed" warning/badge for such a stack.
     local_only_override: bool | None = None
-    cors_origins: str = "http://localhost:5173,http://localhost:4173,http://localhost:3000"
+    cors_origins: str = "http://localhost:5175,http://localhost:5176,http://localhost:4173,http://localhost:3002"
     #: Hosts the API will answer for (DNS-rebinding / Host-header guard for local-only use).
     #: Includes the Docker service name ``api`` so the Vite dev proxy (which rewrites
     #: Host to the target container) works in development without weakening security.
@@ -597,7 +597,7 @@ class Settings(BaseSettings):
                 "warn",
                 "CORS allows any origin",
                 "CORS_ORIGINS contains '*': any website can call this API from your browser.",
-                "Restrict CORS_ORIGINS to your frontend origins, e.g. http://localhost:5173.",
+                "Restrict CORS_ORIGINS to your frontend origins, e.g. http://localhost:5175.",
             )
 
         if self.environment == "production" and self.enable_api_docs and not self.local_only:
@@ -722,6 +722,7 @@ class Settings(BaseSettings):
             "embedding_api_key",
             "nvidia_api_key",
             "openai_api_key",
+            "groq_api_key",
             "postgres_password",
             "database_url",
         ):

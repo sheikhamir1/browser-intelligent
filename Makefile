@@ -11,8 +11,9 @@ ROOT  := $(shell pwd)
 VENV  ?= $(ROOT)/backend/.venv
 PY    := $(VENV)/bin/python
 PIP   := $(VENV)/bin/pip
-API_PORT ?= 8001
-WEB_PORT ?= 5173
+API_PORT ?= 8003
+WEB_PORT ?= 5175
+PROD_PORT ?= 3002
 
 .PHONY: help
 help: ## show this list
@@ -40,7 +41,7 @@ setup: env ## venv + backend deps + frontend deps
 
 .PHONY: db
 db: ## postgres + pgvector in a container, in the background (data survives)
-	docker run -d --name bi-postgres -p $(or $(POSTGRES_PORT),5432):5432 \
+	docker run -d --name bi-postgres -p 127.0.0.1:$(or $(POSTGRES_PORT),5436):5432 \
 		-e POSTGRES_USER=$${POSTGRES_USER:-postgres} -e POSTGRES_PASSWORD=$${POSTGRES_PASSWORD:-postgres} \
 		-e POSTGRES_DB=$${POSTGRES_DB:-browser_intelligence} \
 		-v bi-pgdata:/var/lib/postgresql/data \
@@ -48,7 +49,7 @@ db: ## postgres + pgvector in a container, in the background (data survives)
 		pgvector/pgvector:pg17
 	@echo "waiting for pg_isready..."
 	@until docker exec bi-postgres pg_isready -U $${POSTGRES_USER:-postgres} >/dev/null 2>&1; do sleep 1; done
-	@echo "postgres ready on localhost:5432"
+	@echo "postgres ready on localhost:5436"
 
 .PHONY: db-stop
 db-stop: ## stop/remove the standalone postgres container (volume kept)
@@ -65,11 +66,11 @@ seed: ## ingest a few real pages so the dashboard is not empty
 # ------------------------------------------------------------------- servers --
 
 .PHONY: api
-api: ## uvicorn with reload on port 8001 (override with API_PORT=)
+api: ## uvicorn with reload on port 8003 (override with API_PORT=)
 	cd backend && $(PY) -m uvicorn app.main:app --host 0.0.0.0 --port $(API_PORT) --reload --reload-dir app
 
 .PHONY: web
-web: ## vite dev server on port 5173 (override with WEB_PORT=; proxies /api)
+web: ## vite dev server on port 5175 (override with WEB_PORT=; proxies /api)
 	cd frontend && npm run dev -- --host 0.0.0.0 --port $(WEB_PORT)
 
 .PHONY: web-build
@@ -115,8 +116,8 @@ check: ## every static gate that does not need a browser or a database
 .PHONY: docker-up
 docker-up: env ## dev stack (postgres + hot-reload api + vite)
 	docker compose --profile dev up -d --build postgres api-dev frontend
-	@echo "frontend http://localhost:$${FRONTEND_PORT:-5174}"
-	@echo "api      http://localhost:$${BACKEND_PORT:-8001}/docs"
+	@echo "frontend http://localhost:$${FRONTEND_PORT:-5176}"
+	@echo "api-dev  http://localhost:$${API_DEV_PORT:-8004}/docs"
 
 .PHONY: docker-logs
 docker-logs: ## tail api/frontend/postgres logs
@@ -141,12 +142,12 @@ docker-reset: ## stop and DELETE all indexed data
 
 .PHONY: docker-seed
 docker-seed: ## ingest sample pages into the running stack
-	BASE=http://localhost:$${BACKEND_PORT:-8001} bash scripts/seed_samples.sh
+	BASE=http://localhost:$${API_DEV_PORT:-8004} bash scripts/seed_samples.sh
 
 .PHONY: docker-prod
-docker-prod: env ## built SPA behind nginx on port 3000 (override with WEB_PORT=)
+docker-prod: env ## built SPA behind nginx on port 3002 (override with PROD_PORT=)
 	docker compose up -d --build
-	@echo "one origin now: http://localhost:$${WEB_PORT:-3000} (app, /api, /docs)"
+	@echo "one origin now: http://localhost:$${PROD_PORT:-3002} (app, /api, /docs)"
 
 .PHONY: docker-prod-down
 docker-prod-down:

@@ -14,7 +14,7 @@ Startup order matters and is encoded in :func:`lifespan`:
 Shutdown drains in-flight embedding jobs briefly (10 s) rather than abandoning
 them, then disposes the connection pool.
 
-Run it: ``uvicorn app.main:app --reload --port 8001`` (or ``python -m app.main``).
+Run it: ``uvicorn app.main:app --reload --port 8003`` (or ``python -m app.main``).
 """
 
 from __future__ import annotations
@@ -268,7 +268,7 @@ def create_app() -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     async def root() -> JSONResponse:
-        """Browser-friendly index of the API (so ``localhost:8001`` is not a 404)."""
+        """Browser-friendly index of the API (so ``localhost:8003`` is not a 404)."""
         return JSONResponse(
             {
                 "name": settings.app_name,

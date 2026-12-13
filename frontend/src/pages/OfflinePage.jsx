@@ -21,7 +21,7 @@ export function OfflinePage({ onRetry }) {
         description={
           <>
             The app cannot reach its backend API right now. Check that the backend terminal is running
-            (<span className="font-mono">uvicorn app.main:app --port 8001</span>) and that Postgres/Ollama are up,
+            (<span className="font-mono">uvicorn app.main:app --port 8003</span>) and that Postgres/Ollama are up,
             then try again. Your saved library is safe — this is only a connection problem.
           </>
         }

@@ -76,3 +76,9 @@ backups/
 # work that is deliberately NOT shipped and decisions still being made, so it must
 # never reach GitHub - the public repo holds only the product.
 GITHUB-FUTURE.md
+# Local-only agent planning/tracking (Definition-of-done logs per AGENTS.md).
+# Kept on disk for the maintainer workflow; untrack from GitHub in the same
+# change that adds these lines (git rm --cached) - see tracker PUB-04.
+future.md
+tracker.md
+AGENTS.md

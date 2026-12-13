@@ -252,10 +252,10 @@ Write-Host "========================================" -ForegroundColor Green
 Write-Host "  Setup Complete!" -ForegroundColor Green
 Write-Host "========================================" -ForegroundColor Green
 Write-Host ""
-Write-Host "  Frontend:  http://localhost:5174" -ForegroundColor Cyan
-Write-Host "  API:       http://localhost:8001" -ForegroundColor Cyan
-Write-Host "  Health:    http://localhost:8001/api/health" -ForegroundColor Cyan
-Write-Host "  Postgres:  internal to the compose network (not published)" -ForegroundColor Cyan
+Write-Host "  Frontend (Docker dev):  http://localhost:5176" -ForegroundColor Cyan
+Write-Host "  API (Docker dev):       http://localhost:8004" -ForegroundColor Cyan
+Write-Host "  Health:                 http://localhost:8004/api/health" -ForegroundColor Cyan
+Write-Host "  Postgres:               http://localhost:5436 (shared Docker container, also used by native runs)" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  Ollama is running natively with GPU access." -ForegroundColor Green
 Write-Host "  Docker containers have live-reload enabled (dev profile)." -ForegroundColor Gray

@@ -1,0 +1,4 @@
+# Line-ending rules (complements .editorconfig): shell scripts must stay LF
+# even on Windows checkouts; PowerShell scripts keep CRLF.
+*.sh text eol=lf
+*.ps1 text eol=crlf

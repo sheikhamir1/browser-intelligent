@@ -49,7 +49,7 @@ export function HealthBadge({ showLabels = false, className }) {
   const tooltip = offline ? (
     <span className="block max-w-[22rem]">
       The frontend cannot reach the API. {error?.message ?? ""} Start it with{" "}
-      <code className="font-mono text-[11px]">uvicorn app.main:app --port 8001</code>.
+      <code className="font-mono text-[11px]">uvicorn app.main:app --port 8003</code>.
     </span>
   ) : (
     <div className="min-w-[15rem]">

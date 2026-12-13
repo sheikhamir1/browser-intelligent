@@ -7,7 +7,7 @@
 # image (mounting the host's copy would leak Linux/other-platform binaries).
 #
 # API calls are same-origin `/api/...`: nginx in prod, and here the Vite proxy
-# pointed at `http://api:8001` by VITE_PROXY_TARGET. That is why the browser never
+# pointed at `http://api-dev:8003` by VITE_PROXY_TARGET. That is why the browser never
 # needs to know the backend's port or the CORS configuration.
 # =============================================================================
 FROM node:20-alpine AS base
@@ -21,13 +21,13 @@ RUN npm ci --no-audit --no-fund
 
 COPY frontend/ ./
 
-EXPOSE 5173
+EXPOSE 5176
 # VITE_USE_POLLING: in-container file watching over a bind mount needs polling on
 # Docker Desktop for macOS/Windows; without it HMR silently stops working.
 ENV NODE_ENV=development \
-    VITE_PORT=5173 \
-    VITE_PROXY_TARGET=http://api:8001 \
+    VITE_PORT=5176 \
+    VITE_PROXY_TARGET=http://api-dev:8003 \
     VITE_USE_POLLING=true \
     CHOKIDAR_USEPOLLING=1
 
-CMD ["sh", "-c", "npm run dev -- --host 0.0.0.0 --port ${VITE_PORT:-5173}"]
+CMD ["sh", "-c", "npm run dev -- --host 0.0.0.0 --port ${VITE_PORT:-5176}"]

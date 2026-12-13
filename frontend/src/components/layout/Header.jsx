@@ -58,7 +58,7 @@ function ConnectionBadge() {
   }
   if (health.isError) {
     return (
-      <Tooltip content="The backend isn't reachable. Start it again (uvicorn on :8001), then this badge turns green.">
+      <Tooltip content="The backend isn't reachable. Start it again (uvicorn on :8003), then this badge turns green.">
         <Badge tone="warn" className="hidden gap-1 md:inline-flex" aria-label="Backend unreachable">
           <WifiOff className="size-3" aria-hidden />
           <span className="hidden lg:inline">Backend down</span>
