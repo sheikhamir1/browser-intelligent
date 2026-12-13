@@ -66,7 +66,7 @@ ruff==0.15.1                      # lint + format (optional but recommended)
 # PyPI's torch bundles CUDA (several GB). backend/Dockerfile installs the same
 # version first from the PyTorch CPU index, and pip then leaves it alone.
 torch==2.15.0                      # version pin only; Dockerfile selects the CPU wheel
-sentence-transformers==4.1.0       # loads local cross-encoder models
+sentence-transformers==6.3.0       # loads local cross-encoder models
 
 # --- Optional headless page rendering (U-ING-02, INGEST_RENDER_JS=true) -------
 # Deliberately commented out: only needed to save JS-rendered/SPA pages.
