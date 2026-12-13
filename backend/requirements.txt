@@ -43,7 +43,7 @@ langchain-text-splitters==1.1.2
 langchain-ollama==1.1.0
 ollama==0.6.5                     # HTTP client langchain-ollama drives (pinned, as google-genai is)
 langchain-google-genai==4.4.0
-google-genai==2.25.0
+google-genai==3.9.0
 # Multi-provider chat arms (NVIDIA NIM + generic OpenAI-compatible), via LangChain.
 langchain-openai==1.8.7
 
