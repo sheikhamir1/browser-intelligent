@@ -82,3 +82,8 @@ GITHUB-FUTURE.md
 future.md
 tracker.md
 AGENTS.md
+
+# Local-only images under docs/ (design references and screenshots).
+# Exception: docs/Home.png is the README hero image and stays tracked.
+docs/**/*.png
+!docs/Home.png
