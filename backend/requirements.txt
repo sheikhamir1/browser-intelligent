@@ -31,7 +31,7 @@ httpx==0.28.1
 # --- HTML cleaning / content extraction --------------------------------------
 beautifulsoup4==4.15.0
 lxml==6.1.3                       # fast parser backend for BeautifulSoup
-readability-lxml==0.8.1           # main-content extraction (article detection)
+readability-lxml==0.9           # main-content extraction (article detection)
 
 # --- LangChain (orchestration layer, no LangGraph) ---------------------------
 langchain==1.5.3
